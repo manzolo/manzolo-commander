@@ -28,7 +28,22 @@ typedef struct {
 
   GPtrArray *bookmarks;       /* McBookmark*, as the bar shows them */
   GtkWidget *bookmark_bar;
+
+  /* A short notice at the bottom, gone by itself after a few seconds. */
+  GtkWidget *notice;          /* GtkRevealer */
+  GtkWidget *notice_bar;      /* GtkInfoBar */
+  GtkWidget *notice_label;
+  guint      notice_timer;
+
+  GtkWidget  *toolbar;
+  GHashTable *why_not;        /* action name → why it is off now */
 } McWindow;
+
+/* How a file is opened and an editor started: the tests put their own. */
+static McLaunchHooks launch_hooks;
+
+static void         update_commands (McWindow *w);
+static const gchar *why_not_edit    (McWindow *w);
 
 static McWindow *
 get_data (GtkWidget *window)
@@ -55,10 +70,66 @@ reload_both (McWindow *w)
   mc_panel_reload (w->panels[1]);
 }
 
-/* ---- dialogs ------------------------------------------------------------ */
+/* ---- notices ------------------------------------------------------------ */
+
+#define NOTICE_SECONDS 5
+
+static gboolean
+on_notice_timeout (gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  w->notice_timer = 0;
+  gtk_revealer_set_reveal_child (GTK_REVEALER (w->notice), FALSE);
+  return G_SOURCE_REMOVE;
+}
 
 static void
+on_notice_response (GtkInfoBar *bar, gint response, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  if (w->notice_timer != 0)
+    g_source_remove (w->notice_timer);
+  on_notice_timeout (w);
+}
+
+/* Says something at the bottom of the window, for a few seconds: what is
+ * being done, or why it cannot be. */
+static void G_GNUC_PRINTF (3, 4)
+notify (McWindow *w, GtkMessageType type, const gchar *format, ...)
+{
+  va_list args;
+  gchar  *text;
+
+  va_start (args, format);
+  text = g_strdup_vprintf (format, args);
+  va_end (args);
+  gtk_label_set_text (GTK_LABEL (w->notice_label), text);
+  gtk_info_bar_set_message_type (GTK_INFO_BAR (w->notice_bar), type);
+  gtk_revealer_set_reveal_child (GTK_REVEALER (w->notice), TRUE);
+  if (w->notice_timer != 0)
+    g_source_remove (w->notice_timer);
+  w->notice_timer = g_timeout_add_seconds (NOTICE_SECONDS, on_notice_timeout,
+                                           w);
+  g_free (text);
+}
+
+/* A command that could not be done: a notice, not a dialog to dismiss. */
+static void
 show_error (McWindow *w, const gchar *summary, const gchar *detail)
+{
+  if (detail != NULL)
+    notify (w, GTK_MESSAGE_ERROR, "%s: %s", summary, detail);
+  else
+    notify (w, GTK_MESSAGE_ERROR, "%s", summary);
+}
+
+/* ---- dialogs ------------------------------------------------------------ */
+
+/* What went wrong halfway through a long operation stays until read. */
+static void
+show_error_dialog (McWindow *w, const gchar *summary, const gchar *detail)
 {
   GtkWidget *dialog = gtk_message_dialog_new (
       GTK_WINDOW (w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
@@ -242,10 +313,11 @@ job_finish (Job *job)
   gtk_widget_destroy (job->dialog);
   w->busy = FALSE;
   reload_both (w);
+  update_commands (w);
 
   if (job->error != NULL &&
       !g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-    show_error (w, "The operation stopped", job->error->message);
+    show_error_dialog (w, "The operation stopped", job->error->message);
   job_free (job);
 }
 
@@ -343,6 +415,7 @@ job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
                     G_CALLBACK (on_job_delete_event), job);
 
   w->busy = TRUE;
+  update_commands (w);
   job->thread = g_thread_new ("mc-job", job_thread, job);
   g_timeout_add (100, job_tick, job);
 }
@@ -639,40 +712,101 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_ptr_array_unref (items);
 }
 
-/* The file commands "view" and "edit" work on: the one under the cursor. */
-static McEntry *
-single_file (McWindow *w)
+static gboolean
+real_open_with (GAppInfo *app, const gchar *uri, GError **error)
 {
-  GPtrArray *items = mc_panel_get_selection (active_panel (w));
-  McEntry   *entry = NULL;
+  GList                *uris = g_list_prepend (NULL, (gpointer) uri);
+  GdkAppLaunchContext *context =
+      gdk_display_get_app_launch_context (gdk_display_get_default ());
+  gboolean              ok;
 
-  if (items->len == 1 && !((McEntry *) g_ptr_array_index (items, 0))->is_dir)
-    entry = mc_entry_copy (g_ptr_array_index (items, 0));
-  g_ptr_array_unref (items);
-  return entry;
+  ok = g_app_info_launch_uris (app, uris, G_APP_LAUNCH_CONTEXT (context),
+                               error);
+  g_object_unref (context);
+  g_list_free (uris);
+  return ok;
 }
 
-/* Opens a file with the program the desktop associates to it. */
-static void
-open_with_default (McWindow *w, const McEntry *entry)
+static gboolean
+real_spawn (gchar **argv, GError **error)
 {
-  GError *error = NULL;
+  return g_spawn_async (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL,
+                        error);
+}
 
-  if (!g_app_info_launch_default_for_uri (entry->uri, NULL, &error))
+void
+mc_window_set_launch_hooks (const McLaunchHooks *hooks)
+{
+  if (hooks != NULL)
+    launch_hooks = *hooks;
+  else
     {
-      show_error (w, "Cannot open the file", error->message);
-      g_error_free (error);
+      launch_hooks.open_with = NULL;
+      launch_hooks.spawn = NULL;
     }
 }
 
+/* Opens a file with the program the desktop associates to its type, and
+ * says which: that program may already be open somewhere else, and the
+ * file shows there. */
+static void
+open_with_default (McWindow *w, const McEntry *entry)
+{
+  const gchar *type = mc_entry_get_content_type (entry);
+  GAppInfo    *app = g_app_info_get_default_for_type (type, FALSE);
+  gchar       *name = g_filename_display_name (entry->name);
+  GError      *error = NULL;
+  gboolean     ok;
+
+  if (app == NULL)
+    {
+      gchar *description = g_content_type_get_description (type);
+
+      notify (w, GTK_MESSAGE_WARNING, "No program is set to open “%s” (%s)",
+              name, description);
+      g_free (description);
+      g_free (name);
+      return;
+    }
+  ok = launch_hooks.open_with != NULL
+           ? launch_hooks.open_with (app, entry->uri, &error)
+           : real_open_with (app, entry->uri, &error);
+  if (ok)
+    notify (w, GTK_MESSAGE_INFO, "Opening “%s” with %s", name,
+            g_app_info_get_display_name (app));
+  else
+    {
+      notify (w, GTK_MESSAGE_ERROR, "Cannot open “%s” with %s: %s", name,
+              g_app_info_get_display_name (app), error->message);
+      g_error_free (error);
+    }
+  g_object_unref (app);
+  g_free (name);
+}
+
+/* F3, Open: a folder (or an archive a plugin reads) is entered, ".." goes
+ * up, a file goes to its program. */
 static void
 on_view (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  McWindow *w = user_data;
-  McEntry  *entry = single_file (w);
+  McWindow      *w = user_data;
+  McPanel       *panel = active_panel (w);
+  const McEntry *at = mc_panel_get_cursor_entry (panel);
+  McEntry       *entry;
+  gchar         *inside;
 
-  if (entry != NULL)
+  if (at == NULL)
+    {
+      mc_panel_go_up (panel);
+      return;
+    }
+  entry = mc_entry_copy (at);     /* the panel's goes if it changes folder */
+  inside = entry->is_dir ? g_strdup (entry->uri) : mc_vfs_enter (entry);
+  if (inside != NULL)
+    mc_panel_set_location (panel, inside);
+  else
     open_with_default (w, entry);
+  g_free (inside);
   mc_entry_free (entry);
 }
 
@@ -681,13 +815,18 @@ on_view (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 static void
 on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  McWindow    *w = user_data;
-  McEntry     *entry = single_file (w);
-  const gchar *editor = settings_get ()->editor;
-  gchar       *program;
+  McWindow      *w = user_data;
+  const McEntry *at = mc_panel_get_cursor_entry (active_panel (w));
+  McEntry       *entry;
+  const gchar   *editor = settings_get ()->editor;
+  gchar         *program;
 
-  if (entry == NULL)
-    return;
+  if (at == NULL || at->is_dir)
+    {
+      notify (w, GTK_MESSAGE_WARNING, "%s", why_not_edit (w));
+      return;
+    }
+  entry = mc_entry_copy (at);
 
   program = editor != NULL ? g_find_program_in_path (editor) : NULL;
   if (program == NULL)
@@ -699,12 +838,19 @@ on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       gchar  *argv[] = { program, path != NULL ? path : entry->uri, NULL };
       GError *error = NULL;
 
-      if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL,
-                          &error))
+      gchar  *name = g_filename_display_name (entry->name);
+      gboolean ok = launch_hooks.spawn != NULL
+                        ? launch_hooks.spawn (argv, &error)
+                        : real_spawn (argv, &error);
+
+      if (ok)
+        notify (w, GTK_MESSAGE_INFO, "Editing “%s” with %s", name, editor);
+      else
         {
           show_error (w, "Cannot start the editor", error->message);
           g_error_free (error);
         }
+      g_free (name);
       g_free (path);
       g_object_unref (file);
       g_free (program);
@@ -722,6 +868,22 @@ static void
 on_go_up (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   mc_panel_go_up (active_panel (user_data));
+}
+
+static void
+on_go_back (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  mc_panel_go_back (active_panel (w));
+}
+
+static void
+on_go_forward (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  mc_panel_go_forward (active_panel (w));
 }
 
 static void
@@ -841,6 +1003,7 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
 
   if (settings_get ()->preview && panel == w->panels[w->active])
     mc_preview_show (w->previews[other], mc_panel_get_cursor_entry (panel));
+  update_commands (w);
 }
 
 /* ---- bookmarks ---------------------------------------------------------- */
@@ -1010,12 +1173,164 @@ static const GActionEntry window_actions[] = {
   { "refresh", on_refresh },
   { "go-up", on_go_up },
   { "go-home", on_go_home },
+  { "go-back", on_go_back },
+  { "go-forward", on_go_forward },
   { "focus-path", on_focus_path },
   { "swap", on_swap },
   { "same-folder", on_same_folder },
   { "select-all", on_select_all },
   { "plugin-action", on_plugin_action, "s" },
 };
+
+/* ---- which commands make sense now ------------------------------------- */
+
+static const gchar *
+why_not_edit (McWindow *w)
+{
+  const McEntry *at = mc_panel_get_cursor_entry (active_panel (w));
+  static gchar   text[512];
+  gchar         *name;
+
+  if (at == NULL)
+    return "Nothing to edit here: the cursor is on “..”";
+  name = g_filename_display_name (at->name);
+  g_snprintf (text, sizeof text, "F4 edits files: “%s” is a folder", name);
+  g_free (name);
+  return text;
+}
+
+/* Turns a window command on or off; off, `why` says why, in the tooltip
+ * of its icon and in a notice if its key is pressed all the same. */
+static void
+set_command (McWindow *w, const gchar *name, const gchar *why)
+{
+  GAction *action = g_action_map_lookup_action (G_ACTION_MAP (w->window),
+                                                name);
+  gchar   *full = g_strconcat ("win.", name, NULL);
+  GList   *items, *l;
+
+  g_simple_action_set_enabled (G_SIMPLE_ACTION (action), why == NULL);
+  if (why != NULL)
+    g_hash_table_replace (w->why_not, (gpointer) g_action_get_name (action),
+                          g_strdup (why));
+  else
+    g_hash_table_remove (w->why_not, g_action_get_name (action));
+
+  items = gtk_container_get_children (GTK_CONTAINER (w->toolbar));
+  for (l = items; l != NULL; l = l->next)
+    if (GTK_IS_ACTIONABLE (l->data) &&
+        g_strcmp0 (gtk_actionable_get_action_name (l->data), full) == 0)
+      {
+        const gchar *label = g_object_get_data (l->data, "mc-label");
+        gchar       *tip = why != NULL ? g_strdup_printf ("%s\n%s", label, why)
+                                       : g_strdup (label);
+
+        gtk_tool_item_set_tooltip_text (l->data, tip);
+        g_free (tip);
+      }
+  g_list_free (items);
+  g_free (full);
+}
+
+static void
+update_commands (McWindow *w)
+{
+  McPanel       *panel = active_panel (w);
+  GPtrArray     *items;
+  const McEntry *at;
+  const gchar   *here, *there;
+  const gchar   *busy = "Wait for the operation in progress to end";
+  const gchar   *transfer_why = NULL, *item_why = NULL, *edit_why = NULL;
+
+  if (w->toolbar == NULL || w->why_not == NULL)
+    return;                   /* still being built */
+  items = mc_panel_get_selection (panel);
+  at = mc_panel_get_cursor_entry (panel);
+  here = mc_panel_get_location (panel);
+  there = mc_panel_get_location (other_panel (w));
+
+  if (w->busy)
+    transfer_why = item_why = busy;
+  else if (items->len == 0)
+    transfer_why = item_why = "Nothing to act on: “..” is not an item";
+  else if (there == NULL || g_strcmp0 (here, there) == 0)
+    transfer_why = "Both panels show the same folder: open another one on "
+                   "the other side to copy or move there";
+  if (at == NULL || at->is_dir)
+    edit_why = why_not_edit (w);
+
+  set_command (w, "copy", transfer_why);
+  set_command (w, "move", transfer_why);
+  set_command (w, "rename", item_why);
+  set_command (w, "delete", item_why);
+  set_command (w, "edit", edit_why);
+  set_command (w, "go-back", mc_panel_can_go_back (panel)
+                                 ? NULL : "Nothing to go back to");
+  set_command (w, "go-forward", mc_panel_can_go_forward (panel)
+                                    ? NULL : "Nothing to go forward to");
+  g_ptr_array_unref (items);
+}
+
+/* A key of a command that is off: say why, instead of nothing at all. */
+static gboolean
+explain_key (McWindow *w, GdkEventKey *event)
+{
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (w->window));
+  guint           mods = event->state & gtk_accelerator_get_default_mod_mask ();
+  GHashTableIter  iter;
+  gpointer        name, why;
+
+  if (app == NULL)
+    return FALSE;
+  g_hash_table_iter_init (&iter, w->why_not);
+  while (g_hash_table_iter_next (&iter, &name, &why))
+    {
+      gchar  *full = g_strconcat ("win.", (const gchar *) name, NULL);
+      gchar **accels = gtk_application_get_accels_for_action (app, full);
+      gsize   i;
+      gboolean match = FALSE;
+
+      for (i = 0; accels[i] != NULL && !match; i++)
+        {
+          guint           key;
+          GdkModifierType accel_mods;
+
+          gtk_accelerator_parse (accels[i], &key, &accel_mods);
+          match = key != 0 && gdk_keyval_to_lower (event->keyval) == key &&
+                  mods == accel_mods;
+        }
+      g_strfreev (accels);
+      g_free (full);
+      if (match)
+        {
+          notify (w, GTK_MESSAGE_WARNING, "%s", (const gchar *) why);
+          return TRUE;
+        }
+    }
+  return FALSE;
+}
+
+/* The bar of notices, hidden until there is something to say. */
+static GtkWidget *
+build_notice (McWindow *w)
+{
+  GtkWidget *content;
+
+  w->notice = gtk_revealer_new ();
+  gtk_revealer_set_transition_type (GTK_REVEALER (w->notice),
+                                    GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+  w->notice_bar = gtk_info_bar_new ();
+  gtk_info_bar_set_show_close_button (GTK_INFO_BAR (w->notice_bar), TRUE);
+  w->notice_label = gtk_label_new ("");
+  gtk_label_set_xalign (GTK_LABEL (w->notice_label), 0.0);
+  gtk_label_set_line_wrap (GTK_LABEL (w->notice_label), TRUE);
+  content = gtk_info_bar_get_content_area (GTK_INFO_BAR (w->notice_bar));
+  gtk_container_add (GTK_CONTAINER (content), w->notice_label);
+  gtk_container_add (GTK_CONTAINER (w->notice), w->notice_bar);
+  g_signal_connect (w->notice_bar, "response",
+                    G_CALLBACK (on_notice_response), w);
+  return w->notice;
+}
 
 /* ---- what the panels ask ------------------------------------------------ */
 
@@ -1029,6 +1344,7 @@ on_panel_focused (McPanel *panel, gpointer user_data)
   mc_panel_set_active (w->panels[1], w->active == 1);
   if (w->sides[0] != NULL)
     update_preview (w);
+  update_commands (w);
 }
 
 /* Enter on a file: a plugin may open it like a folder (an archive);
@@ -1052,6 +1368,9 @@ static gboolean
 on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
 {
   McWindow *w = user_data;
+
+  if (explain_key (w, event))
+    return TRUE;
 
   switch (event->keyval)
     {
@@ -1162,6 +1481,9 @@ mc_window_free (gpointer data)
   mc_preview_free (w->previews[0]);
   mc_preview_free (w->previews[1]);
   g_ptr_array_unref (w->bookmarks);
+  if (w->notice_timer != 0)
+    g_source_remove (w->notice_timer);
+  g_hash_table_unref (w->why_not);
   g_free (w);
 }
 
@@ -1187,7 +1509,7 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
 
 /* The commands used most, as icons. */
 static GtkWidget *
-build_toolbar (void)
+build_toolbar (McWindow *w)
 {
   static const struct {
     const gchar *icon;        /* NULL: a separator */
@@ -1195,6 +1517,8 @@ build_toolbar (void)
     const gchar *action;
     gboolean     toggle;
   } items[] = {
+    { "go-previous", "Back (Alt+Left)", "win.go-back" },
+    { "go-next", "Forward (Alt+Right)", "win.go-forward" },
     { "go-up", "The folder above (Alt+Up)", "win.go-up" },
     { "go-home", "Home folder (Alt+Home)", "win.go-home" },
     { "view-refresh", "Refresh (Ctrl+R)", "win.refresh" },
@@ -1234,6 +1558,9 @@ build_toolbar (void)
           gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (item),
                                          items[i].icon);
           gtk_tool_item_set_tooltip_text (item, items[i].label);
+          /* The tooltip says it again, with why the command is off. */
+          g_object_set_data (G_OBJECT (item), "mc-label",
+                             (gpointer) items[i].label);
           gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
                                           items[i].action);
           /* The keyboard focus stays in the panels. */
@@ -1479,9 +1806,12 @@ mc_window_new (GtkApplication *app)
   gtk_paned_set_position (GTK_PANED (paned), settings->width / 2);
 
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_box_pack_start (GTK_BOX (box), build_toolbar (), FALSE, FALSE, 0);
+  w->why_not = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, g_free);
+  w->toolbar = build_toolbar (w);
+  gtk_box_pack_start (GTK_BOX (box), w->toolbar, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), scroller, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), paned, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), build_notice (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
                       FALSE, FALSE, 0);
@@ -1500,6 +1830,7 @@ mc_window_new (GtkApplication *app)
   gtk_widget_show_all (box);
   mc_panel_grab_focus (w->panels[0]);
   on_panel_focused (w->panels[0], w);
+  update_commands (w);
   return w->window;
 }
 
@@ -1547,6 +1878,16 @@ mc_window_get_panel (GtkWidget *window, gint side)
   McWindow *w = get_data (window);
 
   return w != NULL ? w->panels[side == 1 ? 1 : 0] : NULL;
+}
+
+const gchar *
+mc_window_get_notice (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  if (w == NULL || !gtk_revealer_get_reveal_child (GTK_REVEALER (w->notice)))
+    return NULL;
+  return gtk_label_get_text (GTK_LABEL (w->notice_label));
 }
 
 gboolean

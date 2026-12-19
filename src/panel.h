@@ -40,6 +40,16 @@ const gchar *mc_panel_get_location (McPanel *panel);
 void mc_panel_reload (McPanel *panel);
 void mc_panel_go_up  (McPanel *panel);
 
+/* The folders the panel has been in, as a browser does: Back returns to
+ * the folder before, with the cursor on the row it was on, and Forward
+ * undoes Back. Going somewhere new forgets the way forward. FALSE if there
+ * is nowhere to go, or the folder cannot be listed any more (the panel
+ * says why, and that step is dropped). */
+gboolean mc_panel_go_back        (McPanel *panel);
+gboolean mc_panel_go_forward     (McPanel *panel);
+gboolean mc_panel_can_go_back    (McPanel *panel);
+gboolean mc_panel_can_go_forward (McPanel *panel);
+
 void mc_panel_set_show_hidden (McPanel *panel, gboolean show);
 
 /* The entries to act on: the selected rows or, with none selected, the

@@ -38,7 +38,48 @@ struct _McPanel {
   gchar        *error;          /* shown in the status line until the next
                                  * successful load */
   GCancellable *cancellable;    /* stops a mount still running at the end */
+
+  /* Where the panel has been: Back and Forward. */
+  GPtrArray    *back;           /* HistoryStep*, the last one most recent */
+  GPtrArray    *forward;        /* HistoryStep*, the last one next */
+  gboolean      travelling;     /* a move through them: not a new step */
 };
+
+/* A folder left, and the row the cursor was on there. */
+typedef struct {
+  gchar *uri;
+  gchar *name;
+} HistoryStep;
+
+#define HISTORY_MAX 100
+
+static void
+history_step_free (gpointer data)
+{
+  HistoryStep *step = data;
+
+  g_free (step->uri);
+  g_free (step->name);
+  g_free (step);
+}
+
+static HistoryStep *
+history_step_new (const gchar *uri, const gchar *name)
+{
+  HistoryStep *step = g_new0 (HistoryStep, 1);
+
+  step->uri = g_strdup (uri);
+  step->name = g_strdup (name);
+  return step;
+}
+
+static void
+history_push (GPtrArray *steps, HistoryStep *step)
+{
+  g_ptr_array_add (steps, step);
+  if (steps->len > HISTORY_MAX)
+    g_ptr_array_remove_index (steps, 0);
+}
 
 /* ---- rows --------------------------------------------------------------- */
 
@@ -321,6 +362,18 @@ load (McPanel *p, const gchar *uri, const gchar *select_uri,
   if (entries == NULL)
     return FALSE;
 
+  /* Another folder: the one left is a step back, and the way forward is
+   * forgotten, unless this is Back or Forward itself. */
+  if (p->uri != NULL && g_strcmp0 (p->uri, uri) != 0 && !p->travelling)
+    {
+      GtkTreeIter iter;
+      McEntry    *at = cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
+
+      history_push (p->back,
+                    history_step_new (p->uri, at != NULL ? at->name : NULL));
+      g_ptr_array_set_size (p->forward, 0);
+    }
+
   /* The store points into the old entries: empty it before they go. */
   gtk_list_store_clear (p->store);
   g_clear_pointer (&p->entries, g_ptr_array_unref);
@@ -476,6 +529,74 @@ mc_panel_go_up (McPanel *p)
       mc_panel_set_location (p, parent);
       g_free (parent);
     }
+}
+
+/* Back (forward = FALSE) or Forward: the folder of the step, with the
+ * cursor where it was; the folder left goes on the other list. */
+static gboolean
+travel (McPanel *p, gboolean forward)
+{
+  GPtrArray   *from = forward ? p->forward : p->back;
+  GPtrArray   *to = forward ? p->back : p->forward;
+  HistoryStep *step;
+  GtkTreeIter  iter;
+  McEntry     *at;
+  gchar       *left_uri, *left_name;
+  GError      *error = NULL;
+  gboolean     ok;
+
+  if (from->len == 0 || p->uri == NULL)
+    return FALSE;
+  step = g_ptr_array_steal_index (from, from->len - 1);
+  at = cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
+  left_uri = g_strdup (p->uri);
+  left_name = at != NULL ? g_strdup (at->name) : NULL;
+
+  /* On the other list before the load, which tells the window: it then
+   * sees both lists as they will be. */
+  history_push (to, history_step_new (left_uri, left_name));
+  p->travelling = TRUE;
+  ok = load (p, step->uri, NULL, step->name, &error);
+  p->travelling = FALSE;
+  if (ok)
+    history_step_free (step);
+  else
+    {
+      g_ptr_array_remove_index (to, to->len - 1);
+      /* Gone, or out of reach: say so, and leave the step out. */
+      set_error (p, error->message);
+      g_error_free (error);
+      history_step_free (step);
+      if (p->callbacks.cursor_moved != NULL)
+        p->callbacks.cursor_moved (p, p->callbacks.user_data);
+    }
+  g_free (left_uri);
+  g_free (left_name);
+  return ok;
+}
+
+gboolean
+mc_panel_go_back (McPanel *p)
+{
+  return travel (p, FALSE);
+}
+
+gboolean
+mc_panel_go_forward (McPanel *p)
+{
+  return travel (p, TRUE);
+}
+
+gboolean
+mc_panel_can_go_back (McPanel *p)
+{
+  return p->back->len > 0;
+}
+
+gboolean
+mc_panel_can_go_forward (McPanel *p)
+{
+  return p->forward->len > 0;
 }
 
 void
@@ -665,6 +786,13 @@ on_view_button_press (GtkWidget *widget, GdkEventButton *event,
            gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), &iter, path);
   g_clear_pointer (&path, gtk_tree_path_free);
 
+  /* The side buttons of a mouse: back and forward. */
+  if (event->button == 8 || event->button == 9)
+    {
+      travel (p, event->button == 9);
+      return TRUE;
+    }
+
   /* Ctrl+click marks, like Insert. */
   if (event->button == GDK_BUTTON_PRIMARY &&
       (event->state & GDK_CONTROL_MASK) != 0)
@@ -817,6 +945,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   if (callbacks != NULL)
     p->callbacks = *callbacks;
   p->cancellable = g_cancellable_new ();
+  p->back = g_ptr_array_new_with_free_func (history_step_free);
+  p->forward = g_ptr_array_new_with_free_func (history_step_free);
   p->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
 
   p->store = gtk_list_store_new (N_COLUMNS, G_TYPE_ICON, G_TYPE_STRING,
@@ -908,6 +1038,8 @@ mc_panel_free (McPanel *p)
     return;
 
   g_cancellable_cancel (p->cancellable);
+  g_ptr_array_unref (p->back);
+  g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);
   g_signal_handlers_disconnect_by_data (p->path_entry, p);
   for (i = 0; i < G_N_ELEMENTS (p->sort_columns); i++)

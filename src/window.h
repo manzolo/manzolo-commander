@@ -16,6 +16,18 @@ void mc_window_refresh (GtkWidget *window);
 /* The left (0) or the right (1) panel, a McPanel* (see panel.h). */
 gpointer mc_window_get_panel (GtkWidget *window, gint side);
 
+/* The notice shown now at the bottom of the window, or NULL. */
+const gchar *mc_window_get_notice (GtkWidget *window);
+
+/* How the window opens a file with its program and starts the editor. The
+ * tests put recorders here, so that nothing is launched; NULL puts back
+ * the real ones. */
+typedef struct {
+  gboolean (*open_with) (GAppInfo *app, const gchar *uri, GError **error);
+  gboolean (*spawn)     (gchar **argv, GError **error);
+} McLaunchHooks;
+void mc_window_set_launch_hooks (const McLaunchHooks *hooks);
+
 /* TRUE while a copy, a move or a delete is running. */
 gboolean mc_window_is_busy (GtkWidget *window);
 

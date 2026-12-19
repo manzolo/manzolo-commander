@@ -292,6 +292,8 @@ setup_menubar (GtkApplication *app)
     { "_Quit", "app.quit" },
   };
   static const MenuItem go_items[] = {
+    { "_Back", "win.go-back" },
+    { "_Forward", "win.go-forward" },
     { "_Up", "win.go-up" },
     { "_Home Folder", "win.go-home" },
     { "_Location…", "win.focus-path" },
@@ -350,6 +352,8 @@ setup_shortcuts (GtkApplication *app)
     { "win.swap", { "<Primary>u" } },
     { "win.same-folder", { "<Alt>i" } },
     { "win.go-up", { "<Alt>Up" } },
+    { "win.go-back", { "<Alt>Left" } },
+    { "win.go-forward", { "<Alt>Right" } },
     { "win.go-home", { "<Alt>Home" } },
   };
   gsize i;

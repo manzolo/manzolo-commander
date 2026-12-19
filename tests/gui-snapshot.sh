@@ -26,6 +26,8 @@ server=$!
 trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
 sleep 1
 
-GDK_BACKEND=broadway BROADWAY_DISPLAY=$display XDG_CONFIG_HOME=$config \
+# A GTK critical is a bug: it stops the run.
+G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
+  XDG_CONFIG_HOME=$config \
   HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$root/build/plugins \
   "$root/build/gui-snapshot" "$out"

@@ -328,6 +328,93 @@ selection_length (gint side)
 
 /* ---- the script --------------------------------------------------------- */
 
+/* ---- launching, recorded instead of done -------------------------------- */
+
+static gchar *opened_uri;       /* what F3 handed to a program */
+static gchar *edited_path;      /* what F4 handed to the editor */
+static gchar *editor_started;
+
+static gboolean
+record_open (GAppInfo *program, const gchar *uri, GError **error)
+{
+  g_free (opened_uri);
+  opened_uri = g_strdup (uri);
+  return TRUE;
+}
+
+static gboolean
+record_spawn (gchar **argv, GError **error)
+{
+  g_free (editor_started);
+  g_free (edited_path);
+  editor_started = g_path_get_basename (argv[0]);
+  edited_path = g_strdup (argv[1]);
+  return TRUE;
+}
+
+static GtkWidget *
+list_of (gint side)
+{
+  return find_widget (mc_panel_get_widget (panel (side)), is_type,
+                      GSIZE_TO_POINTER (GTK_TYPE_TREE_VIEW));
+}
+
+/* A key pressed with the focus in a panel's list, as the keyboard would. */
+static void
+press_key (gint side, guint keyval)
+{
+  GtkWidget *list = list_of (side);
+  GdkEvent  *event = gdk_event_new (GDK_KEY_PRESS);
+  GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+
+  /* To the window, which tries its shortcuts first and then gives the key
+   * to the widget with the focus: the list. */
+  gtk_widget_grab_focus (list);
+  event->any.window = g_object_ref (gtk_widget_get_window (window ()));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (seat));
+  event->key.keyval = keyval;
+  gtk_widget_event (window (), event);
+  gdk_event_free (event);
+}
+
+static gboolean
+notice_says (const gchar *text)
+{
+  const gchar *notice = mc_window_get_notice (window ());
+
+  return notice != NULL && strstr (notice, text) != NULL;
+}
+
+static gboolean
+command_on (const gchar *name)
+{
+  return g_action_group_get_action_enabled (G_ACTION_GROUP (window ()), name);
+}
+
+/* The tooltip of the icon of a command. */
+static gchar *
+tooltip_of (const gchar *action)
+{
+  GtkWidget *bar = find_widget (window (), is_type,
+                                GSIZE_TO_POINTER (GTK_TYPE_TOOLBAR));
+  gint       i;
+
+  for (i = 0; bar != NULL && i < gtk_toolbar_get_n_items (GTK_TOOLBAR (bar));
+       i++)
+    {
+      GtkToolItem *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (bar), i);
+
+      if (GTK_IS_ACTIONABLE (item) &&
+          g_strcmp0 (gtk_actionable_get_action_name (GTK_ACTIONABLE (item)),
+                     action) == 0)
+        /* A tool item keeps its tooltip on the button inside. */
+        return gtk_widget_get_tooltip_text (
+            gtk_bin_get_child (GTK_BIN (item)));
+    }
+  return NULL;
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -583,6 +670,123 @@ next_step (gpointer user_data)
         uri = uri_of ("sinistra");
         CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), uri) == 0);
         g_free (uri);
+      }
+      break;
+
+    case 20:    /* F3 enters a folder; Back and Forward, as in a browser */
+      {
+        static const McLaunchHooks recorders = { record_open, record_spawn };
+        gchar *inside = uri_of ("destra/documenti");
+        gchar *destra = uri_of ("destra");
+
+        mc_window_set_launch_hooks (&recorders);
+        mc_panel_grab_focus (panel (1));
+        mc_panel_set_location (panel (1), destra);
+        mc_panel_select_name (panel (1), "documenti");
+        win_action ("view");
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), inside) == 0);
+        CHECK (command_on ("go-back"));
+        CHECK (!command_on ("go-forward"));
+        win_action ("go-back");
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), destra) == 0);
+        /* Back where it was, on the folder it left. */
+        CHECK (mc_panel_get_cursor_entry (panel (1)) != NULL &&
+               g_str_equal (mc_panel_get_cursor_entry (panel (1))->name,
+                            "documenti"));
+        CHECK (command_on ("go-forward"));
+        win_action ("go-forward");
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), inside) == 0);
+        /* Somewhere new: the way forward is forgotten. */
+        win_action ("go-back");
+        win_action ("go-up");
+        CHECK (!command_on ("go-forward"));
+        win_action ("go-back");
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), destra) == 0);
+        g_free (inside);
+        g_free (destra);
+      }
+      break;
+
+    case 21:    /* F3 and F4 on a file say what they do; F4 on a folder,
+                 * why not */
+      {
+        gchar *path = path_of ("destra/alfa.txt");
+        gchar *saved_editor = settings_get ()->editor;
+
+        mc_panel_select_name (panel (1), "alfa.txt");
+        win_action ("view");
+        if (opened_uri != NULL)
+          {
+            CHECK (g_str_has_suffix (opened_uri, "/destra/alfa.txt"));
+            CHECK (notice_says ("Opening “alfa.txt” with "));
+          }
+        else
+          /* A system with no program for text. */
+          CHECK (notice_says ("No program is set to open “alfa.txt”"));
+
+        settings_get ()->editor = g_strdup ("sh");
+        CHECK (command_on ("edit"));
+        win_action ("edit");
+        CHECK (g_strcmp0 (editor_started, "sh") == 0);
+        CHECK (g_strcmp0 (edited_path, path) == 0);
+        CHECK (notice_says ("Editing “alfa.txt” with sh"));
+        g_free (settings_get ()->editor);
+        settings_get ()->editor = saved_editor;
+
+        mc_panel_select_name (panel (1), "documenti");
+        CHECK (!command_on ("edit"));
+        press_key (1, GDK_KEY_F4);
+        CHECK (notice_says ("F4 edits files: “documenti” is a folder"));
+        snapshot ("7-notice.png");
+        g_free (path);
+      }
+      break;
+
+    case 22:    /* the same folder on both sides: no copy, no move, and why */
+      {
+        gchar *destra = uri_of ("destra");
+        gchar *sinistra = uri_of ("sinistra");
+        gchar *tip;
+
+        mc_panel_set_location (panel (0), destra);
+        mc_panel_grab_focus (panel (1));
+        CHECK (!command_on ("copy"));
+        CHECK (!command_on ("move"));
+        CHECK (command_on ("rename"));
+        tip = tooltip_of ("win.copy");
+        CHECK (tip != NULL && strstr (tip, "same folder") != NULL);
+        g_free (tip);
+        press_key (1, GDK_KEY_F6);
+        CHECK (notice_says ("Both panels show the same folder"));
+        /* The close button takes the notice away. */
+        gtk_info_bar_response (
+            GTK_INFO_BAR (find_widget (window (), is_type,
+                                       GSIZE_TO_POINTER (GTK_TYPE_INFO_BAR))),
+            GTK_RESPONSE_CLOSE);
+        CHECK (mc_window_get_notice (window ()) == NULL);
+
+        mc_panel_set_location (panel (0), sinistra);
+        mc_panel_grab_focus (panel (1));
+        CHECK (command_on ("copy"));
+        tip = tooltip_of ("win.copy");
+        CHECK (tip != NULL && strstr (tip, "same folder") == NULL);
+        g_free (tip);
+
+        /* On "..": nothing to rename, delete or copy. */
+        {
+          GtkTreePath *top = gtk_tree_path_new_first ();
+
+          gtk_tree_view_set_cursor (GTK_TREE_VIEW (list_of (1)), top, NULL,
+                                    FALSE);
+          gtk_tree_path_free (top);
+        }
+        CHECK (mc_panel_get_cursor_entry (panel (1)) == NULL);
+        CHECK (!command_on ("rename"));
+        CHECK (!command_on ("delete"));
+        CHECK (!command_on ("copy"));
+        mc_window_set_launch_hooks (NULL);
+        g_free (destra);
+        g_free (sinistra);
       }
       break;
 

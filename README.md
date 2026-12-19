@@ -36,6 +36,19 @@ system work and are tested. What is not there yet is listed under
 - A cursor and marks, as in Midnight Commander: Insert marks rows, commands
   act on the marked rows or on the one under the cursor
 - Sorting by name, size or date (click the column headers), folders first
+- Back and Forward for each panel, as in a browser (Alt+Left, Alt+Right,
+  the arrows of the bar, the side buttons of a mouse): back where it was,
+  on the row it left, bookmarks included
+- F3 (Open) enters a folder, goes up from "..", and opens a file with the
+  program the desktop gives its type; a notice at the bottom says which,
+  since that program may already be open somewhere else
+- Notices: what a command does, or why it cannot, shows for five seconds at
+  the bottom of the window (× closes it). Only an operation that stops
+  halfway still asks to be read in a dialog
+- Commands that make no sense are off, with the reason in the tooltip of
+  their icon and in a notice if their key is pressed all the same: copy and
+  move between two panels on the same folder, rename and delete on "..",
+  edit on a folder
 - Hidden files on request, dark theme, the folders of last time. The theme
   is the program's own choice: with the dark theme off it is light even on
   a dark desktop (the light twin of the desktop's theme, or Adwaita)
