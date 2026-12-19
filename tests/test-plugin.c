@@ -1,0 +1,154 @@
+/* test-plugin.c - loading plugins: the example one is accepted and does
+ * what it says, the broken ones are refused, each for its reason.
+ *
+ * The folders with the plugins come from the environment (see meson.build):
+ *   MC_TEST_EXAMPLE_DIR   example.so
+ *   MC_TEST_BROKEN_DIR    bad-version.so, failing-init.so, not-a-plugin.so
+ */
+#include <gmodule.h>
+
+#include "plugin.h"
+#include "vfs.h"
+
+static gchar *
+plugin_path (const gchar *env, const gchar *name)
+{
+  gchar *file = g_strconcat (name, "." G_MODULE_SUFFIX, NULL);
+  gchar *path = g_build_filename (g_getenv (env), file, NULL);
+
+  g_free (file);
+  return path;
+}
+
+static void
+assert_refused (const gchar *name, gint code)
+{
+  gchar  *path = plugin_path ("MC_TEST_BROKEN_DIR", name);
+  GError *error = NULL;
+  guint   plugins_before = mc_plugins_get_all ()->len;
+  guint   actions_before = mc_plugins_get_actions ()->len;
+
+  g_assert_true (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_assert_false (mc_plugin_load (path, &error));
+  g_assert_error (error, G_IO_ERROR, code);
+  g_clear_error (&error);
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, plugins_before);
+  g_assert_cmpuint (mc_plugins_get_actions ()->len, ==, actions_before);
+  g_free (path);
+}
+
+static void
+test_nothing_loaded (void)
+{
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 0);
+  g_assert_cmpuint (mc_plugins_get_actions ()->len, ==, 0);
+  g_assert_null (mc_plugins_find_action ("example.sha256"));
+  /* A folder that is not there holds no plugins. */
+  g_assert_cmpuint (mc_plugins_load_dir ("/nonexistent/plugins"), ==, 0);
+}
+
+static void
+test_broken_plugins_are_refused (void)
+{
+  GError *error = NULL;
+
+  /* Built for another version of the interface: its init, which would
+   * abort, must not run. */
+  assert_refused ("bad-version", G_IO_ERROR_NOT_SUPPORTED);
+  assert_refused ("failing-init", G_IO_ERROR_FAILED);
+  assert_refused ("not-a-plugin", G_IO_ERROR_INVALID_DATA);
+
+  g_assert_false (mc_plugin_load ("/nonexistent/plugin.so", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+  g_clear_error (&error);
+
+  /* A file that is not a library at all. */
+  g_assert_false (mc_plugin_load ("/etc/hostname", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+  g_clear_error (&error);
+}
+
+static void
+test_example_plugin (void)
+{
+  gchar          *path = plugin_path ("MC_TEST_EXAMPLE_DIR", "example");
+  GError         *error = NULL;
+  const McPlugin *plugin;
+  const McAction *action;
+  McEntry         file = { (gchar *) "a.txt", (gchar *) "file:///a.txt" };
+  McEntry         folder = { (gchar *) "dir", (gchar *) "file:///dir", TRUE };
+  const McEntry  *files[] = { &file, &file };
+  const McEntry  *mixed[] = { &file, &folder };
+  McSelection     selection = { "file:///", files, 2, NULL };
+
+  g_assert_true (mc_plugin_load (path, &error));
+  g_assert_no_error (error);
+
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 1);
+  plugin = g_ptr_array_index (mc_plugins_get_all (), 0);
+  g_assert_cmpstr (plugin->name, ==, "example");
+  g_assert_cmpstr (plugin->version, ==, "1.0");
+  g_assert_cmpstr (plugin->path, ==, path);
+
+  /* What it registered. */
+  g_assert_cmpuint (mc_plugins_get_actions ()->len, ==, 1);
+  action = mc_plugins_find_action ("example.sha256");
+  g_assert_nonnull (action);
+  g_assert_cmpstr (action->label, ==, "Calcola SHA-256");
+  g_assert_null (mc_plugins_find_action ("example.altro"));
+
+  /* The action is for files only, and for at least one. */
+  g_assert_true (action->applies (&selection, action->user_data));
+  selection.entries = mixed;
+  g_assert_false (action->applies (&selection, action->user_data));
+  selection.n_entries = 0;
+  g_assert_false (action->applies (&selection, action->user_data));
+
+  /* The same plugin twice: refused, and its action is not doubled. */
+  g_assert_false (mc_plugin_load (path, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 1);
+  g_assert_cmpuint (mc_plugins_get_actions ()->len, ==, 1);
+
+  g_free (path);
+}
+
+/* A whole folder: the good ones are loaded, the others are reported and
+ * skipped. */
+static void
+test_load_dir (void)
+{
+  g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*bad-version*");
+  g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*failing-init*");
+  g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*not-a-plugin*");
+  g_assert_cmpuint (mc_plugins_load_dir (g_getenv ("MC_TEST_BROKEN_DIR")),
+                    ==, 0);
+  g_test_assert_expected_messages ();
+
+  /* Already loaded by the test before: refused again, with a warning. */
+  g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*example*");
+  g_assert_cmpuint (mc_plugins_load_dir (g_getenv ("MC_TEST_EXAMPLE_DIR")),
+                    ==, 0);
+  g_test_assert_expected_messages ();
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 1);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  mc_vfs_init ();
+
+  g_assert_nonnull (g_getenv ("MC_TEST_EXAMPLE_DIR"));
+  g_assert_nonnull (g_getenv ("MC_TEST_BROKEN_DIR"));
+
+  /* In this order: each test starts from what the one before left. */
+  g_test_add_func ("/plugin/nothing-loaded", test_nothing_loaded);
+  g_test_add_func ("/plugin/broken-plugins-are-refused",
+                   test_broken_plugins_are_refused);
+  g_test_add_func ("/plugin/example-plugin", test_example_plugin);
+  g_test_add_func ("/plugin/load-dir", test_load_dir);
+
+  return g_test_run ();
+}

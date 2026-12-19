@@ -1,0 +1,904 @@
+/* panel.c - one of the two panels. See panel.h.
+ *
+ * As in Midnight Commander there are a cursor and marks: the cursor is the
+ * one highlighted row, moved with the arrows; Insert marks rows, which stay
+ * marked while the cursor moves on. Commands act on the marked rows or,
+ * with none marked, on the row under the cursor.
+ */
+#include "panel.h"
+
+#include <gdk/gdkkeysyms.h>
+
+enum {
+  COL_ICON,
+  COL_NAME,
+  COL_SIZE,
+  COL_DATE,
+  COL_MODE,
+  COL_MARKED,
+  COL_WEIGHT,
+  COL_ENTRY,      /* McEntry*, owned by the panel; NULL for ".." */
+  N_COLUMNS
+};
+
+struct _McPanel {
+  McPanelCallbacks   callbacks;
+  GtkWidget         *box;
+  GtkWidget         *path_entry;
+  GtkWidget         *view;
+  GtkWidget         *status;
+  GtkListStore      *store;
+  GtkTreeViewColumn *sort_columns[3];   /* indexed by McSortColumn */
+
+  gchar        *uri;            /* the folder shown, NULL before the first */
+  GPtrArray    *entries;        /* McEntry*, everything in the folder */
+  gboolean      show_hidden;
+  McSortColumn  sort_column;
+  gboolean      sort_descending;
+  gchar        *error;          /* shown in the status line until the next
+                                 * successful load */
+  GCancellable *cancellable;    /* stops a mount still running at the end */
+};
+
+/* ---- rows --------------------------------------------------------------- */
+
+static gint
+compare_entries (gconstpointer a, gconstpointer b, gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  return mc_entry_compare (*(McEntry *const *) a, *(McEntry *const *) b,
+                           p->sort_column, p->sort_descending);
+}
+
+static gchar *
+format_date (gint64 mtime)
+{
+  GDateTime *when;
+  gchar     *text;
+
+  if (mtime == 0)
+    return g_strdup ("");
+  when = g_date_time_new_from_unix_local (mtime);
+  if (when == NULL)
+    return g_strdup ("");
+  text = g_date_time_format (when, "%Y-%m-%d %H:%M");
+  g_date_time_unref (when);
+  return text;
+}
+
+static void
+append_row (McPanel *p, McEntry *entry)
+{
+  GtkTreeIter iter;
+  gchar      *name = g_filename_display_name (entry->name);
+  gchar      *size = entry->is_dir ? g_strdup ("")
+                                   : g_format_size (entry->size);
+  gchar      *date = format_date (entry->mtime);
+  gchar      *mode = mc_entry_format_mode (entry);
+
+  gtk_list_store_append (p->store, &iter);
+  gtk_list_store_set (p->store, &iter,
+                      COL_ICON, entry->is_dir ? "folder" : "text-x-generic",
+                      COL_NAME, name,
+                      COL_SIZE, size,
+                      COL_DATE, date,
+                      COL_MODE, mode,
+                      COL_MARKED, FALSE,
+                      COL_WEIGHT, PANGO_WEIGHT_NORMAL,
+                      COL_ENTRY, entry,
+                      -1);
+  g_free (name);
+  g_free (size);
+  g_free (date);
+  g_free (mode);
+}
+
+static McEntry *
+entry_at (McPanel *p, GtkTreeIter *iter)
+{
+  McEntry *entry = NULL;
+
+  gtk_tree_model_get (GTK_TREE_MODEL (p->store), iter, COL_ENTRY, &entry, -1);
+  return entry;
+}
+
+static gboolean
+cursor_iter (McPanel *p, GtkTreeIter *iter)
+{
+  GtkTreePath *path = NULL;
+  gboolean     ok;
+
+  gtk_tree_view_get_cursor (GTK_TREE_VIEW (p->view), &path, NULL);
+  if (path == NULL)
+    return FALSE;
+  ok = gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), iter, path);
+  gtk_tree_path_free (path);
+  return ok;
+}
+
+static void
+set_cursor (McPanel *p, GtkTreeIter *iter)
+{
+  GtkTreePath *path = gtk_tree_model_get_path (GTK_TREE_MODEL (p->store),
+                                               iter);
+
+  gtk_tree_view_set_cursor (GTK_TREE_VIEW (p->view), path, NULL, FALSE);
+  gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (p->view), path, NULL, FALSE,
+                                0, 0);
+  gtk_tree_path_free (path);
+}
+
+/* ---- the status line ---------------------------------------------------- */
+
+static void
+update_status (McPanel *p)
+{
+  GtkStyleContext *context = gtk_widget_get_style_context (p->status);
+  GtkTreeModel    *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter      iter;
+  guint            total = 0, marked = 0;
+  guint64          marked_size = 0;
+  gchar           *text;
+
+  if (p->error != NULL)
+    {
+      gtk_style_context_add_class (context, "mc-error");
+      gtk_label_set_text (GTK_LABEL (p->status), p->error);
+      return;
+    }
+  gtk_style_context_remove_class (context, "mc-error");
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        McEntry *entry = NULL;
+        gboolean is_marked = FALSE;
+
+        gtk_tree_model_get (model, &iter, COL_ENTRY, &entry,
+                            COL_MARKED, &is_marked, -1);
+        if (entry == NULL)
+          continue;
+        total++;
+        if (is_marked)
+          {
+            marked++;
+            marked_size += entry->is_dir ? 0 : entry->size;
+          }
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+
+  if (marked > 0)
+    {
+      gchar *size = g_format_size (marked_size);
+
+      text = g_strdup_printf ("%u selezionati di %u — %s", marked, total,
+                              size);
+      g_free (size);
+    }
+  else
+    text = g_strdup_printf (total == 1 ? "%u elemento" : "%u elementi", total);
+  gtk_label_set_text (GTK_LABEL (p->status), text);
+  g_free (text);
+}
+
+static void
+set_error (McPanel *p, const gchar *message)
+{
+  g_free (p->error);
+  p->error = g_strdup (message);
+  update_status (p);
+}
+
+/* ---- marks -------------------------------------------------------------- */
+
+static void
+set_marked (McPanel *p, GtkTreeIter *iter, gboolean marked)
+{
+  if (entry_at (p, iter) == NULL)       /* ".." cannot be marked */
+    return;
+  gtk_list_store_set (p->store, iter,
+                      COL_MARKED, marked,
+                      COL_WEIGHT, marked ? PANGO_WEIGHT_BOLD
+                                         : PANGO_WEIGHT_NORMAL,
+                      -1);
+}
+
+static gboolean
+is_marked (McPanel *p, GtkTreeIter *iter)
+{
+  gboolean marked = FALSE;
+
+  gtk_tree_model_get (GTK_TREE_MODEL (p->store), iter, COL_MARKED, &marked,
+                      -1);
+  return marked;
+}
+
+typedef enum { MARK_ALL, MARK_INVERT } MarkMode;
+
+static void
+mark_rows (McPanel *p, MarkMode mode)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      set_marked (p, &iter, mode == MARK_ALL || !is_marked (p, &iter));
+    while (gtk_tree_model_iter_next (model, &iter));
+  update_status (p);
+}
+
+/* Insert: marks the row under the cursor, or takes the mark off, and moves
+ * to the next one, so that holding the key marks a run of rows. */
+static void
+toggle_mark_and_advance (McPanel *p)
+{
+  GtkTreeIter iter;
+
+  if (!cursor_iter (p, &iter))
+    return;
+  set_marked (p, &iter, !is_marked (p, &iter));
+  if (gtk_tree_model_iter_next (GTK_TREE_MODEL (p->store), &iter))
+    set_cursor (p, &iter);
+  update_status (p);
+}
+
+/* ---- loading a folder --------------------------------------------------- */
+
+/* Fills the list from p->entries. The cursor goes on the entry of that
+ * location or, failing that, of that name, or on the first row. */
+static void
+fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
+{
+  const McVfs  *vfs = mc_vfs_for_uri (p->uri);
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter, chosen;
+  gboolean      found = FALSE;
+  gchar        *parent;
+  guint         i;
+
+  g_ptr_array_sort_with_data (p->entries, compare_entries, p);
+
+  gtk_list_store_clear (p->store);
+  parent = vfs->get_parent (p->uri);
+  if (parent != NULL)
+    {
+      gtk_list_store_append (p->store, &iter);
+      gtk_list_store_set (p->store, &iter,
+                          COL_ICON, "go-up",
+                          COL_NAME, "..",
+                          COL_WEIGHT, PANGO_WEIGHT_NORMAL,
+                          -1);
+      g_free (parent);
+    }
+  for (i = 0; i < p->entries->len; i++)
+    {
+      McEntry *entry = g_ptr_array_index (p->entries, i);
+
+      if (p->show_hidden || !entry->is_hidden)
+        append_row (p, entry);
+    }
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    {
+      chosen = iter;
+      do
+        {
+          McEntry *entry = entry_at (p, &iter);
+
+          if (entry == NULL)
+            continue;
+          if (select_uri != NULL && g_str_equal (entry->uri, select_uri))
+            {
+              chosen = iter;
+              found = TRUE;
+            }
+          else if (!found && select_name != NULL &&
+                   g_str_equal (entry->name, select_name))
+            chosen = iter;
+        }
+      while (gtk_tree_model_iter_next (model, &iter));
+      set_cursor (p, &chosen);
+    }
+  update_status (p);
+}
+
+static gboolean
+load (McPanel *p, const gchar *uri, const gchar *select_uri,
+      const gchar *select_name, GError **error)
+{
+  const McVfs *vfs = mc_vfs_for_uri (uri);
+  GPtrArray   *entries = vfs->list (uri, NULL, error);
+  gchar       *shown;
+
+  if (entries == NULL)
+    return FALSE;
+
+  /* The store points into the old entries: empty it before they go. */
+  gtk_list_store_clear (p->store);
+  g_clear_pointer (&p->entries, g_ptr_array_unref);
+  p->entries = entries;
+
+  if (p->uri != uri)
+    {
+      g_free (p->uri);
+      p->uri = g_strdup (uri);
+    }
+  g_clear_pointer (&p->error, g_free);
+
+  shown = vfs->display_name (p->uri);
+  gtk_entry_set_text (GTK_ENTRY (p->path_entry), shown);
+  g_free (shown);
+
+  fill (p, select_uri, select_name);
+  return TRUE;
+}
+
+static void
+reset_path_entry (McPanel *p)
+{
+  gchar *shown;
+
+  if (p->uri == NULL)
+    return;
+  shown = mc_vfs_for_uri (p->uri)->display_name (p->uri);
+  gtk_entry_set_text (GTK_ENTRY (p->path_entry), shown);
+  g_free (shown);
+}
+
+typedef struct {
+  McPanel *panel;
+  gchar   *uri;
+} MountRequest;
+
+static void
+on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  MountRequest *request = user_data;
+  GError       *error = NULL;
+
+  g_file_mount_enclosing_volume_finish (G_FILE (source), result, &error);
+
+  /* Cancelled means the panel is gone: do not touch it. */
+  if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+      McPanel *p = request->panel;
+      gboolean mounted = error == NULL ||
+          g_error_matches (error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED);
+
+      g_clear_error (&error);
+      if (!mounted || !load (p, request->uri, NULL, NULL, &error))
+        {
+          set_error (p, error != NULL ? error->message
+                                      : "Impossibile raggiungere la risorsa");
+          reset_path_entry (p);
+        }
+    }
+  g_clear_error (&error);
+  g_free (request->uri);
+  g_free (request);
+}
+
+/* A network location that is not connected yet: connect, asking for the
+ * password if it takes one, then show it. */
+static void
+mount_and_load (McPanel *p, const gchar *uri)
+{
+  GtkWidget       *toplevel = gtk_widget_get_toplevel (p->box);
+  GMountOperation *operation = gtk_mount_operation_new (
+      GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL);
+  MountRequest    *request = g_new0 (MountRequest, 1);
+  GFile           *file = g_file_new_for_uri (uri);
+
+  request->panel = p;
+  request->uri = g_strdup (uri);
+  set_error (p, "Connessione in corso…");
+  g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, operation,
+                                 p->cancellable, on_mounted, request);
+  g_object_unref (file);
+  g_object_unref (operation);
+}
+
+void
+mc_panel_set_location (McPanel *p, const gchar *uri)
+{
+  GError *error = NULL;
+  gchar  *previous = g_strdup (p->uri);
+  gchar  *target = g_strdup (uri);    /* `uri` may be an entry's, freed
+                                       * while loading */
+
+  /* Coming up from a folder, the cursor lands on the folder just left. */
+  if (!load (p, target, previous, NULL, &error))
+    {
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
+          mc_vfs_for_uri (target) == mc_vfs_gio ())
+        mount_and_load (p, target);
+      else
+        {
+          set_error (p, error->message);
+          reset_path_entry (p);
+        }
+      g_error_free (error);
+    }
+  g_free (target);
+  g_free (previous);
+}
+
+GtkWidget *
+mc_panel_get_widget (McPanel *p)
+{
+  return p->box;
+}
+
+const gchar *
+mc_panel_get_location (McPanel *p)
+{
+  return p->uri;
+}
+
+void
+mc_panel_reload (McPanel *p)
+{
+  GtkTreeIter iter;
+  GError     *error = NULL;
+  gchar      *name = NULL;
+
+  if (p->uri == NULL)
+    return;
+  if (cursor_iter (p, &iter) && entry_at (p, &iter) != NULL)
+    name = g_strdup (entry_at (p, &iter)->name);
+
+  if (!load (p, p->uri, NULL, name, &error))
+    {
+      set_error (p, error->message);
+      g_error_free (error);
+    }
+  g_free (name);
+}
+
+void
+mc_panel_go_up (McPanel *p)
+{
+  gchar *parent;
+
+  if (p->uri == NULL)
+    return;
+  parent = mc_vfs_for_uri (p->uri)->get_parent (p->uri);
+  if (parent != NULL)
+    {
+      mc_panel_set_location (p, parent);
+      g_free (parent);
+    }
+}
+
+void
+mc_panel_set_show_hidden (McPanel *p, gboolean show)
+{
+  GtkTreeIter iter;
+  gchar      *name = NULL;
+
+  if (p->show_hidden == show)
+    return;
+  p->show_hidden = show;
+  if (p->uri == NULL)
+    return;
+
+  if (cursor_iter (p, &iter) && entry_at (p, &iter) != NULL)
+    name = g_strdup (entry_at (p, &iter)->name);
+  fill (p, NULL, name);
+  g_free (name);
+}
+
+/* ---- what the window asks ----------------------------------------------- */
+
+GPtrArray *
+mc_panel_get_selection (McPanel *p)
+{
+  GPtrArray    *selection =
+      g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      if (is_marked (p, &iter))
+        g_ptr_array_add (selection, mc_entry_copy (entry_at (p, &iter)));
+    while (gtk_tree_model_iter_next (model, &iter));
+
+  if (selection->len == 0 && cursor_iter (p, &iter) &&
+      entry_at (p, &iter) != NULL)
+    g_ptr_array_add (selection, mc_entry_copy (entry_at (p, &iter)));
+  return selection;
+}
+
+guint
+mc_panel_get_n_entries (McPanel *p)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+  guint         n = 0;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      if (entry_at (p, &iter) != NULL)
+        n++;
+    while (gtk_tree_model_iter_next (model, &iter));
+  return n;
+}
+
+void
+mc_panel_select_name (McPanel *p, const gchar *name)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        McEntry *entry = entry_at (p, &iter);
+
+        if (entry != NULL && g_str_equal (entry->name, name))
+          {
+            set_cursor (p, &iter);
+            return;
+          }
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+}
+
+void
+mc_panel_select_all (McPanel *p)
+{
+  mark_rows (p, MARK_ALL);
+}
+
+void
+mc_panel_grab_focus (McPanel *p)
+{
+  gtk_widget_grab_focus (p->view);
+}
+
+void
+mc_panel_focus_path (McPanel *p)
+{
+  gtk_widget_grab_focus (p->path_entry);
+}
+
+void
+mc_panel_set_active (McPanel *p, gboolean active)
+{
+  GtkStyleContext *context = gtk_widget_get_style_context (p->box);
+
+  if (active)
+    gtk_style_context_add_class (context, "mc-active");
+  else
+    gtk_style_context_remove_class (context, "mc-active");
+}
+
+/* ---- signals ------------------------------------------------------------ */
+
+static void
+on_row_activated (GtkTreeView *view, GtkTreePath *path,
+                  GtkTreeViewColumn *column, gpointer user_data)
+{
+  McPanel    *p = user_data;
+  GtkTreeIter iter;
+  McEntry    *entry;
+
+  if (!gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), &iter, path))
+    return;
+  entry = entry_at (p, &iter);
+
+  if (entry == NULL)
+    mc_panel_go_up (p);
+  else if (entry->is_dir)
+    mc_panel_set_location (p, entry->uri);
+  else if (p->callbacks.file_activated != NULL)
+    p->callbacks.file_activated (p, entry, p->callbacks.user_data);
+}
+
+static gboolean
+on_view_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+  McPanel *p = user_data;
+  guint    modifiers = event->state & gtk_accelerator_get_default_mod_mask ();
+
+  switch (event->keyval)
+    {
+    case GDK_KEY_Insert:
+    case GDK_KEY_KP_Insert:
+      toggle_mark_and_advance (p);
+      return TRUE;
+
+    case GDK_KEY_BackSpace:
+      mc_panel_go_up (p);
+      return TRUE;
+
+    case GDK_KEY_KP_Multiply:
+      mark_rows (p, MARK_INVERT);
+      return TRUE;
+
+    case GDK_KEY_a:
+      if (modifiers == GDK_CONTROL_MASK)
+        {
+          mark_rows (p, MARK_ALL);
+          return TRUE;
+        }
+      break;
+
+    case GDK_KEY_Menu:
+      if (p->callbacks.context_menu != NULL)
+        p->callbacks.context_menu (p, NULL, p->callbacks.user_data);
+      return TRUE;
+
+    default:
+      break;
+    }
+
+  if (p->callbacks.key_pressed != NULL)
+    return p->callbacks.key_pressed (p, event, p->callbacks.user_data);
+  return FALSE;
+}
+
+static gboolean
+on_view_button_press (GtkWidget *widget, GdkEventButton *event,
+                      gpointer user_data)
+{
+  McPanel     *p = user_data;
+  GtkTreePath *path = NULL;
+  GtkTreeIter  iter;
+  gboolean     on_row;
+
+  if (event->type != GDK_BUTTON_PRESS ||
+      event->window != gtk_tree_view_get_bin_window (GTK_TREE_VIEW (widget)))
+    return FALSE;
+
+  on_row = gtk_tree_view_get_path_at_pos (GTK_TREE_VIEW (widget), event->x,
+                                          event->y, &path, NULL, NULL, NULL) &&
+           gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), &iter, path);
+  g_clear_pointer (&path, gtk_tree_path_free);
+
+  /* Ctrl+click marks, like Insert. */
+  if (event->button == GDK_BUTTON_PRIMARY &&
+      (event->state & GDK_CONTROL_MASK) != 0)
+    {
+      gtk_widget_grab_focus (widget);
+      if (on_row)
+        {
+          set_marked (p, &iter, !is_marked (p, &iter));
+          update_status (p);
+        }
+      return TRUE;
+    }
+
+  if (event->button == GDK_BUTTON_SECONDARY)
+    {
+      gtk_widget_grab_focus (widget);
+      if (on_row)
+        set_cursor (p, &iter);
+      if (p->callbacks.context_menu != NULL)
+        p->callbacks.context_menu (p, (const GdkEvent *) event,
+                                   p->callbacks.user_data);
+      return TRUE;
+    }
+  return FALSE;
+}
+
+static gboolean
+on_focus_in (GtkWidget *widget, GdkEvent *event, gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  if (p->callbacks.focused != NULL)
+    p->callbacks.focused (p, p->callbacks.user_data);
+  return FALSE;
+}
+
+static void
+on_path_activate (GtkEntry *entry, gpointer user_data)
+{
+  McPanel *p = user_data;
+  gchar   *uri = mc_vfs_uri_from_input (gtk_entry_get_text (entry));
+
+  if (uri != NULL)
+    {
+      mc_panel_set_location (p, uri);
+      g_free (uri);
+    }
+  else
+    reset_path_entry (p);
+  mc_panel_grab_focus (p);
+}
+
+static gboolean
+on_path_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  if (event->keyval != GDK_KEY_Escape)
+    return FALSE;
+  reset_path_entry (p);
+  mc_panel_grab_focus (p);
+  return TRUE;
+}
+
+static void
+on_column_clicked (GtkTreeViewColumn *column, gpointer user_data)
+{
+  McPanel     *p = user_data;
+  GtkTreeIter  iter;
+  gchar       *name = NULL;
+  McSortColumn clicked = MC_SORT_NAME;
+  guint        i;
+
+  for (i = 0; i < G_N_ELEMENTS (p->sort_columns); i++)
+    if (p->sort_columns[i] == column)
+      clicked = i;
+
+  p->sort_descending = clicked == p->sort_column ? !p->sort_descending
+                                                 : FALSE;
+  p->sort_column = clicked;
+
+  for (i = 0; i < G_N_ELEMENTS (p->sort_columns); i++)
+    {
+      gtk_tree_view_column_set_sort_indicator (p->sort_columns[i],
+                                               i == p->sort_column);
+      gtk_tree_view_column_set_sort_order (
+          p->sort_columns[i],
+          p->sort_descending ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING);
+    }
+
+  if (p->uri == NULL)
+    return;
+  if (cursor_iter (p, &iter) && entry_at (p, &iter) != NULL)
+    name = g_strdup (entry_at (p, &iter)->name);
+  fill (p, NULL, name);
+  g_free (name);
+}
+
+/* ---- construction ------------------------------------------------------- */
+
+static GtkTreeViewColumn *
+add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
+{
+  GtkCellRenderer   *renderer = gtk_cell_renderer_text_new ();
+  GtkTreeViewColumn *view_column;
+
+  g_object_set (renderer, "xalign", xalign, NULL);
+  view_column = gtk_tree_view_column_new_with_attributes (
+      title, renderer, "text", column, "weight", COL_WEIGHT, NULL);
+  gtk_tree_view_column_set_alignment (view_column, xalign);
+  gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), view_column);
+  return view_column;
+}
+
+static void
+make_sortable (McPanel *p, GtkTreeViewColumn *column, McSortColumn sort)
+{
+  /* A reference of our own: the view drops its columns when it is
+   * destroyed, which may be before mc_panel_free(). */
+  p->sort_columns[sort] = g_object_ref (column);
+  gtk_tree_view_column_set_clickable (column, TRUE);
+  g_signal_connect (column, "clicked", G_CALLBACK (on_column_clicked), p);
+}
+
+McPanel *
+mc_panel_new (const McPanelCallbacks *callbacks)
+{
+  McPanel           *p = g_new0 (McPanel, 1);
+  GtkCellRenderer   *renderer;
+  GtkTreeViewColumn *column;
+  GtkWidget         *scroller;
+
+  if (callbacks != NULL)
+    p->callbacks = *callbacks;
+  p->cancellable = g_cancellable_new ();
+  p->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+
+  p->store = gtk_list_store_new (N_COLUMNS, G_TYPE_STRING, G_TYPE_STRING,
+                                 G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
+                                 G_TYPE_BOOLEAN, G_TYPE_INT, G_TYPE_POINTER);
+
+  p->path_entry = gtk_entry_new ();
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->path_entry),
+                               "mc-path");
+
+  p->view = gtk_tree_view_new_with_model (GTK_TREE_MODEL (p->store));
+  gtk_tree_selection_set_mode (
+      gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)),
+      GTK_SELECTION_BROWSE);
+  /* Typing a few letters jumps to the name that starts with them. */
+  gtk_tree_view_set_search_column (GTK_TREE_VIEW (p->view), COL_NAME);
+
+  /* Name: an icon and the text, in one column that takes the spare room. */
+  column = gtk_tree_view_column_new ();
+  gtk_tree_view_column_set_title (column, "Nome");
+  renderer = gtk_cell_renderer_pixbuf_new ();
+  gtk_tree_view_column_pack_start (column, renderer, FALSE);
+  gtk_tree_view_column_add_attribute (column, renderer, "icon-name", COL_ICON);
+  renderer = gtk_cell_renderer_text_new ();
+  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+  gtk_tree_view_column_pack_start (column, renderer, TRUE);
+  gtk_tree_view_column_set_attributes (column, renderer, "text", COL_NAME,
+                                       "weight", COL_WEIGHT, NULL);
+  gtk_tree_view_column_set_expand (column, TRUE);
+  gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
+  make_sortable (p, column, MC_SORT_NAME);
+
+  make_sortable (p, add_text_column (p, "Dimensione", COL_SIZE, 1.0),
+                 MC_SORT_SIZE);
+  make_sortable (p, add_text_column (p, "Modificato", COL_DATE, 0.0),
+                 MC_SORT_DATE);
+  add_text_column (p, "Permessi", COL_MODE, 0.0);
+  gtk_tree_view_column_set_sort_indicator (p->sort_columns[MC_SORT_NAME],
+                                           TRUE);
+
+  scroller = gtk_scrolled_window_new (NULL, NULL);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
+                                  GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+  gtk_container_add (GTK_CONTAINER (scroller), p->view);
+
+  p->status = gtk_label_new ("");
+  gtk_label_set_xalign (GTK_LABEL (p->status), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (p->status), PANGO_ELLIPSIZE_END);
+  g_object_set (p->status, "margin-start", 6, "margin-end", 6,
+                "margin-top", 2, "margin-bottom", 2, NULL);
+
+  p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
+                               "mc-panel");
+  gtk_box_pack_start (GTK_BOX (p->box), p->path_entry, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (p->box), p->status, FALSE, FALSE, 0);
+  /* References of our own: a container lets go of its children when it is
+   * destroyed, which may be before mc_panel_free(). */
+  g_object_ref_sink (p->box);
+  g_object_ref (p->view);
+  g_object_ref (p->path_entry);
+
+  g_signal_connect (p->view, "row-activated",
+                    G_CALLBACK (on_row_activated), p);
+  g_signal_connect (p->view, "key-press-event",
+                    G_CALLBACK (on_view_key_press), p);
+  g_signal_connect (p->view, "button-press-event",
+                    G_CALLBACK (on_view_button_press), p);
+  g_signal_connect (p->view, "focus-in-event", G_CALLBACK (on_focus_in), p);
+  g_signal_connect (p->path_entry, "focus-in-event",
+                    G_CALLBACK (on_focus_in), p);
+  g_signal_connect (p->path_entry, "activate",
+                    G_CALLBACK (on_path_activate), p);
+  g_signal_connect (p->path_entry, "key-press-event",
+                    G_CALLBACK (on_path_key_press), p);
+
+  return p;
+}
+
+void
+mc_panel_free (McPanel *p)
+{
+  guint i;
+
+  if (p == NULL)
+    return;
+
+  g_cancellable_cancel (p->cancellable);
+  g_signal_handlers_disconnect_by_data (p->view, p);
+  g_signal_handlers_disconnect_by_data (p->path_entry, p);
+  for (i = 0; i < G_N_ELEMENTS (p->sort_columns); i++)
+    {
+      g_signal_handlers_disconnect_by_data (p->sort_columns[i], p);
+      g_object_unref (p->sort_columns[i]);
+    }
+
+  gtk_list_store_clear (p->store);
+  g_object_unref (p->store);
+  g_object_unref (p->view);
+  g_object_unref (p->path_entry);
+  g_object_unref (p->box);
+  g_object_unref (p->cancellable);
+  g_ptr_array_unref (p->entries);
+  g_free (p->uri);
+  g_free (p->error);
+  g_free (p);
+}

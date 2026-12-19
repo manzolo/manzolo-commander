@@ -1,0 +1,143 @@
+/* settings.c - the few preferences kept between runs, in a key file. */
+#include "settings.h"
+
+#define GROUP_VIEW   "view"
+#define GROUP_WINDOW "window"
+#define GROUP_PANELS "panels"
+#define GROUP_TOOLS  "tools"
+
+static Settings app_settings;
+static gboolean app_settings_ready = FALSE;
+
+Settings *
+settings_get (void)
+{
+  if (!app_settings_ready)
+    {
+      settings_set_defaults (&app_settings);
+      app_settings_ready = TRUE;
+    }
+  return &app_settings;
+}
+
+void
+settings_set_defaults (Settings *s)
+{
+  s->show_hidden = FALSE;
+  s->dark_theme = FALSE;
+  s->width = 1100;
+  s->height = 650;
+  s->left = NULL;
+  s->right = NULL;
+  s->editor = g_strdup (SETTINGS_DEFAULT_EDITOR);
+}
+
+void
+settings_clear (Settings *s)
+{
+  g_clear_pointer (&s->left, g_free);
+  g_clear_pointer (&s->right, g_free);
+  g_clear_pointer (&s->editor, g_free);
+}
+
+gchar *
+settings_default_path (void)
+{
+  return g_build_filename (g_get_user_config_dir (), "manzolo-commander",
+                           "settings.ini", NULL);
+}
+
+/* The value of a key, or `fallback` when it is missing or unreadable. */
+static gboolean
+read_boolean (GKeyFile *kf, const gchar *group, const gchar *key,
+              gboolean fallback)
+{
+  GError  *error = NULL;
+  gboolean value = g_key_file_get_boolean (kf, group, key, &error);
+
+  if (error != NULL)
+    {
+      g_error_free (error);
+      return fallback;
+    }
+  return value;
+}
+
+static gint
+read_integer (GKeyFile *kf, const gchar *group, const gchar *key,
+              gint fallback, gint min, gint max)
+{
+  GError *error = NULL;
+  gint    value = g_key_file_get_integer (kf, group, key, &error);
+
+  if (error != NULL)
+    {
+      g_error_free (error);
+      return fallback;
+    }
+  return CLAMP (value, min, max);
+}
+
+/* Replaces `*target` if the key holds a non-empty string. */
+static void
+read_string (GKeyFile *kf, const gchar *group, const gchar *key,
+             gchar **target)
+{
+  gchar *value = g_key_file_get_string (kf, group, key, NULL);
+
+  if (value != NULL && *value != '\0')
+    {
+      g_free (*target);
+      *target = value;
+    }
+  else
+    g_free (value);
+}
+
+void
+settings_load_from (Settings *s, const gchar *path)
+{
+  GKeyFile *kf = g_key_file_new ();
+
+  if (g_key_file_load_from_file (kf, path, G_KEY_FILE_NONE, NULL))
+    {
+      s->show_hidden = read_boolean (kf, GROUP_VIEW, "show-hidden",
+                                     s->show_hidden);
+      s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
+                                    s->dark_theme);
+      s->width = read_integer (kf, GROUP_WINDOW, "width", s->width,
+                               500, 10000);
+      s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
+                                300, 10000);
+      read_string (kf, GROUP_PANELS, "left", &s->left);
+      read_string (kf, GROUP_PANELS, "right", &s->right);
+      read_string (kf, GROUP_TOOLS, "editor", &s->editor);
+    }
+  g_key_file_free (kf);
+}
+
+gboolean
+settings_save_to (const Settings *s, const gchar *path)
+{
+  GKeyFile *kf = g_key_file_new ();
+  gchar    *dir = g_path_get_dirname (path);
+  gboolean  ok;
+
+  g_key_file_set_boolean (kf, GROUP_VIEW, "show-hidden", s->show_hidden);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
+  g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
+  g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
+  if (s->left != NULL)
+    g_key_file_set_string (kf, GROUP_PANELS, "left", s->left);
+  if (s->right != NULL)
+    g_key_file_set_string (kf, GROUP_PANELS, "right", s->right);
+  if (s->editor != NULL)
+    g_key_file_set_string (kf, GROUP_TOOLS, "editor", s->editor);
+
+  g_mkdir_with_parents (dir, 0700);
+  ok = g_key_file_save_to_file (kf, path, NULL);
+
+  g_free (dir);
+  g_key_file_free (kf);
+  return ok;
+}

@@ -1,0 +1,89 @@
+project('manzolo-commander', 'c',
+  version: '0.1.0',
+  license: 'MIT',
+  meson_version: '>= 0.56',
+  default_options: [
+    'c_std=gnu11',
+    'warning_level=2',
+    'buildtype=release',
+  ],
+)
+
+app_id = 'it.manzolo.Commander'
+
+# GTK3 brings GLib and GIO; GModule (part of GLib) loads the plugins.
+gtk = dependency('gtk+-3.0', version: '>= 3.22')
+gmodule = dependency('gmodule-2.0')
+
+plugin_dir = get_option('prefix') / get_option('libdir') / 'manzolo-commander' / 'plugins'
+
+add_project_arguments(
+  '-DAPP_ID="@0@"'.format(app_id),
+  '-DAPP_VERSION="@0@"'.format(meson.project_version()),
+  '-DPLUGIN_DIR="@0@"'.format(plugin_dir),
+  # GTK callbacks rarely use all of their arguments.
+  '-Wno-unused-parameter',
+  # The tables of actions and providers leave fields empty on purpose.
+  '-Wno-missing-field-initializers',
+  language: 'c',
+)
+
+# include/ is what plugins see; src/ is the program's own.
+public_inc = include_directories('include')
+
+# Everything but main() is a library, so that the tests can link it.
+core = static_library('commander-core',
+  'src/app.c',
+  'src/operations.c',
+  'src/panel.c',
+  'src/plugin.c',
+  'src/settings.c',
+  'src/vfs.c',
+  'src/vfs-gio.c',
+  'src/window.c',
+  include_directories: public_inc,
+  dependencies: [gtk, gmodule],
+)
+core_dep = declare_dependency(
+  link_with: core,
+  include_directories: [public_inc, include_directories('src')],
+  dependencies: [gtk, gmodule],
+)
+
+executable('manzolo-commander', 'src/main.c',
+  dependencies: core_dep,
+  install: true,
+)
+
+install_headers('include/mc-plugin.h', subdir: 'manzolo-commander')
+install_data('data' / app_id + '.desktop',
+  install_dir: get_option('datadir') / 'applications',
+)
+install_data('data' / app_id + '.svg',
+  install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
+)
+
+subdir('plugins')
+subdir('tests/plugins')
+
+# None of the tests needs a display.
+test_env = environment()
+test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
+test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
+
+foreach name : ['operations', 'vfs', 'plugin', 'settings']
+  test(name,
+    executable('test-' + name, 'tests' / 'test-' + name + '.c',
+      dependencies: core_dep,
+    ),
+    env: test_env,
+    depends: [example_plugin, broken_plugins],
+  )
+endforeach
+
+# Not a test: opens the real window on a display that nobody sees and saves
+# pictures of it. See tests/gui-snapshot.sh.
+executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
+  dependencies: core_dep,
+  build_by_default: false,
+)

@@ -1,0 +1,227 @@
+# Manzolo Commander
+
+A two-panel file manager for Linux, after Midnight Commander but graphical,
+written in C with GTK3. Light, with few dependencies, and extensible with
+plugins. The interface is in Italian.
+
+This is version 0.1.0: the two panels, the file operations and the plugin
+system work and are tested. What is not there yet is listed under
+[State and limits](#state-and-limits).
+
+## What it does
+
+- Two independent panels side by side, each with an editable path bar, a
+  detailed list (name, size, date, permissions) and a status line
+- Copy, move, delete, rename, new folder, new file. Copy, move and delete
+  run in a worker thread, with a dialog to stop them if they take long
+- Copy and move ask once what to do with what is already there: folders of
+  the same name are merged, files are skipped or overwritten. A file that
+  was skipped during a move stays where it was
+- A cursor and marks, as in Midnight Commander: Insert marks rows, commands
+  act on the marked rows or on the one under the cursor
+- Sorting by name, size or date (click the column headers), folders first
+- Hidden files on request, dark theme, the folders of last time
+- Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
+  is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
+  or `dav://host/` in the path bar. The password, if one is needed, is asked
+  by the desktop's own dialog
+- Archives, also through GVfs: Enter on a zip, tar, tar.gz, tar.xz, 7z, rar
+  or iso goes inside (read-only)
+- F4 opens the file in an editor, [manzolo-notepad](../manzolo-notepad/) by
+  default
+- Plugins: shared libraries loaded at start, which can add kinds of location
+  (protocols, archives) and entries of the context menu
+
+| Keys | Action |
+|---|---|
+| Tab | The other panel |
+| Enter / Backspace | Open or enter / the folder above |
+| Insert, Ctrl+click | Mark the row |
+| Ctrl+A / keypad `*` | Mark all / invert the marks |
+| F2 or Shift+F6 | Rename |
+| F3 | Open with the default program |
+| F4 / Shift+F4 | Edit / new file |
+| F5 / F6 | Copy / move to the other panel |
+| F7 | New folder |
+| F8 or Delete | Delete (for good: not to the wastebasket) |
+| F10 or Ctrl+Q | Quit |
+| Ctrl+H | Hidden files |
+| Ctrl+R | Refresh |
+| Ctrl+L | Type a path |
+| Ctrl+U / Alt+I | Swap the panels / same folder in the other panel |
+| Alt+Up / Alt+Home | The folder above / the home folder |
+| letters | Jump to the name that starts with them |
+
+In the copy and move dialog the destination can be edited: an existing
+folder receives the items; for a single item, anything else is its new name.
+
+## Build
+
+You need a C compiler, Meson, Ninja and the GTK3 development files
+(GTK 3.22 or later). GModule, which loads the plugins, is part of GLib.
+
+| Distribution | Packages |
+|---|---|
+| Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
+| Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
+| Arch | `sudo pacman -S base-devel meson gtk3` |
+
+```sh
+meson setup build
+meson compile -C build
+MANZOLO_COMMANDER_PLUGIN_PATH=build/plugins ./build/manzolo-commander
+sudo meson install -C build        # default prefix: /usr/local
+```
+
+The `Makefile` wraps the same commands: `make build`, `make run`,
+`make test`, `make install`, `make clean` (`make help` lists them).
+
+At run time, network locations and archives need GVfs and its backends
+(`gvfs-backends` on Debian and Ubuntu, `gvfs-smb`, `gvfs-mtp`... elsewhere).
+Without them the program works on local files only.
+
+## Plugins
+
+A plugin is a shared library with two symbols, both declared by one macro.
+This is a complete one, which adds an entry to the context menu:
+
+```c
+#include <mc-plugin.h>
+
+static const McHostApi *host;
+
+static gboolean
+hello_applies (const McSelection *selection, gpointer user_data)
+{
+  return selection->n_entries == 1;       /* offered for one item only */
+}
+
+static void
+hello_activate (const McSelection *selection, gpointer user_data)
+{
+  host->show_message (selection->window, "Ciao", selection->entries[0]->name);
+}
+
+static const McAction hello_action = {
+  .id = "hello.greet",
+  .label = "Saluta",
+  .applies = hello_applies,
+  .activate = hello_activate,
+};
+
+MC_PLUGIN_DEFINE ("hello", "Says hello", "1.0")
+{
+  host = host_api;
+  host->register_action (&hello_action);
+  return TRUE;
+}
+```
+
+```sh
+cc -shared -fPIC hello.c -o hello.so \
+   -I/usr/local/include/manzolo-commander $(pkg-config --cflags --libs gtk+-3.0)
+mkdir -p ~/.local/lib/manzolo-commander/plugins
+cp hello.so ~/.local/lib/manzolo-commander/plugins/
+```
+
+*Aiuto › Plugin caricati* shows what was loaded and from where. The whole
+interface is in [`include/mc-plugin.h`](include/mc-plugin.h), which is short
+and commented; [`plugins/example/`](plugins/example/example.c) is a real
+plugin (the SHA-256 of the selected files).
+
+**What a plugin can register**
+
+- A `McAction`: an entry of the context menu, with an optional `applies` that
+  decides for which selections it is shown. External viewers and editors are
+  actions that start a program.
+- A `McVfs`: a provider of locations named by URI. It lists a folder, opens
+  files for reading and, if it can, for writing. A provider without
+  `open_write` is read-only, and the program refuses to write to it. With
+  `enter` a provider says which files it can open like folders: that is how
+  an archive plugin takes over Enter on a `.zip`. Copies between two
+  providers go through their streams, so a new protocol works with the
+  existing copy, move and delete as soon as it is registered.
+
+**Where plugins are looked for**, in this order:
+
+1. each folder of `$MANZOLO_COMMANDER_PLUGIN_PATH` (separated by `:`)
+2. `~/.local/lib/manzolo-commander/plugins`
+3. `<prefix>/lib/.../manzolo-commander/plugins`, where `meson install` puts them
+
+**Rules**
+
+- What a plugin registers must stay valid until the program ends: use
+  static data. A loaded plugin is never unloaded.
+- A plugin built for another `MC_PLUGIN_API_VERSION` is refused before any of
+  its code runs. So is a second plugin with the same name.
+- The functions of a `McVfs` may be called from a worker thread, and must
+  report failures through their `GError`.
+
+## Tests
+
+```sh
+meson test -C build        # or: make test
+```
+
+Four groups, none of which needs a display:
+
+- `test-operations`: copy, move and delete on a small known tree, including
+  merges, links, a provider without short cuts and a read-only one, and the
+  requests that must be refused (a folder into itself, a name already taken,
+  a job that was stopped)
+- `test-vfs`: the built-in provider on a known folder, the order in which
+  providers are asked, sorting, the permissions column
+- `test-plugin`: the example plugin is loaded and does what it says; a
+  plugin for another version, one that fails to start and a library that is
+  not a plugin are refused, each for its reason
+- `test-settings`: the preferences
+
+`tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the
+real application on a Broadway display (GTK's own, drawn in memory, so
+nothing appears on screen), copies, moves and deletes through the real
+dialogs, runs the plugin's action, checks the files on disk and saves
+pictures in `build/snapshots/`. It needs `broadwayd` (`libgtk-3-bin` on
+Debian and Ubuntu).
+
+## The source
+
+```
+include/mc-plugin.h   the interface with the plugins: the only public header
+src/main.c            starts the application
+src/app.c             the application: actions, menu bar, shortcuts, settings
+src/window.c          the window: the two panels, the commands, the jobs
+src/panel.c           a panel: path bar, list, marks, sorting
+src/operations.c      copy, move and delete, on any pair of providers
+src/vfs.c             the registry of providers, sorting, formatting
+src/vfs-gio.c         the built-in provider, over GIO
+src/plugin.c          loading plugins
+src/settings.c        the preferences, in ~/.config/manzolo-commander/
+plugins/example/      a plugin to start from
+tests/                the tests, and three libraries that must be refused
+```
+
+The core never touches a file directly: panels and operations go through
+the provider of each location. That is the line between the core and the
+plugins.
+
+## State and limits
+
+- **Folders are listed in the main thread.** On a slow network location the
+  window waits for the listing. Copy, move and delete do not have this
+  limit.
+- **No plugins for protocols or archives yet.** Network and archives come
+  from GVfs, which is not installed everywhere, and archives are read-only:
+  there is no creating a zip. The provider interface is there and tested
+  with two test providers, but a plugin over libarchive or libssh2 is still
+  to be written.
+- F3 opens the default program: there is no built-in viewer.
+- No progress in bytes: the dialog names the file being worked on.
+- Delete is permanent. There is no wastebasket and no undo.
+- A panel is not refreshed when another program changes its folder:
+  Ctrl+R does it.
+- Not tried against real SFTP, FTP or SMB servers: what was tried is a
+  location that GVfs has to mount first (an archive).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -1,0 +1,34 @@
+/* settings.h - the few preferences kept between runs. */
+#ifndef MANZOLO_COMMANDER_SETTINGS_H
+#define MANZOLO_COMMANDER_SETTINGS_H
+
+#include <glib.h>
+
+#define SETTINGS_DEFAULT_EDITOR "manzolo-notepad"
+
+typedef struct {
+  gboolean show_hidden;
+  gboolean dark_theme;
+  gint     width;         /* window size, pixels */
+  gint     height;
+  gchar   *left;          /* the folder of each panel, as a URI; may be NULL */
+  gchar   *right;
+  gchar   *editor;        /* the program F4 starts */
+} Settings;
+
+/* The settings of the running application. */
+Settings *settings_get (void);
+
+void settings_set_defaults (Settings *settings);
+/* Frees the strings: the struct itself belongs to the caller. */
+void settings_clear (Settings *settings);
+
+/* A missing or damaged file is not an error: the defaults stay, and values
+ * out of range are brought back in. */
+void     settings_load_from (Settings *settings, const gchar *path);
+gboolean settings_save_to   (const Settings *settings, const gchar *path);
+
+/* ~/.config/manzolo-commander/settings.ini; free with g_free(). */
+gchar *settings_default_path (void);
+
+#endif

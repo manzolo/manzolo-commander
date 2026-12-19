@@ -1,0 +1,889 @@
+/* test-operations.c - copy, move and delete on a small known tree, and the
+ * requests that must be refused.
+ *
+ * The tree, made anew for every test under a temporary folder:
+ *
+ *   src/alpha.txt        "alpha\n"
+ *   src/.hidden          "segreto\n"
+ *   src/docs/inner.txt   "inner\n"
+ *   src/docs/deep/leaf   "leaf\n"
+ *   dst/                 empty
+ */
+#include <glib/gstdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "operations.h"
+
+typedef struct {
+  gchar *root;
+} Fixture;
+
+/* ---- helpers ------------------------------------------------------------ */
+
+static gchar *
+path_of (Fixture *f, const gchar *relative)
+{
+  return g_build_filename (f->root, relative, NULL);
+}
+
+static gchar *
+uri_of (Fixture *f, const gchar *relative)
+{
+  gchar *path = path_of (f, relative);
+  gchar *uri = g_filename_to_uri (path, NULL, NULL);
+
+  g_free (path);
+  return uri;
+}
+
+static void
+write_file (Fixture *f, const gchar *relative, const gchar *content)
+{
+  gchar *path = path_of (f, relative);
+  gchar *dir = g_path_get_dirname (path);
+
+  g_assert_cmpint (g_mkdir_with_parents (dir, 0755), ==, 0);
+  g_assert_true (g_file_set_contents (path, content, -1, NULL));
+  g_free (dir);
+  g_free (path);
+}
+
+static void
+assert_content (Fixture *f, const gchar *relative, const gchar *expected)
+{
+  gchar *path = path_of (f, relative);
+  gchar *content = NULL;
+
+  g_assert_true (g_file_get_contents (path, &content, NULL, NULL));
+  g_assert_cmpstr (content, ==, expected);
+  g_free (content);
+  g_free (path);
+}
+
+static gboolean
+exists (Fixture *f, const gchar *relative)
+{
+  gchar   *path = path_of (f, relative);
+  gboolean result = g_file_test (path, G_FILE_TEST_EXISTS) ||
+                    g_file_test (path, G_FILE_TEST_IS_SYMLINK);
+
+  g_free (path);
+  return result;
+}
+
+static gboolean
+is_symlink (Fixture *f, const gchar *relative)
+{
+  gchar   *path = path_of (f, relative);
+  gboolean result = g_file_test (path, G_FILE_TEST_IS_SYMLINK);
+
+  g_free (path);
+  return result;
+}
+
+static void
+remove_tree (const gchar *path)
+{
+  if (g_file_test (path, G_FILE_TEST_IS_DIR) &&
+      !g_file_test (path, G_FILE_TEST_IS_SYMLINK))
+    {
+      GDir        *dir = g_dir_open (path, 0, NULL);
+      const gchar *name;
+
+      while (dir != NULL && (name = g_dir_read_name (dir)) != NULL)
+        {
+          gchar *child = g_build_filename (path, name, NULL);
+
+          remove_tree (child);
+          g_free (child);
+        }
+      if (dir != NULL)
+        g_dir_close (dir);
+    }
+  g_remove (path);
+}
+
+static void
+setup (Fixture *f, gconstpointer data)
+{
+  gchar *dst;
+
+  mc_vfs_init ();
+  f->root = g_dir_make_tmp ("manzolo-commander-XXXXXX", NULL);
+  g_assert_nonnull (f->root);
+
+  write_file (f, "src/alpha.txt", "alpha\n");
+  write_file (f, "src/.hidden", "segreto\n");
+  write_file (f, "src/docs/inner.txt", "inner\n");
+  write_file (f, "src/docs/deep/leaf", "leaf\n");
+  dst = path_of (f, "dst");
+  g_assert_cmpint (g_mkdir (dst, 0755), ==, 0);
+  g_free (dst);
+}
+
+static void
+teardown (Fixture *f, gconstpointer data)
+{
+  remove_tree (f->root);
+  g_free (f->root);
+}
+
+/* Runs an operation on paths relative to the fixture. */
+typedef gboolean (*Transfer) (const gchar *, const gchar *, const gchar *,
+                              McOpContext *, GError **);
+
+static gboolean
+run (Fixture *f, Transfer func, const gchar *src, const gchar *dst_dir,
+     const gchar *new_name, McOpContext *ctx, GError **error)
+{
+  gchar   *src_uri = uri_of (f, src);
+  gchar   *dst_uri = uri_of (f, dst_dir);
+  gboolean ok = func (src_uri, dst_uri, new_name, ctx, error);
+
+  g_free (src_uri);
+  g_free (dst_uri);
+  return ok;
+}
+
+static gboolean
+run_delete (Fixture *f, const gchar *relative, McOpContext *ctx,
+            GError **error)
+{
+  gchar   *uri = uri_of (f, relative);
+  gboolean ok = mc_op_delete (uri, ctx, error);
+
+  g_free (uri);
+  return ok;
+}
+
+/* ---- copy --------------------------------------------------------------- */
+
+static void
+test_copy_file (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  g_assert_true (run (f, mc_op_copy, "src/alpha.txt", "dst", NULL, &ctx,
+                      &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/alpha.txt", "alpha\n");
+  assert_content (f, "src/alpha.txt", "alpha\n");
+  g_assert_cmpuint (ctx.files_done, ==, 1);
+  g_assert_cmpuint (ctx.files_skipped, ==, 0);
+  g_assert_cmpuint (ctx.bytes_done, ==, 6);
+}
+
+static void
+test_copy_tree (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  g_assert_true (run (f, mc_op_copy, "src", "dst", NULL, &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/src/alpha.txt", "alpha\n");
+  assert_content (f, "dst/src/.hidden", "segreto\n");
+  assert_content (f, "dst/src/docs/inner.txt", "inner\n");
+  assert_content (f, "dst/src/docs/deep/leaf", "leaf\n");
+  g_assert_cmpuint (ctx.files_done, ==, 4);
+  g_assert_cmpuint (ctx.bytes_done, ==, 6 + 8 + 6 + 5);
+}
+
+static void
+test_copy_under_another_name (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  g_assert_true (run (f, mc_op_copy, "src/docs", "dst", "carte", &ctx,
+                      &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/carte/deep/leaf", "leaf\n");
+  g_assert_false (exists (f, "dst/docs"));
+
+  /* A copy next to the original, which only a new name allows. */
+  g_assert_true (run (f, mc_op_copy, "src/alpha.txt", "src", "beta.txt",
+                      &ctx, &error));
+  assert_content (f, "src/beta.txt", "alpha\n");
+}
+
+static void
+test_copy_existing_file (Fixture *f, gconstpointer data)
+{
+  McOpContext skip = { 0 };
+  McOpContext overwrite = { .overwrite = TRUE };
+  GError     *error = NULL;
+
+  write_file (f, "dst/alpha.txt", "vecchio\n");
+
+  g_assert_true (run (f, mc_op_copy, "src/alpha.txt", "dst", NULL, &skip,
+                      &error));
+  assert_content (f, "dst/alpha.txt", "vecchio\n");
+  g_assert_cmpuint (skip.files_skipped, ==, 1);
+  g_assert_cmpuint (skip.files_done, ==, 0);
+
+  g_assert_true (run (f, mc_op_copy, "src/alpha.txt", "dst", NULL,
+                      &overwrite, &error));
+  assert_content (f, "dst/alpha.txt", "alpha\n");
+  g_assert_cmpuint (overwrite.files_skipped, ==, 0);
+  g_assert_cmpuint (overwrite.files_done, ==, 1);
+}
+
+/* Folders of the same name are merged: what was there stays. */
+static void
+test_copy_merges_folders (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  write_file (f, "dst/docs/altro.txt", "altro\n");
+  write_file (f, "dst/docs/inner.txt", "vecchio\n");
+
+  g_assert_true (run (f, mc_op_copy, "src/docs", "dst", NULL, &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/docs/altro.txt", "altro\n");
+  assert_content (f, "dst/docs/inner.txt", "vecchio\n");
+  assert_content (f, "dst/docs/deep/leaf", "leaf\n");
+  g_assert_cmpuint (ctx.files_skipped, ==, 1);
+  g_assert_cmpuint (ctx.files_done, ==, 1);
+}
+
+static void
+test_copy_refused (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .overwrite = TRUE };
+  GError     *error = NULL;
+
+  /* Onto itself. */
+  g_assert_false (run (f, mc_op_copy, "src/alpha.txt", "src", NULL, &ctx,
+                       &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+  g_clear_error (&error);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  /* A folder inside itself: it would never end. */
+  g_assert_false (run (f, mc_op_copy, "src/docs", "src/docs/deep", NULL,
+                       &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+  g_clear_error (&error);
+  g_assert_false (exists (f, "src/docs/deep/docs"));
+
+  /* A name that only looks like the folder's is not inside it. */
+  write_file (f, "src/docs2/x", "x\n");
+  g_assert_true (run (f, mc_op_copy, "src/docs", "src/docs2", NULL, &ctx,
+                      &error));
+  g_assert_no_error (error);
+  assert_content (f, "src/docs2/docs/inner.txt", "inner\n");
+
+  /* Something that is not there. */
+  g_assert_false (run (f, mc_op_copy, "src/manca", "dst", NULL, &ctx,
+                       &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  g_clear_error (&error);
+
+  /* A file where the destination has a folder of that name: even when
+   * overwriting, a folder is not thrown away for a file. */
+  write_file (f, "dst/alpha.txt/dentro", "dentro\n");
+  g_assert_false (run (f, mc_op_copy, "src/alpha.txt", "dst", NULL, &ctx,
+                       &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY);
+  g_clear_error (&error);
+  assert_content (f, "dst/alpha.txt/dentro", "dentro\n");
+
+  /* A new name that is not a name. */
+  g_assert_false (run (f, mc_op_copy, "src/alpha.txt", "dst", "a/b", &ctx,
+                       &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME);
+  g_clear_error (&error);
+}
+
+static void
+test_copy_cancelled (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .cancellable = g_cancellable_new () };
+  GError     *error = NULL;
+
+  g_cancellable_cancel (ctx.cancellable);
+  g_assert_false (run (f, mc_op_copy, "src", "dst", NULL, &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  g_clear_error (&error);
+  g_assert_false (exists (f, "dst/src"));
+  g_assert_cmpuint (ctx.files_done, ==, 0);
+  g_object_unref (ctx.cancellable);
+}
+
+/* A link is copied as a link: what it points to is not walked into. */
+static void
+test_copy_symlinks (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *link_to_file = path_of (f, "src/docs/link-file");
+  gchar      *link_to_dir = path_of (f, "src/docs/link-dir");
+
+  g_assert_cmpint (symlink ("inner.txt", link_to_file), ==, 0);
+  g_assert_cmpint (symlink ("deep", link_to_dir), ==, 0);
+
+  g_assert_true (run (f, mc_op_copy, "src/docs", "dst", NULL, &ctx, &error));
+  g_assert_no_error (error);
+  g_assert_true (is_symlink (f, "dst/docs/link-file"));
+  g_assert_true (is_symlink (f, "dst/docs/link-dir"));
+  /* inner.txt, deep/leaf and the two links: the leaf was not copied twice. */
+  g_assert_cmpuint (ctx.files_done, ==, 4);
+
+  g_free (link_to_file);
+  g_free (link_to_dir);
+}
+
+static void
+count_progress (const gchar *name, gpointer user_data)
+{
+  g_ptr_array_add (user_data, g_strdup (name));
+}
+
+static void
+test_progress_names_every_item (Fixture *f, gconstpointer data)
+{
+  GPtrArray  *names = g_ptr_array_new_with_free_func (g_free);
+  McOpContext ctx = { .progress = count_progress, .user_data = names };
+  GError     *error = NULL;
+
+  g_assert_true (run (f, mc_op_copy, "src/docs", "dst", NULL, &ctx, &error));
+  /* docs, inner.txt, deep, leaf: in whatever order the folder lists them. */
+  g_assert_cmpuint (names->len, ==, 4);
+  g_assert_cmpstr (g_ptr_array_index (names, 0), ==, "docs");
+  g_ptr_array_unref (names);
+}
+
+/* ---- move --------------------------------------------------------------- */
+
+static void
+test_move_file_and_tree (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  g_assert_true (run (f, mc_op_move, "src/alpha.txt", "dst", NULL, &ctx,
+                      &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/alpha.txt", "alpha\n");
+  g_assert_false (exists (f, "src/alpha.txt"));
+
+  g_assert_true (run (f, mc_op_move, "src/docs", "dst", "carte", &ctx,
+                      &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/carte/deep/leaf", "leaf\n");
+  g_assert_false (exists (f, "src/docs"));
+}
+
+/* Moving a folder onto one of the same name merges them. A file that is
+ * skipped stays in the source, and so does the folder that holds it. */
+static void
+test_move_merge_skipping (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  write_file (f, "dst/docs/inner.txt", "vecchio\n");
+  write_file (f, "dst/docs/altro.txt", "altro\n");
+
+  g_assert_true (run (f, mc_op_move, "src/docs", "dst", NULL, &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/docs/inner.txt", "vecchio\n");
+  assert_content (f, "dst/docs/altro.txt", "altro\n");
+  assert_content (f, "dst/docs/deep/leaf", "leaf\n");
+  g_assert_cmpuint (ctx.files_skipped, ==, 1);
+  /* What was not moved was not lost. */
+  assert_content (f, "src/docs/inner.txt", "inner\n");
+  g_assert_false (exists (f, "src/docs/deep"));
+}
+
+static void
+test_move_merge_overwriting (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .overwrite = TRUE };
+  GError     *error = NULL;
+
+  write_file (f, "dst/docs/inner.txt", "vecchio\n");
+  write_file (f, "dst/docs/altro.txt", "altro\n");
+
+  g_assert_true (run (f, mc_op_move, "src/docs", "dst", NULL, &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/docs/inner.txt", "inner\n");
+  assert_content (f, "dst/docs/altro.txt", "altro\n");
+  assert_content (f, "dst/docs/deep/leaf", "leaf\n");
+  g_assert_false (exists (f, "src/docs"));
+}
+
+static void
+test_move_refused (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  g_assert_false (run (f, mc_op_move, "src/docs", "src/docs/deep", NULL,
+                       &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+  g_clear_error (&error);
+  assert_content (f, "src/docs/deep/leaf", "leaf\n");
+
+  g_assert_false (run (f, mc_op_move, "src/alpha.txt", "src", NULL, &ctx,
+                       &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+  g_clear_error (&error);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+}
+
+/* ---- delete ------------------------------------------------------------- */
+
+static void
+test_delete_tree (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+
+  g_assert_true (run_delete (f, "src/docs", &ctx, &error));
+  g_assert_no_error (error);
+  g_assert_false (exists (f, "src/docs"));
+  /* inner.txt, leaf, deep and docs itself. */
+  g_assert_cmpuint (ctx.files_done, ==, 4);
+  /* And nothing else. */
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  g_assert_false (run_delete (f, "src/docs", &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  g_clear_error (&error);
+}
+
+/* Deleting a link to a folder removes the link, not what is in the folder. */
+static void
+test_delete_symlink_spares_target (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *link = path_of (f, "dst/link-docs");
+  gchar      *target = path_of (f, "src/docs");
+
+  g_assert_cmpint (symlink (target, link), ==, 0);
+  g_assert_true (run_delete (f, "dst/link-docs", &ctx, &error));
+  g_assert_no_error (error);
+  g_assert_false (exists (f, "dst/link-docs"));
+  assert_content (f, "src/docs/inner.txt", "inner\n");
+  assert_content (f, "src/docs/deep/leaf", "leaf\n");
+
+  /* The same when the link is found inside a folder being deleted. */
+  g_assert_cmpint (symlink (target, link), ==, 0);
+  g_assert_true (run_delete (f, "dst", &ctx, &error));
+  g_assert_false (exists (f, "dst"));
+  assert_content (f, "src/docs/deep/leaf", "leaf\n");
+
+  g_free (link);
+  g_free (target);
+}
+
+/* ---- new folder, new file, rename --------------------------------------- */
+
+static void
+test_create_and_rename (Fixture *f, gconstpointer data)
+{
+  GError *error = NULL;
+  gchar  *dst = uri_of (f, "dst");
+  gchar  *nuova = uri_of (f, "dst/nuova");
+  gchar  *alpha = uri_of (f, "src/alpha.txt");
+
+  g_assert_true (mc_op_make_directory (dst, "nuova", &error));
+  g_assert_no_error (error);
+  g_assert_true (mc_op_exists (dst, "nuova"));
+  g_assert_false (mc_op_exists (dst, "manca"));
+
+  g_assert_true (mc_op_create_file (nuova, "vuoto.txt", &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/nuova/vuoto.txt", "");
+
+  g_assert_true (mc_op_rename (alpha, "omega.txt", &error));
+  g_assert_no_error (error);
+  assert_content (f, "src/omega.txt", "alpha\n");
+  g_assert_false (exists (f, "src/alpha.txt"));
+
+  g_free (dst);
+  g_free (nuova);
+  g_free (alpha);
+}
+
+static void
+test_create_and_rename_refused (Fixture *f, gconstpointer data)
+{
+  static const gchar *const bad_names[] = { "", "a/b", ".", ".." };
+  GError *error = NULL;
+  gchar  *src = uri_of (f, "src");
+  gchar  *alpha = uri_of (f, "src/alpha.txt");
+  gsize   i;
+
+  for (i = 0; i < G_N_ELEMENTS (bad_names); i++)
+    {
+      g_assert_false (mc_op_make_directory (src, bad_names[i], &error));
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME);
+      g_clear_error (&error);
+      g_assert_false (mc_op_create_file (src, bad_names[i], &error));
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME);
+      g_clear_error (&error);
+      g_assert_false (mc_op_rename (alpha, bad_names[i], &error));
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME);
+      g_clear_error (&error);
+    }
+
+  /* A name already taken: the file that has it must survive. */
+  g_assert_false (mc_op_make_directory (src, "docs", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  g_assert_false (mc_op_create_file (src, "alpha.txt", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  g_assert_false (mc_op_rename (alpha, ".hidden", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+  assert_content (f, "src/.hidden", "segreto\n");
+
+  g_free (src);
+  g_free (alpha);
+}
+
+/* ---- another provider --------------------------------------------------- */
+
+/* "mirror://<path>" is the same file as "file://<path>", served by a
+ * provider with none of the short cuts: what a plugin for a protocol
+ * would look like. Copies to and from it go through the streams. It also
+ * pays no attention to the cancellable it is given, as a careless plugin
+ * might: stopping must not depend on the provider. */
+
+static gchar *
+mirror_to_file (const gchar *uri)
+{
+  return g_strconcat ("file://", uri + strlen ("mirror://"), NULL);
+}
+
+static void
+entry_to_mirror (McEntry *entry)
+{
+  gchar *uri = g_strconcat ("mirror://", entry->uri + strlen ("file://"),
+                            NULL);
+
+  g_free (entry->uri);
+  entry->uri = uri;
+}
+
+static gchar *
+uri_to_mirror (gchar *file_uri)
+{
+  gchar *uri = file_uri != NULL
+      ? g_strconcat ("mirror://", file_uri + strlen ("file://"), NULL) : NULL;
+
+  g_free (file_uri);
+  return uri;
+}
+
+static gboolean
+mirror_handles (const gchar *uri)
+{
+  return g_str_has_prefix (uri, "mirror://");
+}
+
+static GPtrArray *
+mirror_list (const gchar *uri, GCancellable *c, GError **error)
+{
+  gchar     *file = mirror_to_file (uri);
+  GPtrArray *entries = mc_vfs_gio ()->list (file, NULL, error);
+  guint      i;
+
+  g_free (file);
+  for (i = 0; entries != NULL && i < entries->len; i++)
+    entry_to_mirror (g_ptr_array_index (entries, i));
+  return entries;
+}
+
+static McEntry *
+mirror_stat (const gchar *uri, GCancellable *c, GError **error)
+{
+  gchar   *file = mirror_to_file (uri);
+  McEntry *entry = mc_vfs_gio ()->stat (file, NULL, error);
+
+  g_free (file);
+  if (entry != NULL)
+    entry_to_mirror (entry);
+  return entry;
+}
+
+static gchar *
+mirror_get_parent (const gchar *uri)
+{
+  gchar *file = mirror_to_file (uri);
+  gchar *parent = mc_vfs_gio ()->get_parent (file);
+
+  g_free (file);
+  return uri_to_mirror (parent);
+}
+
+static gchar *
+mirror_get_child (const gchar *uri, const gchar *name)
+{
+  gchar *file = mirror_to_file (uri);
+  gchar *child = mc_vfs_gio ()->get_child (file, name);
+
+  g_free (file);
+  return uri_to_mirror (child);
+}
+
+static gchar *
+mirror_display_name (const gchar *uri)
+{
+  return g_strdup (uri);
+}
+
+static GInputStream *
+mirror_open_read (const gchar *uri, GCancellable *c, GError **error)
+{
+  gchar        *file = mirror_to_file (uri);
+  GInputStream *stream = mc_vfs_gio ()->open_read (file, NULL, error);
+
+  g_free (file);
+  return stream;
+}
+
+static GOutputStream *
+mirror_open_write (const gchar *uri, gboolean overwrite, GCancellable *c,
+                   GError **error)
+{
+  gchar         *file = mirror_to_file (uri);
+  GOutputStream *stream = mc_vfs_gio ()->open_write (file, overwrite, NULL,
+                                                     error);
+
+  g_free (file);
+  return stream;
+}
+
+static gboolean
+mirror_make_directory (const gchar *uri, GCancellable *c, GError **error)
+{
+  gchar   *file = mirror_to_file (uri);
+  gboolean ok = mc_vfs_gio ()->make_directory (file, NULL, error);
+
+  g_free (file);
+  return ok;
+}
+
+static gboolean
+mirror_remove (const gchar *uri, GCancellable *c, GError **error)
+{
+  gchar   *file = mirror_to_file (uri);
+  gboolean ok = mc_vfs_gio ()->remove (file, NULL, error);
+
+  g_free (file);
+  return ok;
+}
+
+static const McVfs mirror_vfs = {
+  .id = "mirror",
+  .description = "Specchio di prova",
+  .handles = mirror_handles,
+  .list = mirror_list,
+  .stat = mirror_stat,
+  .get_parent = mirror_get_parent,
+  .get_child = mirror_get_child,
+  .display_name = mirror_display_name,
+  .open_read = mirror_open_read,
+  .open_write = mirror_open_write,
+  .make_directory = mirror_make_directory,
+  .remove = mirror_remove,
+};
+
+/* The same again, but it can only be read: what an archive plugin that
+ * cannot write would look like. */
+static gboolean
+readonly_handles (const gchar *uri)
+{
+  return g_str_has_prefix (uri, "readonly://");
+}
+
+static McEntry *
+readonly_stat (const gchar *uri, GCancellable *c, GError **error)
+{
+  gchar   *file = g_strconcat ("file://", uri + strlen ("readonly://"), NULL);
+  McEntry *entry = mc_vfs_gio ()->stat (file, c, error);
+
+  g_free (file);
+  return entry;
+}
+
+static const McVfs readonly_vfs = {
+  .id = "readonly",
+  .description = "Sola lettura di prova",
+  .handles = readonly_handles,
+  .list = mirror_list,
+  .stat = readonly_stat,
+  .get_parent = mirror_get_parent,
+  .get_child = mirror_get_child,
+  .display_name = mirror_display_name,
+  .open_read = mirror_open_read,
+};
+
+static void
+register_test_providers (void)
+{
+  static gboolean done = FALSE;
+
+  if (!done)
+    {
+      mc_vfs_register (&mirror_vfs);
+      mc_vfs_register (&readonly_vfs);
+      done = TRUE;
+    }
+}
+
+static gchar *
+scheme_uri_of (Fixture *f, const gchar *scheme, const gchar *relative)
+{
+  gchar *path = path_of (f, relative);
+  gchar *uri = g_strconcat (scheme, "://", path, NULL);
+
+  g_free (path);
+  return uri;
+}
+
+static void
+test_between_providers (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *src_file = uri_of (f, "src");
+  gchar      *dst_mirror = scheme_uri_of (f, "mirror", "dst");
+  gchar      *copy_mirror = scheme_uri_of (f, "mirror", "dst/src/docs");
+  gchar      *dst_file = uri_of (f, "dst");
+
+  register_test_providers ();
+  g_assert_true (mc_vfs_for_uri (dst_mirror) == &mirror_vfs);
+  g_assert_true (mc_vfs_for_uri (src_file) == mc_vfs_gio ());
+
+  /* file:// -> mirror://, the whole tree through the streams. */
+  g_assert_true (mc_op_copy (src_file, dst_mirror, NULL, &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/src/alpha.txt", "alpha\n");
+  assert_content (f, "dst/src/docs/deep/leaf", "leaf\n");
+  g_assert_cmpuint (ctx.files_done, ==, 4);
+  g_assert_cmpuint (ctx.bytes_done, ==, 6 + 8 + 6 + 5);
+
+  /* mirror:// -> file://, moving: the source goes once the copy is there. */
+  g_assert_true (mc_op_move (copy_mirror, dst_file, "tornati", &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/tornati/inner.txt", "inner\n");
+  assert_content (f, "dst/tornati/deep/leaf", "leaf\n");
+  g_assert_false (exists (f, "dst/src/docs"));
+
+  /* Stopped before starting, on a provider that would not notice. */
+  {
+    McOpContext stopped = { .cancellable = g_cancellable_new () };
+    gchar      *src_mirror = scheme_uri_of (f, "mirror", "src");
+    gchar      *again = scheme_uri_of (f, "mirror", "dst/tornati");
+
+    g_cancellable_cancel (stopped.cancellable);
+    g_assert_false (mc_op_copy (src_mirror, again, NULL, &stopped, &error));
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    g_clear_error (&error);
+    g_assert_false (exists (f, "dst/tornati/src"));
+    g_assert_false (mc_op_delete (again, &stopped, &error));
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    g_clear_error (&error);
+    assert_content (f, "dst/tornati/inner.txt", "inner\n");
+
+    g_object_unref (stopped.cancellable);
+    g_free (src_mirror);
+    g_free (again);
+  }
+
+  g_free (src_file);
+  g_free (dst_mirror);
+  g_free (copy_mirror);
+  g_free (dst_file);
+}
+
+static void
+test_readonly_provider (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .overwrite = TRUE };
+  GError     *error = NULL;
+  gchar      *alpha_file = uri_of (f, "src/alpha.txt");
+  gchar      *alpha_ro = scheme_uri_of (f, "readonly", "src/alpha.txt");
+  gchar      *src_ro = scheme_uri_of (f, "readonly", "src");
+  gchar      *dst_file = uri_of (f, "dst");
+
+  register_test_providers ();
+
+  /* Reading from it is fine. */
+  g_assert_true (mc_op_copy (alpha_ro, dst_file, NULL, &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/alpha.txt", "alpha\n");
+
+  /* Writing to it, moving out of it, deleting in it: refused, and the
+   * files are still there. */
+  g_assert_false (mc_op_copy (alpha_file, src_ro, "copia.txt", &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
+  g_assert_false (mc_op_move (alpha_ro, dst_file, "spostato.txt", &ctx,
+                              &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
+  g_assert_false (mc_op_delete (alpha_ro, &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
+  g_assert_false (mc_op_make_directory (src_ro, "nuova", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
+  g_assert_false (mc_op_rename (alpha_ro, "altro.txt", &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
+
+  assert_content (f, "src/alpha.txt", "alpha\n");
+  g_assert_false (exists (f, "src/copia.txt"));
+  g_assert_false (exists (f, "dst/spostato.txt"));
+  g_assert_false (exists (f, "src/nuova"));
+
+  g_free (alpha_file);
+  g_free (alpha_ro);
+  g_free (src_ro);
+  g_free (dst_file);
+}
+
+#define ADD(name, func) \
+  g_test_add ("/operations/" name, Fixture, NULL, setup, func, teardown)
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+
+  ADD ("copy-file", test_copy_file);
+  ADD ("copy-tree", test_copy_tree);
+  ADD ("copy-under-another-name", test_copy_under_another_name);
+  ADD ("copy-existing-file", test_copy_existing_file);
+  ADD ("copy-merges-folders", test_copy_merges_folders);
+  ADD ("copy-refused", test_copy_refused);
+  ADD ("copy-cancelled", test_copy_cancelled);
+  ADD ("copy-symlinks", test_copy_symlinks);
+  ADD ("progress-names-every-item", test_progress_names_every_item);
+  ADD ("move-file-and-tree", test_move_file_and_tree);
+  ADD ("move-merge-skipping", test_move_merge_skipping);
+  ADD ("move-merge-overwriting", test_move_merge_overwriting);
+  ADD ("move-refused", test_move_refused);
+  ADD ("delete-tree", test_delete_tree);
+  ADD ("delete-symlink-spares-target", test_delete_symlink_spares_target);
+  ADD ("create-and-rename", test_create_and_rename);
+  ADD ("create-and-rename-refused", test_create_and_rename_refused);
+  ADD ("between-providers", test_between_providers);
+  ADD ("readonly-provider", test_readonly_provider);
+
+  return g_test_run ();
+}

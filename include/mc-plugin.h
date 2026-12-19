@@ -1,0 +1,171 @@
+/* mc-plugin.h - the interface between Manzolo Commander and its plugins.
+ *
+ * A plugin is a shared library that exports two symbols:
+ *
+ *   const McPluginInfo mc_plugin_info;                  who it is
+ *   gboolean mc_plugin_init (const McHostApi *host);    what it adds
+ *
+ * MC_PLUGIN_DEFINE() declares both: the block that follows it is the body of
+ * mc_plugin_init(), which receives the program's functions as `host_api`,
+ * registers what the plugin brings, and returns TRUE:
+ *
+ *   - a McVfs: a kind of location the panels can browse (a network
+ *     protocol, the inside of an archive...);
+ *   - a McAction: an entry of the context menu, for the selected files.
+ *
+ * Everything a plugin registers must stay valid until the program ends:
+ * use static data. See plugins/example/ for a complete plugin.
+ */
+#ifndef MC_PLUGIN_H
+#define MC_PLUGIN_H
+
+#include <gio/gio.h>
+#include <gtk/gtk.h>
+
+G_BEGIN_DECLS
+
+/* Changes whenever a struct below changes. A plugin built for another
+ * version is refused when it is loaded. */
+#define MC_PLUGIN_API_VERSION 1
+
+/* ---- entries ------------------------------------------------------------ */
+
+/* One row of a panel. Allocate it with g_new0() and its strings with
+ * g_strdup(): the program frees them. */
+typedef struct {
+  gchar   *name;        /* as stored, without the folder */
+  gchar   *uri;         /* the full location */
+  gboolean is_dir;      /* can be entered; TRUE also for a link to a folder */
+  gboolean is_symlink;
+  gboolean is_hidden;
+  guint64  size;        /* bytes */
+  gint64   mtime;       /* seconds since 1970, 0 if unknown */
+  guint32  mode;        /* Unix permission bits, 0 if unknown */
+} McEntry;
+
+/* ---- virtual file systems ----------------------------------------------- */
+
+/* A provider of locations, named by URI. The built-in one serves everything
+ * GIO knows: local files and, where GVfs is installed, sftp://, ftp://,
+ * smb://, dav://. Providers registered by plugins are asked first.
+ *
+ * Every function may be called from a worker thread, and must report
+ * failures through `error`. The members after open_read may be NULL: a
+ * provider without open_write is read-only. */
+typedef struct {
+  const gchar *id;
+  const gchar *description;
+
+  /* TRUE if this provider serves the location. */
+  gboolean (*handles) (const gchar *uri);
+
+  /* The contents of a folder: a GPtrArray of McEntry*, whose free function
+   * is set (g_ptr_array_new_with_free_func). NULL on error. */
+  GPtrArray *(*list) (const gchar *uri, GCancellable *cancellable,
+                      GError **error);
+
+  /* One location, or NULL if it does not exist. */
+  McEntry *(*stat) (const gchar *uri, GCancellable *cancellable,
+                    GError **error);
+
+  /* Moving around: the folder above (NULL at the top) and an item inside.
+   * Strings to be freed with g_free(). */
+  gchar *(*get_parent) (const gchar *uri);
+  gchar *(*get_child)  (const gchar *uri, const gchar *name);
+
+  /* What to show in the path bar for this location. */
+  gchar *(*display_name) (const gchar *uri);
+
+  GInputStream *(*open_read) (const gchar *uri, GCancellable *cancellable,
+                              GError **error);
+
+  /* Creates the file, or replaces it when `overwrite` is set. */
+  GOutputStream *(*open_write) (const gchar *uri, gboolean overwrite,
+                                GCancellable *cancellable, GError **error);
+
+  gboolean (*make_directory) (const gchar *uri, GCancellable *cancellable,
+                              GError **error);
+
+  /* Removes a file or an empty folder. */
+  gboolean (*remove) (const gchar *uri, GCancellable *cancellable,
+                      GError **error);
+
+  gboolean (*rename) (const gchar *uri, const gchar *new_name,
+                      GCancellable *cancellable, GError **error);
+
+  /* Optional short cuts between two locations of this same provider. Without
+   * them the program copies through open_read and open_write. move may fail
+   * with G_IO_ERROR_NOT_SUPPORTED, G_IO_ERROR_WOULD_RECURSE or
+   * G_IO_ERROR_WOULD_MERGE to ask for the long way. */
+  gboolean (*copy_file) (const gchar *src, const gchar *dst,
+                         GCancellable *cancellable, GError **error);
+  gboolean (*move) (const gchar *src, const gchar *dst, gboolean overwrite,
+                    GCancellable *cancellable, GError **error);
+
+  /* Optional: a file that can be opened like a folder (an archive). Returns
+   * the location to browse, or NULL if the file is not one of them. */
+  gchar *(*enter) (const McEntry *entry);
+} McVfs;
+
+/* ---- actions ------------------------------------------------------------ */
+
+/* What an action works on: the selected rows of the active panel. */
+typedef struct {
+  const gchar          *directory_uri;
+  const McEntry *const *entries;
+  guint                 n_entries;
+  GtkWindow            *window;       /* the parent for dialogs */
+} McSelection;
+
+/* An entry of the context menu. */
+typedef struct {
+  const gchar *id;        /* unique: "plugin-name.action" */
+  const gchar *label;     /* shown in the menu */
+
+  /* Optional: FALSE hides the entry for this selection. */
+  gboolean (*applies) (const McSelection *selection, gpointer user_data);
+
+  void (*activate) (const McSelection *selection, gpointer user_data);
+
+  gpointer user_data;
+} McAction;
+
+/* ---- the program, seen from a plugin ------------------------------------ */
+
+typedef struct {
+  guint api_version;
+
+  void (*register_vfs)    (const McVfs *vfs);
+  void (*register_action) (const McAction *action);
+
+  /* A plain message box. */
+  void (*show_message) (GtkWindow *parent, const gchar *title,
+                        const gchar *text);
+
+  /* Reloads both panels, after an action that changed the files. */
+  void (*refresh_panels) (void);
+} McHostApi;
+
+/* ---- the plugin, seen from the program ---------------------------------- */
+
+typedef struct {
+  guint        api_version;     /* MC_PLUGIN_API_VERSION */
+  const gchar *name;
+  const gchar *description;
+  const gchar *version;
+} McPluginInfo;
+
+#define MC_PLUGIN_INFO_SYMBOL "mc_plugin_info"
+#define MC_PLUGIN_INIT_SYMBOL "mc_plugin_init"
+
+typedef gboolean (*McPluginInitFunc) (const McHostApi *host);
+
+#define MC_PLUGIN_DEFINE(plugin_name, plugin_description, plugin_version) \
+  G_MODULE_EXPORT const McPluginInfo mc_plugin_info = { \
+    MC_PLUGIN_API_VERSION, plugin_name, plugin_description, plugin_version \
+  }; \
+  G_MODULE_EXPORT gboolean mc_plugin_init (const McHostApi *host_api)
+
+G_END_DECLS
+
+#endif

@@ -1,0 +1,267 @@
+/* plugin.c - loading plugins, and what they registered. */
+#include "plugin.h"
+
+#include <gmodule.h>
+#include <string.h>
+
+#include "vfs.h"
+
+#ifndef PLUGIN_DIR
+#define PLUGIN_DIR "/usr/local/lib/manzolo-commander/plugins"
+#endif
+
+static GPtrArray *plugins;      /* McPlugin* */
+static GPtrArray *actions;      /* const McAction* */
+static void     (*refresh_func) (void);
+
+static void
+ensure_lists (void)
+{
+  if (plugins == NULL)
+    {
+      plugins = g_ptr_array_new ();
+      actions = g_ptr_array_new ();
+    }
+}
+
+/* ---- what a plugin can call --------------------------------------------- */
+
+static void
+host_register_vfs (const McVfs *vfs)
+{
+  mc_vfs_register (vfs);
+}
+
+static void
+host_register_action (const McAction *action)
+{
+  g_return_if_fail (action != NULL && action->id != NULL &&
+                    action->label != NULL && action->activate != NULL);
+
+  if (mc_plugins_find_action (action->id) != NULL)
+    {
+      g_warning ("azione «%s» già registrata: ignorata", action->id);
+      return;
+    }
+  g_ptr_array_add (actions, (gpointer) action);
+}
+
+static void
+host_show_message (GtkWindow *parent, const gchar *title, const gchar *text)
+{
+  GtkWidget *dialog = gtk_message_dialog_new (
+      parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+      GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE, "%s", title);
+
+  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+                                            "%s", text);
+  gtk_dialog_run (GTK_DIALOG (dialog));
+  gtk_widget_destroy (dialog);
+}
+
+static void
+host_refresh_panels (void)
+{
+  if (refresh_func != NULL)
+    refresh_func ();
+}
+
+static const McHostApi host_api = {
+  MC_PLUGIN_API_VERSION,
+  host_register_vfs,
+  host_register_action,
+  host_show_message,
+  host_refresh_panels,
+};
+
+/* ---- loading ------------------------------------------------------------ */
+
+static gint
+compare_names (gconstpointer a, gconstpointer b)
+{
+  return strcmp (*(const gchar *const *) a, *(const gchar *const *) b);
+}
+
+gboolean
+mc_plugin_load (const gchar *path, GError **error)
+{
+  GModule            *module;
+  const McPluginInfo *info = NULL;
+  McPluginInitFunc    init = NULL;
+  gpointer            symbol = NULL;
+  McPlugin           *plugin;
+  guint               i;
+
+  ensure_lists ();
+
+  module = g_module_open (path, G_MODULE_BIND_LOCAL);
+  if (module == NULL)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                   "%s: non è una libreria caricabile (%s)", path,
+                   g_module_error ());
+      return FALSE;
+    }
+
+  if (g_module_symbol (module, MC_PLUGIN_INFO_SYMBOL, &symbol))
+    info = symbol;
+  if (g_module_symbol (module, MC_PLUGIN_INIT_SYMBOL, &symbol))
+    init = (McPluginInitFunc) symbol;
+
+  if (info == NULL || init == NULL || info->name == NULL)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                   "%s: non è un plugin di Manzolo Commander", path);
+      g_module_close (module);
+      return FALSE;
+    }
+
+  /* Checked before running any of its code: a plugin built against other
+   * structs would read ours wrongly. */
+  if (info->api_version != MC_PLUGIN_API_VERSION)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   "%s: fatto per la versione %u dell'interfaccia dei "
+                   "plugin, questo programma ha la %u", path,
+                   info->api_version, MC_PLUGIN_API_VERSION);
+      g_module_close (module);
+      return FALSE;
+    }
+
+  for (i = 0; i < plugins->len; i++)
+    {
+      const McPlugin *loaded = g_ptr_array_index (plugins, i);
+
+      if (g_str_equal (loaded->name, info->name))
+        {
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
+                       "%s: il plugin «%s» è già caricato da %s", path,
+                       info->name, loaded->path);
+          g_module_close (module);
+          return FALSE;
+        }
+    }
+
+  if (!init (&host_api))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                   "%s: il plugin «%s» non si è avviato", path, info->name);
+      /* Not closed: it may have registered something before failing, and
+       * that must not point into unmapped memory. */
+      g_module_make_resident (module);
+      return FALSE;
+    }
+
+  /* What it registered points into the library: it stays for good. */
+  g_module_make_resident (module);
+
+  plugin = g_new0 (McPlugin, 1);
+  plugin->path = g_strdup (path);
+  plugin->name = g_strdup (info->name);
+  plugin->description = g_strdup (info->description != NULL
+                                      ? info->description : "");
+  plugin->version = g_strdup (info->version != NULL ? info->version : "");
+  g_ptr_array_add (plugins, plugin);
+  return TRUE;
+}
+
+guint
+mc_plugins_load_dir (const gchar *dir_path)
+{
+  GDir        *dir = g_dir_open (dir_path, 0, NULL);
+  GPtrArray   *names;
+  const gchar *name;
+  guint        loaded = 0;
+  guint        i;
+
+  if (dir == NULL)
+    return 0;
+
+  /* In alphabetical order, so that the result does not depend on how the
+   * file system happens to list the folder. */
+  names = g_ptr_array_new_with_free_func (g_free);
+  while ((name = g_dir_read_name (dir)) != NULL)
+    if (g_str_has_suffix (name, "." G_MODULE_SUFFIX))
+      g_ptr_array_add (names, g_strdup (name));
+  g_dir_close (dir);
+  g_ptr_array_sort (names, compare_names);
+
+  for (i = 0; i < names->len; i++)
+    {
+      gchar  *path = g_build_filename (dir_path, g_ptr_array_index (names, i),
+                                       NULL);
+      GError *error = NULL;
+
+      if (mc_plugin_load (path, &error))
+        loaded++;
+      else
+        {
+          g_warning ("%s", error->message);
+          g_error_free (error);
+        }
+      g_free (path);
+    }
+  g_ptr_array_unref (names);
+  return loaded;
+}
+
+void
+mc_plugins_load_default (void)
+{
+  const gchar *env = g_getenv ("MANZOLO_COMMANDER_PLUGIN_PATH");
+  gchar       *user_dir;
+
+  if (env != NULL)
+    {
+      gchar **dirs = g_strsplit (env, G_SEARCHPATH_SEPARATOR_S, -1);
+      guint   i;
+
+      for (i = 0; dirs[i] != NULL; i++)
+        if (*dirs[i] != '\0')
+          mc_plugins_load_dir (dirs[i]);
+      g_strfreev (dirs);
+    }
+
+  user_dir = g_build_filename (g_get_home_dir (), ".local", "lib",
+                               "manzolo-commander", "plugins", NULL);
+  mc_plugins_load_dir (user_dir);
+  g_free (user_dir);
+
+  mc_plugins_load_dir (PLUGIN_DIR);
+}
+
+const GPtrArray *
+mc_plugins_get_all (void)
+{
+  ensure_lists ();
+  return plugins;
+}
+
+const GPtrArray *
+mc_plugins_get_actions (void)
+{
+  ensure_lists ();
+  return actions;
+}
+
+const McAction *
+mc_plugins_find_action (const gchar *id)
+{
+  guint i;
+
+  ensure_lists ();
+  for (i = 0; i < actions->len; i++)
+    {
+      const McAction *action = g_ptr_array_index (actions, i);
+
+      if (g_str_equal (action->id, id))
+        return action;
+    }
+  return NULL;
+}
+
+void
+mc_plugins_set_refresh_func (void (*func) (void))
+{
+  refresh_func = func;
+}

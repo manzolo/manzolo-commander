@@ -1,0 +1,44 @@
+/* vfs.h - the virtual file system: which provider serves a location. */
+#ifndef MANZOLO_COMMANDER_VFS_H
+#define MANZOLO_COMMANDER_VFS_H
+
+#include "mc-plugin.h"
+
+typedef enum {
+  MC_SORT_NAME,
+  MC_SORT_SIZE,
+  MC_SORT_DATE
+} McSortColumn;
+
+/* Registers the built-in provider. Call once, before anything else. */
+void mc_vfs_init (void);
+
+/* Adds a provider. The last registered is asked first, so plugins come
+ * before the built-in one, which accepts everything. */
+void mc_vfs_register (const McVfs *vfs);
+
+/* The provider of a location: never NULL after mc_vfs_init(). */
+const McVfs *mc_vfs_for_uri (const gchar *uri);
+
+/* The built-in provider, over GIO. */
+const McVfs *mc_vfs_gio (void);
+
+/* What the user typed in the path bar, as a location: a path ("/tmp",
+ * "~/Documenti") or a URI ("sftp://host/"). Free with g_free(). */
+gchar *mc_vfs_uri_from_input (const gchar *text);
+
+/* If a provider can open this file like a folder, the location to browse;
+ * NULL otherwise. */
+gchar *mc_vfs_enter (const McEntry *entry);
+
+void     mc_entry_free (McEntry *entry);
+McEntry *mc_entry_copy (const McEntry *entry);
+
+/* Folders before files, then by the column; names break the ties. */
+gint mc_entry_compare (const McEntry *a, const McEntry *b,
+                       McSortColumn column, gboolean descending);
+
+/* "drwxr-xr-x", or "" when the permissions are not known. */
+gchar *mc_entry_format_mode (const McEntry *entry);
+
+#endif

@@ -1,0 +1,62 @@
+/* panel.h - one of the two panels: a path bar, the list of a folder and a
+ * status line. */
+#ifndef MANZOLO_COMMANDER_PANEL_H
+#define MANZOLO_COMMANDER_PANEL_H
+
+#include "vfs.h"
+
+typedef struct _McPanel McPanel;
+
+/* What the panel leaves to the window. Any member may be NULL. */
+typedef struct {
+  /* Enter or a double click on a file (folders are entered by the panel). */
+  void (*file_activated) (McPanel *panel, const McEntry *entry,
+                          gpointer user_data);
+  /* The list got the keyboard focus: this is now the active panel. */
+  void (*focused) (McPanel *panel, gpointer user_data);
+  /* Right click, or the Menu key. `event` may be NULL. */
+  void (*context_menu) (McPanel *panel, const GdkEvent *event,
+                        gpointer user_data);
+  /* A key the panel does not use itself. Return TRUE if it was handled. */
+  gboolean (*key_pressed) (McPanel *panel, GdkEventKey *event,
+                           gpointer user_data);
+  gpointer user_data;
+} McPanelCallbacks;
+
+McPanel *mc_panel_new  (const McPanelCallbacks *callbacks);
+void     mc_panel_free (McPanel *panel);
+
+GtkWidget *mc_panel_get_widget (McPanel *panel);
+
+/* Shows a folder. If it cannot be listed the panel stays where it was and
+ * says why in its status line; a network location that needs it is mounted
+ * first, asking for a password if it takes one. */
+void         mc_panel_set_location (McPanel *panel, const gchar *uri);
+const gchar *mc_panel_get_location (McPanel *panel);
+
+/* Lists the folder again, keeping the cursor on the same name. */
+void mc_panel_reload (McPanel *panel);
+void mc_panel_go_up  (McPanel *panel);
+
+void mc_panel_set_show_hidden (McPanel *panel, gboolean show);
+
+/* The entries to act on: the selected rows or, with none selected, the
+ * row under the cursor; never "..". A GPtrArray of McEntry* that the
+ * caller frees with g_ptr_array_unref(). */
+GPtrArray *mc_panel_get_selection (McPanel *panel);
+
+/* How many rows the panel shows, ".." excluded. */
+guint mc_panel_get_n_entries (McPanel *panel);
+
+/* Puts the cursor on the row of this name, if there is one. */
+void mc_panel_select_name (McPanel *panel, const gchar *name);
+
+void mc_panel_select_all (McPanel *panel);
+
+void mc_panel_grab_focus (McPanel *panel);
+void mc_panel_focus_path (McPanel *panel);
+
+/* The active panel is drawn stronger. */
+void mc_panel_set_active (McPanel *panel, gboolean active);
+
+#endif

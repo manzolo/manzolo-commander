@@ -1,0 +1,153 @@
+/* test-settings.c - preferences: what is saved comes back, what is broken
+ * falls back to something sane. */
+#include <glib/gstdio.h>
+
+#include "settings.h"
+
+static gchar *
+temp_path (void)
+{
+  gchar *dir = g_dir_make_tmp ("manzolo-commander-XXXXXX", NULL);
+  gchar *path;
+
+  g_assert_nonnull (dir);
+  /* A folder that does not exist yet: saving must create it. */
+  path = g_build_filename (dir, "config", "settings.ini", NULL);
+  g_free (dir);
+  return path;
+}
+
+static void
+remove_temp (gchar *path)
+{
+  gchar *config = g_path_get_dirname (path);
+  gchar *dir = g_path_get_dirname (config);
+
+  g_remove (path);
+  g_rmdir (config);
+  g_rmdir (dir);
+  g_free (config);
+  g_free (dir);
+  g_free (path);
+}
+
+static void
+test_defaults (void)
+{
+  Settings s;
+
+  settings_set_defaults (&s);
+  g_assert_false (s.show_hidden);
+  g_assert_false (s.dark_theme);
+  g_assert_cmpint (s.width, ==, 1100);
+  g_assert_cmpint (s.height, ==, 650);
+  g_assert_null (s.left);
+  g_assert_null (s.right);
+  g_assert_cmpstr (s.editor, ==, "manzolo-notepad");
+  settings_clear (&s);
+}
+
+static void
+test_round_trip (void)
+{
+  gchar   *path = temp_path ();
+  Settings saved, loaded;
+
+  settings_set_defaults (&saved);
+  saved.show_hidden = TRUE;
+  saved.dark_theme = TRUE;
+  saved.width = 1400;
+  saved.height = 900;
+  saved.left = g_strdup ("file:///tmp");
+  saved.right = g_strdup ("sftp://utente@host/home/utente");
+  g_free (saved.editor);
+  saved.editor = g_strdup ("vim");
+  g_assert_true (settings_save_to (&saved, path));
+
+  settings_set_defaults (&loaded);
+  settings_load_from (&loaded, path);
+  g_assert_true (loaded.show_hidden);
+  g_assert_true (loaded.dark_theme);
+  g_assert_cmpint (loaded.width, ==, 1400);
+  g_assert_cmpint (loaded.height, ==, 900);
+  g_assert_cmpstr (loaded.left, ==, "file:///tmp");
+  g_assert_cmpstr (loaded.right, ==, "sftp://utente@host/home/utente");
+  g_assert_cmpstr (loaded.editor, ==, "vim");
+
+  settings_clear (&saved);
+  settings_clear (&loaded);
+  remove_temp (path);
+}
+
+static void
+test_missing_file_keeps_defaults (void)
+{
+  Settings s;
+
+  settings_set_defaults (&s);
+  settings_load_from (&s, "/nonexistent/manzolo-commander/settings.ini");
+  g_assert_cmpint (s.width, ==, 1100);
+  g_assert_cmpstr (s.editor, ==, "manzolo-notepad");
+  settings_clear (&s);
+}
+
+/* A file edited by hand, badly: out of range, not a number, empty. */
+static void
+test_bad_values (void)
+{
+  gchar   *path = temp_path ();
+  gchar   *dir = g_path_get_dirname (path);
+  Settings s;
+
+  g_mkdir_with_parents (dir, 0700);
+  g_free (dir);
+  g_assert_true (g_file_set_contents (path,
+                                      "[view]\n"
+                                      "show-hidden=forse\n"
+                                      "dark-theme=true\n"
+                                      "[window]\n"
+                                      "width=5\n"
+                                      "height=molto\n"
+                                      "[tools]\n"
+                                      "editor=\n",
+                                      -1, NULL));
+
+  settings_set_defaults (&s);
+  settings_load_from (&s, path);
+  g_assert_false (s.show_hidden);       /* unreadable: the default */
+  g_assert_true (s.dark_theme);         /* the good key is still read */
+  g_assert_cmpint (s.width, ==, 500);   /* too small: the minimum */
+  g_assert_cmpint (s.height, ==, 650);
+  /* An empty editor would leave F4 with nothing to start. */
+  g_assert_cmpstr (s.editor, ==, "manzolo-notepad");
+  g_assert_null (s.left);
+
+  settings_clear (&s);
+  remove_temp (path);
+}
+
+static void
+test_unwritable_path (void)
+{
+  Settings s;
+
+  settings_set_defaults (&s);
+  g_assert_false (settings_save_to (&s,
+                                    "/proc/manzolo-commander/settings.ini"));
+  settings_clear (&s);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+
+  g_test_add_func ("/settings/defaults", test_defaults);
+  g_test_add_func ("/settings/round-trip", test_round_trip);
+  g_test_add_func ("/settings/missing-file-keeps-defaults",
+                   test_missing_file_keeps_defaults);
+  g_test_add_func ("/settings/bad-values", test_bad_values);
+  g_test_add_func ("/settings/unwritable-path", test_unwritable_path);
+
+  return g_test_run ();
+}
