@@ -79,7 +79,8 @@ foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks']
       dependencies: core_dep,
     ),
     env: test_env,
-    depends: [example_plugin, broken_plugins],
+    depends: [example_plugin, broken_plugins] +
+      (libarchive.found() ? [compress_plugin] : []),
   )
 endforeach
 

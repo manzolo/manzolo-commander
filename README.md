@@ -2,7 +2,8 @@
 
 A two-panel file manager for Linux, after Midnight Commander but graphical,
 written in C with GTK3. Light, with few dependencies, and extensible with
-plugins. The interface is in Italian.
+plugins. The interface is in English, GTK's own words included, whatever
+the language of the system; the programs it starts get that language back.
 
 This is version 0.1.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
@@ -60,6 +61,10 @@ system work and are tested. What is not there yet is listed under
   or iso goes inside (read-only)
 - F4 opens the file in an editor, [manzolo-notepad](../manzolo-notepad/) by
   default
+- *Compress…* in the context menu (the `compress` plugin, built where
+  libarchive is installed): the selection into a zip or a tar.gz next to
+  it, in the background with a progress bar and Cancel. The name is
+  proposed, and a file already there is never written over
 - Plugins: shared libraries loaded at start, which can add kinds of location
   (protocols, archives) and entries of the context menu
 
@@ -96,6 +101,7 @@ You need a C compiler, Meson, Ninja and the GTK3 development files
 | Distribution | Packages |
 |---|---|
 | Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
+| optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress) |
 | Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
 | Arch | `sudo pacman -S base-devel meson gtk3` |
 

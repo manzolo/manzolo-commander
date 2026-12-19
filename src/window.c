@@ -1,6 +1,8 @@
 /* window.c - the main window. See window.h. */
 #include "window.h"
 
+#include "app.h"
+
 #include <gdk/gdkkeysyms.h>
 #include <string.h>
 
@@ -715,13 +717,11 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 static gboolean
 real_open_with (GAppInfo *app, const gchar *uri, GError **error)
 {
-  GList                *uris = g_list_prepend (NULL, (gpointer) uri);
-  GdkAppLaunchContext *context =
-      gdk_display_get_app_launch_context (gdk_display_get_default ());
-  gboolean              ok;
+  GList             *uris = g_list_prepend (NULL, (gpointer) uri);
+  GAppLaunchContext *context = mc_app_launch_context ();
+  gboolean           ok;
 
-  ok = g_app_info_launch_uris (app, uris, G_APP_LAUNCH_CONTEXT (context),
-                               error);
+  ok = g_app_info_launch_uris (app, uris, context, error);
   g_object_unref (context);
   g_list_free (uris);
   return ok;
@@ -730,8 +730,12 @@ real_open_with (GAppInfo *app, const gchar *uri, GError **error)
 static gboolean
 real_spawn (gchar **argv, GError **error)
 {
-  return g_spawn_async (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL,
-                        error);
+  gchar  **env = mc_app_child_environ ();
+  gboolean ok = g_spawn_async (NULL, argv, env, G_SPAWN_SEARCH_PATH, NULL,
+                               NULL, NULL, error);
+
+  g_strfreev (env);
+  return ok;
 }
 
 void

@@ -328,6 +328,57 @@ selection_length (gint side)
 
 /* ---- the script --------------------------------------------------------- */
 
+static gboolean
+has_plugin_named (const gchar *name)
+{
+  const GPtrArray *all = mc_plugins_get_all ();
+  guint            i;
+
+  for (i = 0; i < all->len; i++)
+    if (g_strcmp0 (((McPlugin *) all->pdata[i])->name, name) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static GtkWidget *
+find_descendant (GtkWidget *widget, GType type)
+{
+  if (G_TYPE_CHECK_INSTANCE_TYPE (widget, type))
+    return widget;
+  if (GTK_IS_CONTAINER (widget))
+    {
+      GList     *children = gtk_container_get_children (GTK_CONTAINER (widget));
+      GList     *l;
+      GtkWidget *found = NULL;
+
+      for (l = children; l != NULL && found == NULL; l = l->next)
+        found = find_descendant (l->data, type);
+      g_list_free (children);
+      return found;
+    }
+  return NULL;
+}
+
+static GtkWidget *
+find_label_saying (GtkWidget *widget, const gchar *words)
+{
+  if (GTK_IS_LABEL (widget) &&
+      strstr (gtk_label_get_text (GTK_LABEL (widget)), words) != NULL)
+    return widget;
+  if (GTK_IS_CONTAINER (widget))
+    {
+      GList     *children = gtk_container_get_children (GTK_CONTAINER (widget));
+      GList     *l;
+      GtkWidget *found = NULL;
+
+      for (l = children; l != NULL && found == NULL; l = l->next)
+        found = find_label_saying (l->data, words);
+      g_list_free (children);
+      return found;
+    }
+  return NULL;
+}
+
 /* ---- launching, recorded instead of done -------------------------------- */
 
 static gchar *opened_uri;       /* what F3 handed to a program */
@@ -433,6 +484,19 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      /* English, GTK's words too; Italian for the programs it starts. */
+      {
+        gchar **env = mc_app_child_environ ();
+        gchar  *keys = gtk_accelerator_get_label (GDK_KEY_F4,
+                                                  GDK_SHIFT_MASK);
+
+        CHECK (g_strcmp0 (g_getenv ("LANGUAGE"), "en") == 0);
+        CHECK (g_strcmp0 (g_dgettext ("gtk30", "_Cancel"), "_Cancel") == 0);
+        CHECK (g_strcmp0 (keys, "Shift+F4") == 0);
+        CHECK (g_strcmp0 (g_environ_getenv (env, "LANGUAGE"), "it") == 0);
+        g_free (keys);
+        g_strfreev (env);
+      }
       uri = uri_of ("sinistra");
       mc_panel_set_location (panel (0), uri);
       g_free (uri);
@@ -441,10 +505,18 @@ next_step (gpointer user_data)
       g_free (uri);
       CHECK (mc_panel_get_n_entries (panel (0)) == 3);
       CHECK (mc_panel_get_n_entries (panel (1)) == 0);
-      /* The example, and the PDF preview where Poppler was found. */
-      CHECK (mc_plugins_get_all ()->len >= 1);
-      CHECK (g_strcmp0 (((McPlugin *) mc_plugins_get_all ()->pdata[0])->name,
-                        "example") == 0);
+      /* The example; the PDF preview and Compress where their libraries
+       * were found. In the folder's order, whatever it is. */
+      {
+        const GPtrArray *all = mc_plugins_get_all ();
+        gboolean         example = FALSE;
+        guint            i;
+
+        for (i = 0; i < all->len; i++)
+          if (g_strcmp0 (((McPlugin *) all->pdata[i])->name, "example") == 0)
+            example = TRUE;
+        CHECK (example);
+      }
       break;
 
     case 2:     /* Ctrl+H */
@@ -620,7 +692,7 @@ next_step (gpointer user_data)
       break;
 
     case 17:   /* the first page of a PDF, by the plugin, if it is there */
-      if (mc_plugins_get_all ()->len > 1)
+      if (has_plugin_named ("pdf-preview"))
         {
           GtkWidget *image = find_widget (preview_pane (1), is_type,
                                           GSIZE_TO_POINTER (GTK_TYPE_IMAGE));
@@ -787,6 +859,89 @@ next_step (gpointer user_data)
         mc_window_set_launch_hooks (NULL);
         g_free (destra);
         g_free (sinistra);
+      }
+      break;
+
+    case 23:    /* Compress…: a folder of its own to work in */
+      if (mc_plugins_find_action ("compress.compress") == NULL)
+        {
+          g_printerr ("(Compress not built: steps skipped)\n");
+          step = 26;
+          break;
+        }
+      write_file ("zip-here/one.txt", "one\n");
+      write_file ("zip-here/sub/two.txt", "two\n");
+      uri = uri_of ("zip-here");
+      mc_panel_set_location (panel (1), uri);
+      g_free (uri);
+      mc_panel_grab_focus (panel (1));
+      break;
+
+    case 24:    /* everything, as a tar.gz: the name follows the format */
+      {
+        GtkWidget *dialog, *entry, *combo;
+
+        CHECK (mc_panel_get_n_entries (panel (1)) == 2);
+        mc_panel_select_all (panel (1));
+        g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                        "plugin-action",
+                                        g_variant_new_string (
+                                            "compress.compress"));
+        dialog = open_dialog ();
+        CHECK (dialog != NULL &&
+               g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)),
+                          "Compress") == 0);
+        if (dialog == NULL)
+          break;
+        entry = find_descendant (dialog, GTK_TYPE_ENTRY);
+        combo = find_descendant (dialog, GTK_TYPE_COMBO_BOX_TEXT);
+        CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
+                          "zip-here.zip") == 0);
+        gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 1);
+        CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
+                          "zip-here.tar.gz") == 0);
+        gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+      }
+      break;
+
+    case 25:    /* there, in the panel; and a name taken is refused */
+      {
+        gchar     *path = path_of ("zip-here/zip-here.tar.gz");
+        GtkWidget *dialog, *entry, *combo, *problem;
+        GStatBuf   st;
+
+        CHECK (g_stat (path, &st) == 0 && st.st_size > 0);
+        CHECK (open_dialog () == NULL);          /* the progress is gone */
+        CHECK (mc_panel_get_n_entries (panel (1)) == 3);
+
+        mc_panel_select_name (panel (1), "one.txt");
+        g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                        "plugin-action",
+                                        g_variant_new_string (
+                                            "compress.compress"));
+        dialog = open_dialog ();
+        CHECK (dialog != NULL);
+        if (dialog != NULL)
+          {
+            entry = find_descendant (dialog, GTK_TYPE_ENTRY);
+            combo = find_descendant (dialog, GTK_TYPE_COMBO_BOX_TEXT);
+            CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
+                              "one.zip") == 0);
+            gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 1);
+            gtk_entry_set_text (GTK_ENTRY (entry), "zip-here.tar.gz");
+            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+            CHECK (open_dialog () == dialog);     /* still asking */
+            problem = find_label_saying (dialog, "already");
+            CHECK (problem != NULL);
+            gtk_entry_set_text (GTK_ENTRY (entry), "sub/x.tar.gz");
+            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+            CHECK (open_dialog () == dialog);
+            CHECK (find_label_saying (dialog, "without") != NULL);
+            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+            CHECK (open_dialog () == NULL);
+          }
+        CHECK (g_stat (path, &st) == 0 && st.st_size > 0);
+        g_free (path);
       }
       break;
 

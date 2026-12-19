@@ -27,7 +27,9 @@ trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
 sleep 1
 
 # A GTK critical is a bug: it stops the run.
+# An Italian desktop: the program speaks English all the same, and hands
+# Italian back to what it starts.
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
-  XDG_CONFIG_HOME=$config \
+  XDG_CONFIG_HOME=$config LANGUAGE=it LANG=it_IT.UTF-8 \
   HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$root/build/plugins \
   "$root/build/gui-snapshot" "$out"

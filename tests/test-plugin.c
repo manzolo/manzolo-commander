@@ -120,15 +120,30 @@ test_example_plugin (void)
   g_free (path);
 }
 
+/* The plugins built only where their library is installed. */
 static gboolean
-has_pdf_preview (void)
+has_plugin (const gchar *name)
 {
-  gchar   *path = g_build_filename (g_getenv ("MC_TEST_EXAMPLE_DIR"),
-                                    "pdf-preview." G_MODULE_SUFFIX, NULL);
+  gchar   *file = g_strconcat (name, ".", G_MODULE_SUFFIX, NULL);
+  gchar   *path = g_build_filename (g_getenv ("MC_TEST_EXAMPLE_DIR"), file,
+                                    NULL);
   gboolean found = g_file_test (path, G_FILE_TEST_EXISTS);
 
   g_free (path);
+  g_free (file);
   return found;
+}
+
+static gboolean
+has_pdf_preview (void)
+{
+  return has_plugin ("pdf-preview");
+}
+
+static guint
+optional_plugins (void)
+{
+  return (has_pdf_preview () ? 1 : 0) + (has_plugin ("compress") ? 1 : 0);
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and
@@ -144,13 +159,13 @@ test_load_dir (void)
   g_test_assert_expected_messages ();
 
   /* The example, already loaded by the test before: refused again, with a
-   * warning. The PDF preview, built where Poppler is installed, is new. */
+   * warning. The PDF preview (where Poppler is installed) and Compress
+   * (where libarchive is) are new. */
   g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*example*");
   g_assert_cmpuint (mc_plugins_load_dir (g_getenv ("MC_TEST_EXAMPLE_DIR")),
-                    ==, has_pdf_preview () ? 1 : 0);
+                    ==, optional_plugins ());
   g_test_assert_expected_messages ();
-  g_assert_cmpuint (mc_plugins_get_all ()->len, ==,
-                    has_pdf_preview () ? 2 : 1);
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 1 + optional_plugins ());
 }
 
 /* The PDF preview offers itself for local PDFs only. */
@@ -181,6 +196,47 @@ test_pdf_preview (void)
   g_assert_false (pdf->applies (&entry, "application/pdf", pdf->user_data));
 }
 
+/* Compress… is offered for local files and folders, not for "..", not in
+ * a network location, not for nothing. */
+static void
+test_compress_offered (void)
+{
+  const McAction *compress = mc_plugins_find_action ("compress.compress");
+  McEntry         file = { 0 }, up = { 0 };
+  const McEntry  *one[] = { &file }, *with_up[] = { &file, &up };
+  McSelection     selection = { 0 };
+
+  if (!has_plugin ("compress"))
+    {
+      g_test_skip ("built without libarchive");
+      return;
+    }
+  g_assert_nonnull (compress);
+  g_assert_cmpstr (compress->label, ==, "Compress…");
+
+  file.name = (gchar *) "notes.txt";
+  file.uri = (gchar *) "file:///tmp/notes.txt";
+  up.name = (gchar *) "..";
+  up.uri = (gchar *) "file:///";
+  up.is_dir = TRUE;
+  selection.directory_uri = "file:///tmp";
+  selection.entries = one;
+  selection.n_entries = 1;
+  g_assert_true (compress->applies (&selection, compress->user_data));
+
+  selection.entries = with_up;
+  selection.n_entries = 2;
+  g_assert_false (compress->applies (&selection, compress->user_data));
+
+  selection.entries = one;
+  selection.n_entries = 0;
+  g_assert_false (compress->applies (&selection, compress->user_data));
+
+  selection.n_entries = 1;
+  selection.directory_uri = "sftp://host/home";
+  g_assert_false (compress->applies (&selection, compress->user_data));
+}
+
 int
 main (int argc, char **argv)
 {
@@ -197,6 +253,7 @@ main (int argc, char **argv)
   g_test_add_func ("/plugin/example-plugin", test_example_plugin);
   g_test_add_func ("/plugin/load-dir", test_load_dir);
   g_test_add_func ("/plugin/pdf-preview", test_pdf_preview);
+  g_test_add_func ("/plugin/compress-offered", test_compress_offered);
 
   return g_test_run ();
 }

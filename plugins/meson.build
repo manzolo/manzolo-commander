@@ -19,3 +19,30 @@ if poppler.found()
     install_dir: plugin_dir,
   )
 endif
+
+# Compress…: zip and tar.gz through libarchive, where it is there.
+libarchive = dependency('libarchive', required: false)
+if libarchive.found()
+  compress_core = static_library('compress-core',
+    'compress/compress-core.c',
+    dependencies: [gtk, libarchive],
+    pic: true,
+  )
+  compress_plugin = shared_module('compress',
+    'compress/compress.c',
+    include_directories: public_inc,
+    link_with: compress_core,
+    dependencies: [gtk, libarchive],
+    name_prefix: '',
+    install: true,
+    install_dir: plugin_dir,
+  )
+  # The archives it makes, read back: no display needed.
+  test('compress',
+    executable('test-compress', '..' / 'tests' / 'test-compress.c',
+      include_directories: include_directories('.'),
+      link_with: compress_core,
+      dependencies: [gtk, libarchive],
+    ),
+  )
+endif

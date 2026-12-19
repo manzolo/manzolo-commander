@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev \
-  libpoppler-glib-dev dpkg-dev >/dev/null
+  libpoppler-glib-dev libarchive-dev dpkg-dev >/dev/null
 
 # A copy to work on: the source is mounted read-only.
 mkdir /work
@@ -32,7 +32,7 @@ DESTDIR=$pkg meson install -C /tmp/build --no-rebuild >/dev/null
 install -D -m 644 LICENSE "$pkg/usr/share/doc/$name/copyright"
 
 # The libraries the program and its plugins need, as the packages that
-# provide them (the PDF preview brings Poppler).
+# provide them (the PDF preview brings Poppler, Compress libarchive).
 mkdir -p /tmp/shlibs/debian
 printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$name" "$name" \
   > /tmp/shlibs/debian/control
@@ -56,8 +56,8 @@ Description: light two-panel file manager, extensible with plugins
  A file manager in C and GTK3 in the tradition of Midnight Commander: two
  panels, function keys, copy, move and delete in the background, network
  locations and archives through GVfs, icons for every kind of file, a bar
- of bookmarks and a preview pane (images, text, the first page of PDFs).
- Plugins add kinds of location, menu entries and previewers.
+ of bookmarks, a preview pane (images, text, the first page of PDFs) and
+ Compress, for a zip or a tar.gz of the selection. Plugins add kinds of location, menu entries and previewers.
 CONTROL
 
 deb=/out/${name}_${version}_${arch}.deb

@@ -442,10 +442,46 @@ on_shutdown (GApplication *app, gpointer user_data)
   the_app = NULL;
 }
 
+static gchar *original_language;   /* "" if it was not set */
+
+gchar **
+mc_app_child_environ (void)
+{
+  gchar **env = g_get_environ ();
+
+  if (original_language == NULL || *original_language == '\0')
+    return g_environ_unsetenv (env, "LANGUAGE");
+  return g_environ_setenv (env, "LANGUAGE", original_language, TRUE);
+}
+
+GAppLaunchContext *
+mc_app_launch_context (void)
+{
+  GdkAppLaunchContext *context =
+      gdk_display_get_app_launch_context (gdk_display_get_default ());
+
+  if (original_language == NULL || *original_language == '\0')
+    g_app_launch_context_unsetenv (G_APP_LAUNCH_CONTEXT (context), "LANGUAGE");
+  else
+    g_app_launch_context_setenv (G_APP_LAUNCH_CONTEXT (context), "LANGUAGE",
+                                 original_language);
+  return G_APP_LAUNCH_CONTEXT (context);
+}
+
 GtkApplication *
 mc_app_new (GApplicationFlags flags)
 {
-  GtkApplication *app = gtk_application_new (APP_ID, flags);
+  GtkApplication *app;
+
+  /* The interface is in English, GTK's own words too ("Shift+F4", "6
+   * bytes"): without this they follow the language of the system, half and
+   * half. The programs started from here get that language back: see
+   * mc_app_launch_context() and mc_app_child_environ(). */
+  if (original_language == NULL)
+    original_language = g_strdup (g_getenv ("LANGUAGE") != NULL
+                                      ? g_getenv ("LANGUAGE") : "");
+  g_setenv ("LANGUAGE", "en", TRUE);
+  app = gtk_application_new (APP_ID, flags);
 
   /* On Wayland a window is told apart by the name of its program: with
    * the application id there, docks and task bars find the menu entry and
