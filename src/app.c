@@ -334,6 +334,10 @@ mc_app_new (GApplicationFlags flags)
 {
   GtkApplication *app = gtk_application_new (APP_ID, flags);
 
+  /* On Wayland a window is told apart by the name of its program: with
+   * the application id there, docks and task bars find the menu entry and
+   * the icon, which are named after it. */
+  g_set_prgname (APP_ID);
   g_set_application_name ("Manzolo Commander");
   g_signal_connect (app, "startup", G_CALLBACK (on_startup), NULL);
   g_signal_connect (app, "activate", G_CALLBACK (on_activate), NULL);

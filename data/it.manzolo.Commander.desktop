@@ -10,3 +10,4 @@ Icon=it.manzolo.Commander
 Terminal=false
 Categories=Utility;FileManager;GTK;
 StartupNotify=true
+StartupWMClass=it.manzolo.Commander
