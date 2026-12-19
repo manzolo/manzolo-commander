@@ -1,6 +1,6 @@
 /* example.c - a complete plugin for Manzolo Commander, to start from.
  *
- * It adds one entry to the context menu: "Calcola SHA-256", which shows the
+ * It adds one entry to the context menu: "Compute SHA-256", which shows the
  * checksum of the selected files. Only GLib is needed.
  *
  * Build it on its own with:
@@ -79,12 +79,12 @@ sha256_activate (const McSelection *selection, gpointer user_data)
  * runs. */
 static const McAction sha256_action = {
   .id = "example.sha256",
-  .label = "Calcola SHA-256",
+  .label = "Compute SHA-256",
   .applies = sha256_applies,
   .activate = sha256_activate,
 };
 
-MC_PLUGIN_DEFINE ("example", "Somma di controllo SHA-256 dei file", "1.0")
+MC_PLUGIN_DEFINE ("example", "SHA-256 checksum of files", "1.0")
 {
   host = host_api;
   host->register_action (&sha256_action);

@@ -99,7 +99,7 @@ test_example_plugin (void)
   g_assert_cmpuint (mc_plugins_get_actions ()->len, ==, 1);
   action = mc_plugins_find_action ("example.sha256");
   g_assert_nonnull (action);
-  g_assert_cmpstr (action->label, ==, "Calcola SHA-256");
+  g_assert_cmpstr (action->label, ==, "Compute SHA-256");
   g_assert_null (mc_plugins_find_action ("example.altro"));
 
   /* The action is for files only, and for at least one. */

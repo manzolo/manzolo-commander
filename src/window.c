@@ -70,7 +70,7 @@ ask_text (McWindow *w, const gchar *title, const gchar *message,
   GtkWidget *dialog = gtk_dialog_new_with_buttons (
       title, GTK_WINDOW (w->window),
       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-      "A_nnulla", GTK_RESPONSE_CANCEL, ok_label, GTK_RESPONSE_OK, NULL);
+      "_Cancel", GTK_RESPONSE_CANCEL, ok_label, GTK_RESPONSE_OK, NULL);
   GtkWidget *content = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
   GtkWidget *label = gtk_label_new (message);
   GtkWidget *entry = gtk_entry_new ();
@@ -158,11 +158,11 @@ job_title (JobKind kind)
   switch (kind)
     {
     case JOB_COPY:
-      return "Copia in corso";
+      return "Copying";
     case JOB_MOVE:
-      return "Spostamento in corso";
+      return "Moving";
     default:
-      return "Eliminazione in corso";
+      return "Deleting";
     }
 }
 
@@ -235,7 +235,7 @@ job_finish (Job *job)
 
   if (job->error != NULL &&
       !g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-    show_error (w, "L'operazione si è fermata", job->error->message);
+    show_error (w, "The operation stopped", job->error->message);
   job_free (job);
 }
 
@@ -282,7 +282,7 @@ on_job_response (GtkDialog *dialog, gint response, gpointer user_data)
   Job *job = user_data;
 
   g_cancellable_cancel (job->context.cancellable);
-  gtk_label_set_text (GTK_LABEL (job->label), "Interruzione…");
+  gtk_label_set_text (GTK_LABEL (job->label), "Stopping…");
 }
 
 static gboolean
@@ -314,7 +314,7 @@ job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
   job->dialog = gtk_dialog_new_with_buttons (
       job_title (kind), GTK_WINDOW (w->window),
       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-      "_Interrompi", GTK_RESPONSE_CANCEL, NULL);
+      "_Stop", GTK_RESPONSE_CANCEL, NULL);
   job->label = gtk_label_new ("");
   job->bar = gtk_progress_bar_new ();
   gtk_label_set_xalign (GTK_LABEL (job->label), 0.0);
@@ -380,7 +380,7 @@ resolve_destination (const gchar *dest_uri, guint n_items, gchar **dst_dir,
       mc_entry_free (parent_entry);
       g_free (parent);
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY,
-                           "La destinazione non è una cartella che esiste");
+                           "The destination is not an existing folder");
       return FALSE;
     }
   mc_entry_free (parent_entry);
@@ -411,12 +411,12 @@ transfer (McWindow *w, gboolean move)
   first = g_ptr_array_index (items, 0);
   first_name = g_filename_display_name (first->name);
   message = items->len == 1
-      ? g_strdup_printf ("%s «%s» in:", move ? "Sposta" : "Copia", first_name)
-      : g_strdup_printf ("%s %u elementi in:", move ? "Sposta" : "Copia",
+      ? g_strdup_printf ("%s “%s” to:", move ? "Move" : "Copy", first_name)
+      : g_strdup_printf ("%s %u items to:", move ? "Move" : "Copy",
                          items->len);
   shown = mc_vfs_for_uri (dst_location)->display_name (dst_location);
-  typed = ask_text (w, move ? "Sposta" : "Copia", message, shown,
-                    move ? "_Sposta" : "_Copia");
+  typed = ask_text (w, move ? "Move" : "Copy", message, shown,
+                    move ? "_Move" : "_Copy");
   g_free (first_name);
   g_free (message);
   g_free (shown);
@@ -431,7 +431,7 @@ transfer (McWindow *w, gboolean move)
   if (dest_uri == NULL ||
       !resolve_destination (dest_uri, items->len, &dst_dir, &new_name, &error))
     {
-      show_error (w, move ? "Impossibile spostare" : "Impossibile copiare",
+      show_error (w, move ? "Cannot move" : "Cannot copy",
                   error != NULL ? error->message : NULL);
       g_clear_error (&error);
       g_free (dest_uri);
@@ -451,16 +451,16 @@ transfer (McWindow *w, gboolean move)
   if (conflicts > 0)
     {
       gchar *question = g_strdup_printf (
-          conflicts == 1 ? "%u elemento esiste già nella destinazione"
-                         : "%u elementi esistono già nella destinazione",
+          conflicts == 1 ? "%u item is already in the destination"
+                         : "%u items are already in the destination",
           conflicts);
       gint   response = ask_choice (
           w, question,
-          "Le cartelle con lo stesso nome vengono unite. I file con lo "
-          "stesso nome si possono saltare o sovrascrivere.",
-          "A_nnulla", GTK_RESPONSE_CANCEL,
-          "_Sovrascrivi", GTK_RESPONSE_YES,
-          "Sa_lta", GTK_RESPONSE_NO, NULL);
+          "Folders of the same name are merged. Files of the same name "
+          "can be skipped or overwritten.",
+          "_Cancel", GTK_RESPONSE_CANCEL,
+          "_Overwrite", GTK_RESPONSE_YES,
+          "_Skip", GTK_RESPONSE_NO, NULL);
 
       g_free (question);
       if (response != GTK_RESPONSE_YES && response != GTK_RESPONSE_NO)
@@ -522,18 +522,18 @@ on_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
       question = g_strdup_printf (
           item->is_dir && !item->is_symlink
-              ? "Eliminare la cartella «%s» con tutto il suo contenuto?"
-              : "Eliminare «%s»?",
+              ? "Delete the folder “%s” and everything in it?"
+              : "Delete “%s”?",
           name);
       g_free (name);
     }
   else
-    question = g_strdup_printf ("Eliminare %u elementi?", items->len);
+    question = g_strdup_printf ("Delete %u items?", items->len);
 
   if (ask_choice (w, question,
-                  "L'eliminazione è definitiva: non passa dal cestino.",
-                  "_Elimina", GTK_RESPONSE_YES,
-                  "A_nnulla", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+                  "This is for good: nothing goes to the wastebasket.",
+                  "_Delete", GTK_RESPONSE_YES,
+                  "_Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
     job_start (w, JOB_DELETE, items, NULL, NULL, FALSE);
   else
     g_ptr_array_unref (items);
@@ -551,10 +551,10 @@ create_item (McWindow *w, gboolean folder)
 
   if (w->busy || location == NULL)
     return;
-  name = ask_text (w, folder ? "Nuova cartella" : "Nuovo file",
-                   folder ? "Nome della nuova cartella:"
-                          : "Nome del nuovo file:",
-                   NULL, "_Crea");
+  name = ask_text (w, folder ? "New Folder" : "New File",
+                   folder ? "Name of the new folder:"
+                          : "Name of the new file:",
+                   NULL, "C_reate");
   if (name == NULL)
     return;
 
@@ -567,8 +567,8 @@ create_item (McWindow *w, gboolean folder)
     }
   else
     {
-      show_error (w, folder ? "Impossibile creare la cartella"
-                            : "Impossibile creare il file",
+      show_error (w, folder ? "Cannot create the folder"
+                            : "Cannot create the file",
                   error->message);
       g_error_free (error);
     }
@@ -603,14 +603,14 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (items->len != 1)
     {
       if (items->len > 1)
-        show_error (w, "Si rinomina un elemento alla volta", NULL);
+        show_error (w, "Items are renamed one at a time", NULL);
       g_ptr_array_unref (items);
       return;
     }
   item = g_ptr_array_index (items, 0);
 
   old_name = g_filename_display_name (item->name);
-  new_name = ask_text (w, "Rinomina", "Nuovo nome:", old_name, "_Rinomina");
+  new_name = ask_text (w, "Rename", "New name:", old_name, "_Rename");
   if (new_name != NULL && !g_str_equal (new_name, old_name))
     {
       if (mc_op_rename (item->uri, new_name, &error))
@@ -620,7 +620,7 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
         }
       else
         {
-          show_error (w, "Impossibile rinominare", error->message);
+          show_error (w, "Cannot rename", error->message);
           g_error_free (error);
         }
     }
@@ -650,7 +650,7 @@ open_with_default (McWindow *w, const McEntry *entry)
 
   if (!g_app_info_launch_default_for_uri (entry->uri, NULL, &error))
     {
-      show_error (w, "Impossibile aprire il file", error->message);
+      show_error (w, "Cannot open the file", error->message);
       g_error_free (error);
     }
 }
@@ -692,7 +692,7 @@ on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL,
                           &error))
         {
-          show_error (w, "Impossibile avviare l'editor", error->message);
+          show_error (w, "Cannot start the editor", error->message);
           g_error_free (error);
         }
       g_free (path);
@@ -892,22 +892,22 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
   guint            i;
 
   section = g_menu_new ();
-  g_menu_append (section, "Apri", "win.view");
-  g_menu_append (section, "Modifica", "win.edit");
+  g_menu_append (section, "Open", "win.view");
+  g_menu_append (section, "Edit", "win.edit");
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
   section = g_menu_new ();
-  g_menu_append (section, "Copia…", "win.copy");
-  g_menu_append (section, "Sposta…", "win.move");
-  g_menu_append (section, "Rinomina…", "win.rename");
-  g_menu_append (section, "Elimina…", "win.delete");
+  g_menu_append (section, "Copy…", "win.copy");
+  g_menu_append (section, "Move…", "win.move");
+  g_menu_append (section, "Rename…", "win.rename");
+  g_menu_append (section, "Delete…", "win.delete");
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
   section = g_menu_new ();
-  g_menu_append (section, "Nuova cartella…", "win.make-directory");
-  g_menu_append (section, "Nuovo file…", "win.new-file");
+  g_menu_append (section, "New Folder…", "win.make-directory");
+  g_menu_append (section, "New File…", "win.new-file");
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -987,14 +987,14 @@ build_key_bar (void)
     const gchar *label;
     const gchar *action;
   } keys[] = {
-    { "F2 Rinomina", "win.rename" },
-    { "F3 Apri", "win.view" },
-    { "F4 Modifica", "win.edit" },
-    { "F5 Copia", "win.copy" },
-    { "F6 Sposta", "win.move" },
-    { "F7 Nuova cartella", "win.make-directory" },
-    { "F8 Elimina", "win.delete" },
-    { "F10 Esci", "app.quit" },
+    { "F2 Rename", "win.rename" },
+    { "F3 Open", "win.view" },
+    { "F4 Edit", "win.edit" },
+    { "F5 Copy", "win.copy" },
+    { "F6 Move", "win.move" },
+    { "F7 New Folder", "win.make-directory" },
+    { "F8 Delete", "win.delete" },
+    { "F10 Quit", "app.quit" },
   };
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gsize      i;

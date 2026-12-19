@@ -172,12 +172,12 @@ update_status (McPanel *p)
     {
       gchar *size = g_format_size (marked_size);
 
-      text = g_strdup_printf ("%u selezionati di %u — %s", marked, total,
+      text = g_strdup_printf ("%u of %u marked — %s", marked, total,
                               size);
       g_free (size);
     }
   else
-    text = g_strdup_printf (total == 1 ? "%u elemento" : "%u elementi", total);
+    text = g_strdup_printf (total == 1 ? "%u item" : "%u items", total);
   gtk_label_set_text (GTK_LABEL (p->status), text);
   g_free (text);
 }
@@ -371,7 +371,7 @@ on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
       if (!mounted || !load (p, request->uri, NULL, NULL, &error))
         {
           set_error (p, error != NULL ? error->message
-                                      : "Impossibile raggiungere la risorsa");
+                                      : "Cannot reach the location");
           reset_path_entry (p);
         }
     }
@@ -393,7 +393,7 @@ mount_and_load (McPanel *p, const gchar *uri)
 
   request->panel = p;
   request->uri = g_strdup (uri);
-  set_error (p, "Connessione in corso…");
+  set_error (p, "Connecting…");
   g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, operation,
                                  p->cancellable, on_mounted, request);
   g_object_unref (file);
@@ -813,7 +813,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
 
   /* Name: an icon and the text, in one column that takes the spare room. */
   column = gtk_tree_view_column_new ();
-  gtk_tree_view_column_set_title (column, "Nome");
+  gtk_tree_view_column_set_title (column, "Name");
   renderer = gtk_cell_renderer_pixbuf_new ();
   gtk_tree_view_column_pack_start (column, renderer, FALSE);
   gtk_tree_view_column_add_attribute (column, renderer, "icon-name", COL_ICON);
@@ -826,11 +826,11 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
   make_sortable (p, column, MC_SORT_NAME);
 
-  make_sortable (p, add_text_column (p, "Dimensione", COL_SIZE, 1.0),
+  make_sortable (p, add_text_column (p, "Size", COL_SIZE, 1.0),
                  MC_SORT_SIZE);
-  make_sortable (p, add_text_column (p, "Modificato", COL_DATE, 0.0),
+  make_sortable (p, add_text_column (p, "Modified", COL_DATE, 0.0),
                  MC_SORT_DATE);
-  add_text_column (p, "Permessi", COL_MODE, 0.0);
+  add_text_column (p, "Permissions", COL_MODE, 0.0);
   gtk_tree_view_column_set_sort_indicator (p->sort_columns[MC_SORT_NAME],
                                            TRUE);
 

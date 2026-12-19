@@ -35,7 +35,7 @@ check_name (const gchar *name, GError **error)
       g_str_equal (name, ".") || g_str_equal (name, ".."))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
-                   "«%s» non è un nome valido", name != NULL ? name : "");
+                   "“%s” is not a valid name", name != NULL ? name : "");
       return FALSE;
     }
   return TRUE;
@@ -48,7 +48,7 @@ check_writable (const McVfs *vfs, GError **error)
       vfs->remove == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "«%s» è di sola lettura", vfs->description);
+                   "“%s” is read-only", vfs->description);
       return FALSE;
     }
   return TRUE;
@@ -72,13 +72,13 @@ check_destination (const McEntry *src, const gchar *dst_uri, GError **error)
   if (g_str_equal (src->uri, dst_uri))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                   "«%s»: origine e destinazione coincidono", src->name);
+                   "“%s”: source and destination are the same", src->name);
       return FALSE;
     }
   if (is_folder (src) && uri_is_inside (dst_uri, src->uri))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                   "La cartella «%s» non può finire dentro sé stessa",
+                   "The folder “%s” cannot go inside itself",
                    src->name);
       return FALSE;
     }
@@ -296,7 +296,7 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       if (folder)
         {
           g_set_error (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY,
-                       "Nella destinazione «%s» è una cartella", src->name);
+                       "In the destination “%s” is a folder", src->name);
           return FALSE;
         }
       if (!ctx->overwrite)
@@ -437,7 +437,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       if (folder)
         {
           g_set_error (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY,
-                       "Nella destinazione «%s» è una cartella", src->name);
+                       "In the destination “%s” is a folder", src->name);
           return FALSE;
         }
       if (!ctx->overwrite)
@@ -492,7 +492,7 @@ transfer (const gchar *src_uri, const gchar *dst_dir_uri,
   if (removes_source && src_vfs->remove == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "«%s» è di sola lettura", src_vfs->description);
+                   "“%s” is read-only", src_vfs->description);
       return FALSE;
     }
   if (new_name != NULL && !check_name (new_name, error))
@@ -538,7 +538,7 @@ mc_op_delete (const gchar *uri, McOpContext *ctx, GError **error)
   if (vfs->remove == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "«%s» è di sola lettura", vfs->description);
+                   "“%s” is read-only", vfs->description);
       return FALSE;
     }
   entry = vfs->stat (uri, ctx->cancellable, error);
@@ -595,7 +595,7 @@ mc_op_rename (const gchar *uri, const gchar *new_name, GError **error)
   if (vfs->rename == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "«%s» è di sola lettura", vfs->description);
+                   "“%s” is read-only", vfs->description);
       return FALSE;
     }
   return vfs->rename (uri, new_name, NULL, error);

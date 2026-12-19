@@ -99,12 +99,12 @@ hello_applies (const McSelection *selection, gpointer user_data)
 static void
 hello_activate (const McSelection *selection, gpointer user_data)
 {
-  host->show_message (selection->window, "Ciao", selection->entries[0]->name);
+  host->show_message (selection->window, "Hello", selection->entries[0]->name);
 }
 
 static const McAction hello_action = {
   .id = "hello.greet",
-  .label = "Saluta",
+  .label = "Say hello",
   .applies = hello_applies,
   .activate = hello_activate,
 };
@@ -124,7 +124,7 @@ mkdir -p ~/.local/lib/manzolo-commander/plugins
 cp hello.so ~/.local/lib/manzolo-commander/plugins/
 ```
 
-*Aiuto › Plugin caricati* shows what was loaded and from where. The whole
+*Help › Loaded Plugins* shows what was loaded and from where. The whole
 interface is in [`include/mc-plugin.h`](include/mc-plugin.h), which is short
 and commented; [`plugins/example/`](plugins/example/example.c) is a real
 plugin (the SHA-256 of the selected files).

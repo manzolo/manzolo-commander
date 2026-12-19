@@ -335,7 +335,7 @@ mc_vfs_gio (void)
 {
   static const McVfs vfs = {
     .id = "gio",
-    .description = "File locali e risorse di rete di GIO/GVfs",
+    .description = "Local files and network locations of GIO/GVfs",
     .handles = gio_handles,
     .list = gio_list,
     .stat = gio_stat,

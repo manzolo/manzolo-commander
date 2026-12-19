@@ -40,7 +40,7 @@ host_register_action (const McAction *action)
 
   if (mc_plugins_find_action (action->id) != NULL)
     {
-      g_warning ("azione «%s» già registrata: ignorata", action->id);
+      g_warning ("action “%s” already registered: ignored", action->id);
       return;
     }
   g_ptr_array_add (actions, (gpointer) action);
@@ -98,7 +98,7 @@ mc_plugin_load (const gchar *path, GError **error)
   if (module == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                   "%s: non è una libreria caricabile (%s)", path,
+                   "%s: not a loadable library (%s)", path,
                    g_module_error ());
       return FALSE;
     }
@@ -111,7 +111,7 @@ mc_plugin_load (const gchar *path, GError **error)
   if (info == NULL || init == NULL || info->name == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                   "%s: non è un plugin di Manzolo Commander", path);
+                   "%s: not a Manzolo Commander plugin", path);
       g_module_close (module);
       return FALSE;
     }
@@ -121,8 +121,8 @@ mc_plugin_load (const gchar *path, GError **error)
   if (info->api_version != MC_PLUGIN_API_VERSION)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "%s: fatto per la versione %u dell'interfaccia dei "
-                   "plugin, questo programma ha la %u", path,
+                   "%s: made for version %u of the plugin interface, "
+                   "this program has %u", path,
                    info->api_version, MC_PLUGIN_API_VERSION);
       g_module_close (module);
       return FALSE;
@@ -135,7 +135,7 @@ mc_plugin_load (const gchar *path, GError **error)
       if (g_str_equal (loaded->name, info->name))
         {
           g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                       "%s: il plugin «%s» è già caricato da %s", path,
+                       "%s: the plugin “%s” is already loaded from %s", path,
                        info->name, loaded->path);
           g_module_close (module);
           return FALSE;
@@ -147,7 +147,7 @@ mc_plugin_load (const gchar *path, GError **error)
   if (!init (&host_api))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                   "%s: il plugin «%s» non si è avviato", path, info->name);
+                   "%s: the plugin “%s” did not start", path, info->name);
       /* A plugin that did not start leaves nothing behind: what it
        * registered before giving up is taken back. The library itself is
        * not closed, in case it left something else pointing into it. */

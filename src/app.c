@@ -44,7 +44,7 @@ apply_dark_theme (void)
                 settings_get ()->dark_theme, NULL);
 }
 
-/* The setting behind each check item of the "Visualizza" menu. */
+/* The setting behind each check item of the "View" menu. */
 static gboolean *
 toggle_setting (const gchar *action_name)
 {
@@ -103,12 +103,12 @@ on_plugins (GSimpleAction *action, GVariant *parameter, gpointer user_data)
                               plugin->path);
     }
   if (plugins->len == 0)
-    g_string_append (text, "Nessun plugin caricato.");
+    g_string_append (text, "No plugins loaded.");
 
   dialog = gtk_message_dialog_new (
       GTK_WINDOW (main_window (user_data)),
       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO,
-      GTK_BUTTONS_CLOSE, "Plugin caricati");
+      GTK_BUTTONS_CLOSE, "Loaded Plugins");
   gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
                                             "%s", text->str);
   gtk_dialog_run (GTK_DIALOG (dialog));
@@ -123,8 +123,8 @@ on_about (GSimpleAction *action, GVariant *parameter, gpointer user_data)
                          "program-name", "Manzolo Commander",
                          "version", APP_VERSION,
                          "comments",
-                         "Un gestore di file a due pannelli, leggero ed "
-                         "estendibile con i plugin",
+                         "A light two-panel file manager, "
+                         "extensible with plugins",
                          "copyright", "© 2026 Andrea Manzi",
                          "license-type", GTK_LICENSE_MIT_X11,
                          "logo-icon-name", APP_ID,
@@ -176,44 +176,44 @@ static void
 setup_menubar (GtkApplication *app)
 {
   static const MenuItem file_items[] = {
-    { "_Apri", "win.view" },
-    { "_Modifica", "win.edit" },
+    { "_Open", "win.view" },
+    { "_Edit", "win.edit" },
     { NULL },
-    { "_Copia…", "win.copy" },
-    { "_Sposta…", "win.move" },
-    { "_Rinomina…", "win.rename" },
-    { "_Elimina…", "win.delete" },
+    { "_Copy…", "win.copy" },
+    { "_Move…", "win.move" },
+    { "_Rename…", "win.rename" },
+    { "_Delete…", "win.delete" },
     { NULL },
-    { "Nuova car_tella…", "win.make-directory" },
-    { "Nuovo _file…", "win.new-file" },
+    { "New _Folder…", "win.make-directory" },
+    { "New F_ile…", "win.new-file" },
     { NULL },
-    { "E_sci", "app.quit" },
+    { "_Quit", "app.quit" },
   };
   static const MenuItem go_items[] = {
-    { "Cartella _superiore", "win.go-up" },
-    { "Cartella _personale", "win.go-home" },
-    { "_Vai a…", "win.focus-path" },
+    { "_Up", "win.go-up" },
+    { "_Home Folder", "win.go-home" },
+    { "_Location…", "win.focus-path" },
     { NULL },
-    { "S_cambia i pannelli", "win.swap" },
-    { "Stessa cartella nell'_altro pannello", "win.same-folder" },
+    { "_Swap Panels", "win.swap" },
+    { "Same Folder in the _Other Panel", "win.same-folder" },
   };
   static const MenuItem view_items[] = {
-    { "File _nascosti", "app.show-hidden" },
-    { "_Tema scuro", "app.dark-theme" },
+    { "_Hidden Files", "app.show-hidden" },
+    { "_Dark Theme", "app.dark-theme" },
     { NULL },
-    { "Seleziona t_utto", "win.select-all" },
-    { "_Aggiorna", "win.refresh" },
+    { "Select _All", "win.select-all" },
+    { "_Refresh", "win.refresh" },
   };
   static const MenuItem help_items[] = {
-    { "_Plugin caricati", "app.plugins" },
-    { "_Informazioni", "app.about" },
+    { "Loaded _Plugins", "app.plugins" },
+    { "_About", "app.about" },
   };
   GMenu *bar = g_menu_new ();
 
   append_submenu (bar, "_File", file_items, G_N_ELEMENTS (file_items));
-  append_submenu (bar, "_Vai", go_items, G_N_ELEMENTS (go_items));
-  append_submenu (bar, "Vi_sualizza", view_items, G_N_ELEMENTS (view_items));
-  append_submenu (bar, "A_iuto", help_items, G_N_ELEMENTS (help_items));
+  append_submenu (bar, "_Go", go_items, G_N_ELEMENTS (go_items));
+  append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
+  append_submenu (bar, "_Help", help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
   g_object_unref (bar);
