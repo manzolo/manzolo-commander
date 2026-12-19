@@ -36,7 +36,9 @@ system work and are tested. What is not there yet is listed under
 - A cursor and marks, as in Midnight Commander: Insert marks rows, commands
   act on the marked rows or on the one under the cursor
 - Sorting by name, size or date (click the column headers), folders first
-- Hidden files on request, dark theme, the folders of last time
+- Hidden files on request, dark theme, the folders of last time. The theme
+  is the program's own choice: with the dark theme off it is light even on
+  a dark desktop (the light twin of the desktop's theme, or Adwaita)
 - Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
   is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
   or `dav://host/` in the path bar. The password, if one is needed, is asked

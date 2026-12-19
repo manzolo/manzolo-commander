@@ -39,6 +39,40 @@ main_window (GtkApplication *app)
 
 /* ---- settings ----------------------------------------------------------- */
 
+/* The theme the desktop asked for, before this program changed it. */
+static gchar *desktop_theme;
+
+/* Is there a GTK3 theme called `name` (Adwaita and HighContrast are built
+ * into GTK)? */
+static gboolean
+gtk_theme_exists (const gchar *name)
+{
+  const gchar *const *dirs = g_get_system_data_dirs ();
+  gchar              *path;
+  gboolean            found;
+
+  if (g_str_equal (name, "Adwaita") || g_str_equal (name, "HighContrast"))
+    return TRUE;
+  path = g_build_filename (g_get_user_data_dir (), "themes", name, "gtk-3.0",
+                           NULL);
+  found = g_file_test (path, G_FILE_TEST_IS_DIR);
+  g_free (path);
+  if (!found)
+    {
+      path = g_build_filename (g_get_home_dir (), ".themes", name, "gtk-3.0",
+                               NULL);
+      found = g_file_test (path, G_FILE_TEST_IS_DIR);
+      g_free (path);
+    }
+  for (; !found && *dirs != NULL; dirs++)
+    {
+      path = g_build_filename (*dirs, "themes", name, "gtk-3.0", NULL);
+      found = g_file_test (path, G_FILE_TEST_IS_DIR);
+      g_free (path);
+    }
+  return found;
+}
+
 /* Is the icon theme `name` installed, for this user or for all? */
 static gboolean
 icon_theme_installed (const gchar *name)
@@ -60,37 +94,53 @@ icon_theme_installed (const gchar *name)
   return found;
 }
 
-/* The icons of the Manzolo icon theme, when it is installed; its dark
- * variant with a dark interface, chosen here or by the desktop's theme. */
-static void
-apply_icon_theme (void)
-{
-  GtkSettings *gtk = gtk_settings_get_default ();
-  gchar       *gtk_theme = NULL;
-  gboolean     dark = settings_get ()->dark_theme;
-  const gchar *name;
-
-  g_object_get (gtk, "gtk-theme-name", &gtk_theme, NULL);
-  if (gtk_theme != NULL)
-    {
-      gchar *lower = g_ascii_strdown (gtk_theme, -1);
-
-      dark = dark || strstr (lower, "dark") != NULL;
-      g_free (lower);
-      g_free (gtk_theme);
-    }
-  name = dark ? "Manzolo-Dark" : "Manzolo";
-  if (icon_theme_installed (name))
-    g_object_set (gtk, "gtk-icon-theme-name", name, NULL);
-}
-
+/* Light or dark as the setting says, whatever the desktop's theme: a dark
+ * desktop theme ("Yaru-purple-dark") gives way to its light twin
+ * ("Yaru-purple"), or to Adwaita if it has none; a light one, to its dark
+ * twin, or to GTK's dark variant of it. The icons follow: Manzolo or
+ * Manzolo-Dark, when installed. */
 static void
 apply_dark_theme (void)
 {
-  g_object_set (gtk_settings_get_default (),
-                "gtk-application-prefer-dark-theme",
-                settings_get ()->dark_theme, NULL);
-  apply_icon_theme ();
+  GtkSettings *gtk = gtk_settings_get_default ();
+  gboolean     dark = settings_get ()->dark_theme;
+  gchar       *base, *theme;
+  gboolean     prefer_dark = FALSE;
+
+  if (desktop_theme == NULL)
+    g_object_get (gtk, "gtk-theme-name", &desktop_theme, NULL);
+  if (desktop_theme == NULL)
+    desktop_theme = g_strdup ("Adwaita");
+
+  base = g_strdup (desktop_theme);
+  if (g_str_has_suffix (base, "-dark") || g_str_has_suffix (base, "-Dark"))
+    base[strlen (base) - 5] = '\0';
+  if (!gtk_theme_exists (base))
+    {
+      g_free (base);
+      base = g_strdup ("Adwaita");
+    }
+
+  if (!dark)
+    theme = g_strdup (base);
+  else
+    {
+      theme = g_strconcat (base, "-dark", NULL);
+      if (!gtk_theme_exists (theme))
+        {
+          g_free (theme);
+          theme = g_strdup (base);
+          prefer_dark = TRUE;
+        }
+    }
+  g_object_set (gtk, "gtk-theme-name", theme,
+                "gtk-application-prefer-dark-theme", prefer_dark, NULL);
+  g_free (theme);
+  g_free (base);
+
+  if (icon_theme_installed (dark ? "Manzolo-Dark" : "Manzolo"))
+    g_object_set (gtk, "gtk-icon-theme-name",
+                  dark ? "Manzolo-Dark" : "Manzolo", NULL);
 }
 
 /* The setting behind each check item of the "View" menu. */

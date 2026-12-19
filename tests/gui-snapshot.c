@@ -157,6 +157,32 @@ take_snapshot (const gchar *name)
   cairo_surface_destroy (surface);
 }
 
+/* The colour of a pixel of a widget as drawn now, 0xRRGGBB; negative
+ * coordinates count from the right or the bottom. */
+static guint32
+pixel_of (GtkWidget *widget, gint x, gint y)
+{
+  gint             width = gtk_widget_get_allocated_width (widget);
+  gint             height = gtk_widget_get_allocated_height (widget);
+  cairo_surface_t *surface =
+      cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+  cairo_t         *cr = cairo_create (surface);
+  guint32          pixel;
+
+  gtk_widget_draw (widget, cr);
+  cairo_surface_flush (surface);
+  if (x < 0)
+    x += width;
+  if (y < 0)
+    y += height;
+  pixel = *(guint32 *) (cairo_image_surface_get_data (surface) +
+                        y * cairo_image_surface_get_stride (surface) +
+                        x * 4) & 0xffffff;
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  return pixel;
+}
+
 /* ---- looking into widgets ---------------------------------------------- */
 
 typedef gboolean (*WidgetTest) (GtkWidget *widget, gconstpointer data);
@@ -234,6 +260,16 @@ set_preview (gboolean on)
 {
   g_action_group_change_action_state (G_ACTION_GROUP (app), "preview",
                                       g_variant_new_boolean (on));
+}
+
+/* Is the empty bottom of the left list light? */
+static gboolean
+list_is_light (void)
+{
+  GtkWidget *list = find_widget (mc_panel_get_widget (panel (0)), is_type,
+                                 GSIZE_TO_POINTER (GTK_TYPE_TREE_VIEW));
+
+  return list != NULL && (pixel_of (list, -10, -10) & 0xff) > 0x80;
 }
 
 /* The dialog now in front of the main window, if any. */
@@ -325,6 +361,8 @@ next_step (gpointer user_data)
       break;
 
     case 2:     /* Ctrl+H */
+      /* Light, though the desktop's theme is dark (see main). */
+      CHECK (list_is_light ());
       g_action_group_change_action_state (G_ACTION_GROUP (app), "show-hidden",
                                           g_variant_new_boolean (TRUE));
       CHECK (mc_panel_get_n_entries (panel (0)) == 4);
@@ -586,6 +624,11 @@ main (int argc, char **argv)
 
   app = mc_app_new (G_APPLICATION_NON_UNIQUE);
   g_signal_connect_after (app, "startup", G_CALLBACK (on_startup_done), NULL);
+  /* A desktop with a dark theme: the program is light until its own dark
+   * theme is turned on. */
+  gtk_init (NULL, NULL);
+  g_object_set (gtk_settings_get_default (), "gtk-theme-name", "Adwaita-dark",
+                NULL);
   g_application_run (G_APPLICATION (app), 1, argv);
   g_object_unref (app);
 
