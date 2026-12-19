@@ -297,13 +297,13 @@ gio_rename (const gchar *uri, const gchar *new_name,
 /* GIO's own copy keeps what a stream copy loses: permissions, times, and
  * links as links. */
 static gboolean
-gio_copy_file (const gchar *src, const gchar *dst, GCancellable *cancellable,
-               GError **error)
+gio_copy_file (const gchar *src, const gchar *dst, gboolean overwrite,
+               GCancellable *cancellable, GError **error)
 {
   GFile   *from = g_file_new_for_uri (src);
   GFile   *to = g_file_new_for_uri (dst);
   gboolean ok = g_file_copy (from, to,
-                             G_FILE_COPY_OVERWRITE |
+                             (overwrite ? G_FILE_COPY_OVERWRITE : 0) |
                              G_FILE_COPY_NOFOLLOW_SYMLINKS |
                              G_FILE_COPY_ALL_METADATA,
                              cancellable, NULL, NULL, error);

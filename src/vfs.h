@@ -17,6 +17,11 @@ void mc_vfs_init (void);
  * before the built-in one, which accepts everything. */
 void mc_vfs_register (const McVfs *vfs);
 
+/* For taking back what a plugin registered before failing to start: how
+ * many providers there are, and dropping those registered after that. */
+guint mc_vfs_get_n_providers        (void);
+void  mc_vfs_forget_providers_after (guint n_providers);
+
 /* The provider of a location: never NULL after mc_vfs_init(). */
 const McVfs *mc_vfs_for_uri (const gchar *uri);
 

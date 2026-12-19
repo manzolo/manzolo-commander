@@ -25,6 +25,21 @@ mc_vfs_register (const McVfs *vfs)
   g_ptr_array_add (providers, (gpointer) vfs);
 }
 
+guint
+mc_vfs_get_n_providers (void)
+{
+  mc_vfs_init ();
+  return providers->len;
+}
+
+void
+mc_vfs_forget_providers_after (guint n_providers)
+{
+  mc_vfs_init ();
+  if (n_providers >= 1 && n_providers < providers->len)
+    g_ptr_array_set_size (providers, n_providers);
+}
+
 const McVfs *
 mc_vfs_for_uri (const gchar *uri)
 {

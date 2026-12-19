@@ -96,10 +96,11 @@ wants_long_way (const GError *error)
 
 /* ---- copying one file --------------------------------------------------- */
 
+/* Reads `src_uri` into the new file `write_uri`. */
 static gboolean
-copy_stream (const McVfs *src_vfs, const gchar *src_uri,
-             const McVfs *dst_vfs, const gchar *dst_uri,
-             McOpContext *ctx, GError **error)
+pour (const McVfs *src_vfs, const gchar *src_uri,
+      const McVfs *dst_vfs, const gchar *write_uri, gboolean overwrite,
+      McOpContext *ctx, GError **error)
 {
   GInputStream  *in;
   GOutputStream *out;
@@ -110,7 +111,7 @@ copy_stream (const McVfs *src_vfs, const gchar *src_uri,
   in = src_vfs->open_read (src_uri, ctx->cancellable, error);
   if (in == NULL)
     return FALSE;
-  out = dst_vfs->open_write (dst_uri, TRUE, ctx->cancellable, error);
+  out = dst_vfs->open_write (write_uri, overwrite, ctx->cancellable, error);
   if (out == NULL)
     {
       g_object_unref (in);
@@ -139,27 +140,74 @@ copy_stream (const McVfs *src_vfs, const gchar *src_uri,
   g_object_unref (in);
   g_object_unref (out);
 
-  /* Half a file is worse than no file. */
+  /* Half a file is worse than no file. When a file was there before
+   * (`overwrite`), it is gone by now: copy_stream() comes here that way
+   * only for a provider that leaves no other choice. */
   if (!ok)
-    dst_vfs->remove (dst_uri, NULL, NULL);
+    dst_vfs->remove (write_uri, NULL, NULL);
   return ok;
 }
 
+/* The copy through the streams, for two providers or for one that has no
+ * short cut. `overwrite` says that a file is at `dst_uri` and may go.
+ *
+ * That file is not touched until its replacement is complete: the copy is
+ * written next to it under another name and takes its place at the end, so
+ * a copy that fails half way leaves the old file as it was. A provider
+ * that cannot move files is written to directly. */
 static gboolean
-copy_file (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
-           GError **error)
+copy_stream (const McVfs *src_vfs, const gchar *src_uri,
+             const McVfs *dst_vfs, const gchar *dst_uri, gboolean overwrite,
+             McOpContext *ctx, GError **error)
+{
+  gchar   *parent, *part_name, *part_uri;
+  gboolean ok;
+
+  if (!overwrite || dst_vfs->move == NULL)
+    return pour (src_vfs, src_uri, dst_vfs, dst_uri, overwrite, ctx, error);
+
+  parent = dst_vfs->get_parent (dst_uri);
+  if (parent == NULL)
+    return pour (src_vfs, src_uri, dst_vfs, dst_uri, overwrite, ctx, error);
+
+  part_name = g_strdup_printf (".mc-part-%08x", g_random_int ());
+  part_uri = dst_vfs->get_child (parent, part_name);
+
+  if (!pour (src_vfs, src_uri, dst_vfs, part_uri, FALSE, ctx, error))
+    ok = FALSE;         /* which has removed what it wrote */
+  else
+    {
+      ok = dst_vfs->move (part_uri, dst_uri, TRUE, ctx->cancellable, error);
+      if (!ok)
+        dst_vfs->remove (part_uri, NULL, NULL);
+    }
+
+  g_free (part_uri);
+  g_free (part_name);
+  g_free (parent);
+  return ok;
+}
+
+/* `overwrite`: a file is at `dst_uri` and the user agreed to replace it.
+ * Without it the copy fails if a file is there, which can only be one that
+ * appeared after the destination was looked at: never replaced unasked. */
+static gboolean
+copy_file (const McEntry *src, const gchar *dst_uri, gboolean overwrite,
+           McOpContext *ctx, GError **error)
 {
   const McVfs *src_vfs = mc_vfs_for_uri (src->uri);
   const McVfs *dst_vfs = mc_vfs_for_uri (dst_uri);
 
   if (src_vfs == dst_vfs && src_vfs->copy_file != NULL)
     {
-      if (!src_vfs->copy_file (src->uri, dst_uri, ctx->cancellable, error))
+      if (!src_vfs->copy_file (src->uri, dst_uri, overwrite, ctx->cancellable,
+                               error))
         return FALSE;
       ctx->bytes_done += src->size;
       return TRUE;
     }
-  return copy_stream (src_vfs, src->uri, dst_vfs, dst_uri, ctx, error);
+  return copy_stream (src_vfs, src->uri, dst_vfs, dst_uri, overwrite, ctx,
+                      error);
 }
 
 /* ---- copy --------------------------------------------------------------- */
@@ -196,6 +244,7 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
   const McVfs *src_vfs = mc_vfs_for_uri (src->uri);
   const McVfs *dst_vfs = mc_vfs_for_uri (dst_uri);
   McEntry     *existing;
+  gboolean     replaces;
   gboolean     ok = TRUE;
 
   if (is_cancelled (ctx, error))
@@ -206,17 +255,26 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
   if (is_folder (src))
     {
       gboolean   skip;
-      GPtrArray *children = NULL;
+      GPtrArray *children;
       guint      i;
 
+      /* What is in the folder is read before its copy is created. The
+       * destination may be inside the source without looking so (through
+       * a link): read after, the copy would be found among its own
+       * contents and copied into itself without end. */
+      children = src_vfs->list (src->uri, ctx->cancellable, error);
+      if (children == NULL)
+        {
+          mc_entry_free (existing);
+          return FALSE;
+        }
       ok = prepare_folder (dst_vfs, dst_uri, existing, ctx, &skip, error);
       mc_entry_free (existing);
       if (!ok || skip)
-        return ok;
-
-      children = src_vfs->list (src->uri, ctx->cancellable, error);
-      if (children == NULL)
-        return FALSE;
+        {
+          g_ptr_array_unref (children);
+          return ok;
+        }
       for (i = 0; i < children->len && ok; i++)
         {
           const McEntry *child = g_ptr_array_index (children, i);
@@ -229,6 +287,7 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       return ok;
     }
 
+  replaces = existing != NULL;
   if (existing != NULL)
     {
       gboolean folder = is_folder (existing);
@@ -247,7 +306,7 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
         }
     }
 
-  if (!copy_file (src, dst_uri, ctx, error))
+  if (!copy_file (src, dst_uri, replaces, ctx, error))
     return FALSE;
   ctx->files_done++;
   return TRUE;
@@ -295,6 +354,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
   const McVfs *dst_vfs = mc_vfs_for_uri (dst_uri);
   gboolean     can_move = src_vfs == dst_vfs && src_vfs->move != NULL;
   McEntry     *existing;
+  gboolean     replaces;
   GError      *local_error = NULL;
 
   if (is_cancelled (ctx, error))
@@ -326,14 +386,20 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
           g_clear_error (&local_error);
         }
 
+      /* Read before the destination is created: see copy_entry(). */
+      children = src_vfs->list (src->uri, ctx->cancellable, error);
+      if (children == NULL)
+        {
+          mc_entry_free (existing);
+          return FALSE;
+        }
       ok = prepare_folder (dst_vfs, dst_uri, existing, ctx, &skip, error);
       mc_entry_free (existing);
       if (!ok || skip)
-        return ok;
-
-      children = src_vfs->list (src->uri, ctx->cancellable, error);
-      if (children == NULL)
-        return FALSE;
+        {
+          g_ptr_array_unref (children);
+          return ok;
+        }
       for (i = 0; i < children->len && ok; i++)
         {
           const McEntry *child = g_ptr_array_index (children, i);
@@ -362,6 +428,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       return TRUE;
     }
 
+  replaces = existing != NULL;
   if (existing != NULL)
     {
       gboolean folder = is_folder (existing);
@@ -382,7 +449,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
 
   if (can_move)
     {
-      if (src_vfs->move (src->uri, dst_uri, TRUE, ctx->cancellable,
+      if (src_vfs->move (src->uri, dst_uri, replaces, ctx->cancellable,
                          &local_error))
         {
           ctx->files_done++;
@@ -397,7 +464,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
     }
 
   /* The long way: the source goes only once the copy is complete. */
-  if (!copy_file (src, dst_uri, ctx, error) ||
+  if (!copy_file (src, dst_uri, replaces, ctx, error) ||
       !src_vfs->remove (src->uri, ctx->cancellable, error))
     return FALSE;
   ctx->files_done++;

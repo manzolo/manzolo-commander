@@ -561,6 +561,10 @@ test_create_and_rename_refused (Fixture *f, gconstpointer data)
  * pays no attention to the cancellable it is given, as a careless plugin
  * might: stopping must not depend on the provider. */
 
+/* When set, a file that mirror_stat() does not find is created with this
+ * text as soon as it has answered. */
+static const gchar *mirror_file_appears_after_stat;
+
 static gchar *
 mirror_to_file (const gchar *uri)
 {
@@ -612,6 +616,17 @@ mirror_stat (const gchar *uri, GCancellable *c, GError **error)
   gchar   *file = mirror_to_file (uri);
   McEntry *entry = mc_vfs_gio ()->stat (file, NULL, error);
 
+  /* Another program creates the file right after the program has looked
+   * and found nothing. */
+  if (entry == NULL && mirror_file_appears_after_stat != NULL)
+    {
+      gchar *path = g_filename_from_uri (file, NULL, NULL);
+
+      g_assert_true (g_file_set_contents (path,
+                                          mirror_file_appears_after_stat, -1,
+                                          NULL));
+      g_free (path);
+    }
   g_free (file);
   if (entry != NULL)
     entry_to_mirror (entry);
@@ -644,6 +659,11 @@ mirror_display_name (const gchar *uri)
   return g_strdup (uri);
 }
 
+/* When set, what is read from the mirror goes through a converter from
+ * UTF-8: a file with a byte that is not UTF-8 reads fine up to there and
+ * then fails, like a connection that drops half way. */
+static gboolean mirror_reads_as_utf8;
+
 static GInputStream *
 mirror_open_read (const gchar *uri, GCancellable *c, GError **error)
 {
@@ -651,6 +671,17 @@ mirror_open_read (const gchar *uri, GCancellable *c, GError **error)
   GInputStream *stream = mc_vfs_gio ()->open_read (file, NULL, error);
 
   g_free (file);
+  if (stream != NULL && mirror_reads_as_utf8)
+    {
+      GConverter   *converter = G_CONVERTER (
+          g_charset_converter_new ("UTF-16LE", "UTF-8", NULL));
+      GInputStream *checked = g_converter_input_stream_new (stream,
+                                                            converter);
+
+      g_object_unref (converter);
+      g_object_unref (stream);
+      stream = checked;
+    }
   return stream;
 }
 
@@ -752,6 +783,179 @@ scheme_uri_of (Fixture *f, const gchar *scheme, const gchar *relative)
 
   g_free (path);
   return uri;
+}
+
+/* How many entries the folder has, hidden ones included. */
+static guint
+count_entries (Fixture *f, const gchar *relative)
+{
+  gchar       *path = path_of (f, relative);
+  GDir        *dir = g_dir_open (path, 0, NULL);
+  guint        n = 0;
+
+  g_assert_nonnull (dir);
+  while (g_dir_read_name (dir) != NULL)
+    n++;
+  g_dir_close (dir);
+  g_free (path);
+  return n;
+}
+
+/* A copy that fails half way: the file it was replacing is still there,
+ * whole, and nothing else is left behind. */
+static void
+test_failed_copy_keeps_the_old_file (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .overwrite = TRUE };
+  GError     *error = NULL;
+  GString    *big = g_string_new (NULL);
+  gchar      *src, *dst = uri_of (f, "dst");
+  guint       i;
+
+  register_test_providers ();
+
+  /* Three buffers of good text, then the byte that breaks the reading. */
+  for (i = 0; i < 200000; i++)
+    g_string_append_c (big, 'a' + i % 26);
+  g_string_append (big, "\xff" "il resto non arriva");
+  write_file (f, "src/big.txt", big->str);
+  g_string_free (big, TRUE);
+  src = scheme_uri_of (f, "mirror", "src/big.txt");
+
+  write_file (f, "dst/big.txt", "quello di prima\n");
+  g_assert_cmpuint (count_entries (f, "dst"), ==, 1);
+
+  mirror_reads_as_utf8 = TRUE;
+  g_assert_false (mc_op_copy (src, dst, NULL, &ctx, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  /* Some of it was read: the failure came in the middle, not at once. */
+  g_assert_cmpuint (ctx.bytes_done, >, 0);
+  assert_content (f, "dst/big.txt", "quello di prima\n");
+  g_assert_cmpuint (count_entries (f, "dst"), ==, 1);
+
+  /* With nothing to replace, the half copy is removed. */
+  g_assert_false (mc_op_copy (src, dst, "nuovo.txt", &ctx, &error));
+  g_clear_error (&error);
+  g_assert_false (exists (f, "dst/nuovo.txt"));
+  g_assert_cmpuint (count_entries (f, "dst"), ==, 1);
+
+  /* The same reader with a text it can read all of: the old file goes. */
+  write_file (f, "src/small.txt", "quello nuovo\n");
+  g_free (src);
+  src = scheme_uri_of (f, "mirror", "src/small.txt");
+  g_assert_true (mc_op_copy (src, dst, "big.txt", &ctx, &error));
+  g_assert_no_error (error);
+  mirror_reads_as_utf8 = FALSE;
+  {
+    /* What the converter made of it: UTF-16, two bytes a character. */
+    gchar *path = path_of (f, "dst/big.txt");
+    gchar *contents = NULL;
+    gsize  length = 0;
+
+    g_assert_true (g_file_get_contents (path, &contents, &length, NULL));
+    g_assert_cmpmem (contents, length,
+                     "q\0u\0e\0l\0l\0o\0 \0n\0u\0o\0v\0o\0\n\0", 26);
+    g_free (contents);
+    g_free (path);
+  }
+  g_assert_cmpuint (count_entries (f, "dst"), ==, 1);
+
+  g_free (src);
+  g_free (dst);
+}
+
+/* A file that appears at the destination after the program has looked is
+ * not replaced: the provider is asked not to. */
+static void
+test_no_overwrite_unasked (Fixture *f, gconstpointer data)
+{
+  GError *error = NULL;
+  gchar  *src = uri_of (f, "src/alpha.txt");
+  gchar  *dst = uri_of (f, "dst/alpha.txt");
+  GOutputStream *stream;
+
+  write_file (f, "dst/alpha.txt", "arrivato nel frattempo\n");
+
+  g_assert_false (mc_vfs_gio ()->copy_file (src, dst, FALSE, NULL, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+
+  g_assert_false (mc_vfs_gio ()->move (src, dst, FALSE, NULL, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+
+  stream = mc_vfs_gio ()->open_write (dst, FALSE, NULL, &error);
+  g_assert_null (stream);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+
+  assert_content (f, "dst/alpha.txt", "arrivato nel frattempo\n");
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  /* Asked to, it does. */
+  g_assert_true (mc_vfs_gio ()->copy_file (src, dst, TRUE, NULL, &error));
+  g_assert_no_error (error);
+  assert_content (f, "dst/alpha.txt", "alpha\n");
+
+  g_free (src);
+  g_free (dst);
+}
+
+/* The same through the whole operation, on a provider where the copy goes
+ * through the streams: the file is not there when the program looks, and
+ * is there a moment later. Nobody was asked about replacing it, so it is
+ * not replaced, and a move leaves its source where it was. */
+static void
+test_file_appeared_meanwhile (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .overwrite = TRUE };
+  GError     *error = NULL;
+  gchar      *src = uri_of (f, "src/alpha.txt");
+  gchar      *dst = scheme_uri_of (f, "mirror", "dst");
+
+  register_test_providers ();
+  mirror_file_appears_after_stat = "arrivato nel frattempo\n";
+
+  g_assert_false (mc_op_copy (src, dst, NULL, &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  assert_content (f, "dst/alpha.txt", "arrivato nel frattempo\n");
+
+  g_assert_false (mc_op_move (src, dst, "altro.txt", &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  assert_content (f, "dst/altro.txt", "arrivato nel frattempo\n");
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  mirror_file_appears_after_stat = NULL;
+  g_free (src);
+  g_free (dst);
+}
+
+/* The destination is inside the source, but its path does not say so: it
+ * goes through a link. The folder is copied once, not into itself for as
+ * long as the names fit. */
+static void
+test_copy_into_itself_through_a_link (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *target = path_of (f, "src/docs");
+  gchar      *link = path_of (f, "dst/scorciatoia");
+
+  g_assert_cmpint (symlink (target, link), ==, 0);
+
+  g_assert_true (run (f, mc_op_copy, "src/docs", "dst/scorciatoia", NULL,
+                      &ctx, &error));
+  g_assert_no_error (error);
+  assert_content (f, "src/docs/docs/inner.txt", "inner\n");
+  assert_content (f, "src/docs/docs/deep/leaf", "leaf\n");
+  g_assert_false (exists (f, "src/docs/docs/docs"));
+  g_assert_cmpuint (ctx.files_done, ==, 2);
+
+  g_free (target);
+  g_free (link);
 }
 
 static void
@@ -883,6 +1087,11 @@ main (int argc, char **argv)
   ADD ("create-and-rename", test_create_and_rename);
   ADD ("create-and-rename-refused", test_create_and_rename_refused);
   ADD ("between-providers", test_between_providers);
+  ADD ("failed-copy-keeps-the-old-file", test_failed_copy_keeps_the_old_file);
+  ADD ("no-overwrite-unasked", test_no_overwrite_unasked);
+  ADD ("file-appeared-meanwhile", test_file_appeared_meanwhile);
+  ADD ("copy-into-itself-through-a-link",
+       test_copy_into_itself_through_a_link);
   ADD ("readonly-provider", test_readonly_provider);
 
   return g_test_run ();

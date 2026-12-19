@@ -79,7 +79,9 @@ typedef struct {
   GInputStream *(*open_read) (const gchar *uri, GCancellable *cancellable,
                               GError **error);
 
-  /* Creates the file, or replaces it when `overwrite` is set. */
+  /* Creates the file, or replaces it when `overwrite` is set. Without
+   * `overwrite`, a file that is already there is an error
+   * (G_IO_ERROR_EXISTS), never replaced: the program relies on it. */
   GOutputStream *(*open_write) (const gchar *uri, gboolean overwrite,
                                 GCancellable *cancellable, GError **error);
 
@@ -98,7 +100,8 @@ typedef struct {
    * with G_IO_ERROR_NOT_SUPPORTED, G_IO_ERROR_WOULD_RECURSE or
    * G_IO_ERROR_WOULD_MERGE to ask for the long way. */
   gboolean (*copy_file) (const gchar *src, const gchar *dst,
-                         GCancellable *cancellable, GError **error);
+                         gboolean overwrite, GCancellable *cancellable,
+                         GError **error);
   gboolean (*move) (const gchar *src, const gchar *dst, gboolean overwrite,
                     GCancellable *cancellable, GError **error);
 

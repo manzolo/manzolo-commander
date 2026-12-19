@@ -156,6 +156,12 @@ plugin (the SHA-256 of the selected files).
   its code runs. So is a second plugin with the same name.
 - The functions of a `McVfs` may be called from a worker thread, and must
   report failures through their `GError`.
+- `open_write`, `copy_file` and `move` take an `overwrite` flag, and without
+  it they must fail (`G_IO_ERROR_EXISTS`) if a file is already there. The
+  program looks first and asks the user; the flag is what keeps a file that
+  appeared in the meantime from being replaced unasked.
+- A plugin whose `mc_plugin_init` returns `FALSE` leaves nothing behind:
+  what it had registered is taken back.
 
 ## Tests
 
@@ -214,6 +220,10 @@ plugins.
   there is no creating a zip. The provider interface is there and tested
   with two test providers, but a plugin over libarchive or libssh2 is still
   to be written.
+- A copy that replaces a file writes the new one next to it and swaps them
+  at the end, so a copy that fails half way leaves the old file whole. That
+  needs a provider that can move files: one that cannot is written to
+  directly, and there the old file is lost if the copy fails.
 - F3 opens the default program: there is no built-in viewer.
 - No progress in bytes: the dialog names the file being worked on.
 - Delete is permanent. There is no wastebasket and no undo.

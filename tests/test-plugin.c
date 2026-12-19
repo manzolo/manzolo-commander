@@ -58,6 +58,11 @@ test_broken_plugins_are_refused (void)
   assert_refused ("failing-init", G_IO_ERROR_FAILED);
   assert_refused ("not-a-plugin", G_IO_ERROR_INVALID_DATA);
 
+  /* failing-init registered an action and a kind of location before it
+   * gave up: a plugin that did not start leaves nothing behind. */
+  g_assert_null (mc_plugins_find_action ("failing.action"));
+  g_assert_true (mc_vfs_for_uri ("failing://somewhere") == mc_vfs_gio ());
+
   g_assert_false (mc_plugin_load ("/nonexistent/plugin.so", &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
   g_clear_error (&error);

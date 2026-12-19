@@ -90,7 +90,7 @@ mc_plugin_load (const gchar *path, GError **error)
   McPluginInitFunc    init = NULL;
   gpointer            symbol = NULL;
   McPlugin           *plugin;
-  guint               i;
+  guint               i, n_actions, n_providers;
 
   ensure_lists ();
 
@@ -142,12 +142,17 @@ mc_plugin_load (const gchar *path, GError **error)
         }
     }
 
+  n_actions = actions->len;
+  n_providers = mc_vfs_get_n_providers ();
   if (!init (&host_api))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
                    "%s: il plugin «%s» non si è avviato", path, info->name);
-      /* Not closed: it may have registered something before failing, and
-       * that must not point into unmapped memory. */
+      /* A plugin that did not start leaves nothing behind: what it
+       * registered before giving up is taken back. The library itself is
+       * not closed, in case it left something else pointing into it. */
+      g_ptr_array_set_size (actions, n_actions);
+      mc_vfs_forget_providers_after (n_providers);
       g_module_make_resident (module);
       return FALSE;
     }
