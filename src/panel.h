@@ -20,6 +20,8 @@ typedef struct {
   /* A key the panel does not use itself. Return TRUE if it was handled. */
   gboolean (*key_pressed) (McPanel *panel, GdkEventKey *event,
                            gpointer user_data);
+  /* The cursor moved to another row (or the folder changed). */
+  void (*cursor_moved) (McPanel *panel, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 
@@ -58,5 +60,9 @@ void mc_panel_focus_path (McPanel *panel);
 
 /* The active panel is drawn stronger. */
 void mc_panel_set_active (McPanel *panel, gboolean active);
+
+/* The entry under the cursor; NULL on ".." or in an empty folder. Owned by
+ * the panel, valid until it reloads. */
+const McEntry *mc_panel_get_cursor_entry (McPanel *panel);
 
 #endif

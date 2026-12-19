@@ -19,4 +19,9 @@ gpointer mc_window_get_panel (GtkWidget *window, gint side);
 /* TRUE while a copy, a move or a delete is running. */
 gboolean mc_window_is_busy (GtkWidget *window);
 
+/* For the tests: how many bookmarks the bar has, and the McPreview* of a
+ * side (0 left, 1 right). */
+guint    mc_window_get_n_bookmarks (GtkWidget *window);
+gpointer mc_window_get_preview     (GtkWidget *window, gint side);
+
 #endif

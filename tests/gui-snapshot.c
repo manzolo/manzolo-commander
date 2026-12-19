@@ -7,12 +7,15 @@
  * The dialogs are answered by timers, as a person would.
  */
 #include <glib/gstdio.h>
+#include <cairo-pdf.h>
 #include <gtk/gtk.h>
 #include <string.h>
 
 #include "app.h"
 #include "panel.h"
 #include "plugin.h"
+#include "preview.h"
+#include "settings.h"
 #include "window.h"
 
 static GtkApplication *app;
@@ -154,6 +157,85 @@ take_snapshot (const gchar *name)
   cairo_surface_destroy (surface);
 }
 
+/* ---- looking into widgets ---------------------------------------------- */
+
+typedef gboolean (*WidgetTest) (GtkWidget *widget, gconstpointer data);
+
+static GtkWidget *
+find_widget (GtkWidget *root_widget, WidgetTest test, gconstpointer data)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if (test (root_widget, data))
+    return root_widget;
+  if (!GTK_IS_CONTAINER (root_widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (root_widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = find_widget (l->data, test, data);
+  g_list_free (children);
+  return found;
+}
+
+static gboolean
+is_type (GtkWidget *widget, gconstpointer type)
+{
+  return G_TYPE_CHECK_INSTANCE_TYPE (widget, GPOINTER_TO_SIZE (type));
+}
+
+static gboolean
+is_button_labelled (GtkWidget *widget, gconstpointer label)
+{
+  return GTK_IS_BUTTON (widget) &&
+         g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), label) == 0;
+}
+
+static gboolean
+is_label_containing (GtkWidget *widget, gconstpointer text)
+{
+  return GTK_IS_LABEL (widget) &&
+         strstr (gtk_label_get_text (GTK_LABEL (widget)), text) != NULL;
+}
+
+/* The pane that shows the preview on `side`, and whether it is in front. */
+static GtkWidget *
+preview_pane (gint side)
+{
+  return mc_preview_get_widget (mc_window_get_preview (window (), side));
+}
+
+static gboolean
+preview_in_front (gint side)
+{
+  GtkWidget *pane = preview_pane (side);
+
+  return gtk_stack_get_visible_child (
+             GTK_STACK (gtk_widget_get_parent (pane))) == pane;
+}
+
+static gchar *
+preview_text (gint side)
+{
+  GtkWidget     *view = find_widget (preview_pane (side), is_type,
+                                     GSIZE_TO_POINTER (GTK_TYPE_TEXT_VIEW));
+  GtkTextBuffer *buffer;
+  GtkTextIter    start, end;
+
+  if (view == NULL)
+    return NULL;
+  buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  return gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+}
+
+static void
+set_preview (gboolean on)
+{
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview",
+                                      g_variant_new_boolean (on));
+}
+
 /* The dialog now in front of the main window, if any. */
 static GtkWidget *
 open_dialog (void)
@@ -236,7 +318,10 @@ next_step (gpointer user_data)
       g_free (uri);
       CHECK (mc_panel_get_n_entries (panel (0)) == 3);
       CHECK (mc_panel_get_n_entries (panel (1)) == 0);
-      CHECK (mc_plugins_get_all ()->len == 1);
+      /* The example, and the PDF preview where Poppler was found. */
+      CHECK (mc_plugins_get_all ()->len >= 1);
+      CHECK (g_strcmp0 (((McPlugin *) mc_plugins_get_all ()->pdata[0])->name,
+                        "example") == 0);
       break;
 
     case 2:     /* Ctrl+H */
@@ -335,6 +420,132 @@ next_step (gpointer user_data)
       uri = uri_of ("destra");
       CHECK (g_str_equal (mc_panel_get_location (panel (0)), uri));
       g_free (uri);
+      /* Files to preview, of known content. */
+      {
+        GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8,
+                                            120, 80);
+        gchar     *path = path_of ("destra/foto.png");
+
+        gdk_pixbuf_fill (pixbuf, 0xe0782fff);
+        CHECK (gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL));
+        g_object_unref (pixbuf);
+        g_free (path);
+        /* One page, an A6 with a square on it. */
+        {
+          gchar           *pdf = path_of ("destra/doc.pdf");
+          cairo_surface_t *surface = cairo_pdf_surface_create (pdf, 298, 420);
+          cairo_t         *cr = cairo_create (surface);
+
+          cairo_set_source_rgb (cr, 0.2, 0.5, 0.9);
+          cairo_rectangle (cr, 40, 40, 200, 200);
+          cairo_fill (cr);
+          cairo_destroy (cr);
+          cairo_surface_destroy (surface);
+          g_free (pdf);
+        }
+        path = path_of ("destra/strano.txt");
+        CHECK (g_file_set_contents (path, "a\0b", 3, NULL));
+        g_free (path);
+      }
+      mc_panel_reload (panel (0));
+      mc_panel_grab_focus (panel (0));
+      mc_panel_select_name (panel (0), "alfa.txt");
+      /* F9: the other side shows the file under the cursor. */
+      set_preview (TRUE);
+      break;
+
+    case 14:
+      CHECK (settings_get ()->preview);
+      CHECK (preview_in_front (1));
+      CHECK (!preview_in_front (0));
+      {
+        gchar *text = preview_text (1);
+
+        CHECK (g_strcmp0 (text, "alfa\n") == 0);
+        g_free (text);
+      }
+      snapshot ("4-preview-text.png");
+      /* Moving the cursor is enough: the preview follows a moment later. */
+      mc_panel_select_name (panel (0), "foto.png");
+      break;
+
+    case 15:
+      {
+        GtkWidget *image = find_widget (preview_pane (1), is_type,
+                                        GSIZE_TO_POINTER (GTK_TYPE_IMAGE));
+        GdkPixbuf *pixbuf = image != NULL && gtk_image_get_storage_type (
+                                GTK_IMAGE (image)) == GTK_IMAGE_PIXBUF
+                                ? gtk_image_get_pixbuf (GTK_IMAGE (image))
+                                : NULL;
+
+        /* Small enough to be shown as it is, not blown up. */
+        CHECK (pixbuf != NULL && gdk_pixbuf_get_width (pixbuf) == 120 &&
+               gdk_pixbuf_get_height (pixbuf) == 80);
+      }
+      snapshot ("5-preview-image.png");
+      /* A ".txt" that is not text: the card, which says why. */
+      mc_panel_select_name (panel (0), "strano.txt");
+      break;
+
+    case 16:
+      CHECK (preview_text (1) == NULL);
+      CHECK (find_widget (preview_pane (1), is_label_containing,
+                          "Binary content") != NULL);
+      mc_panel_select_name (panel (0), "doc.pdf");
+      break;
+
+    case 17:   /* the first page of a PDF, by the plugin, if it is there */
+      if (mc_plugins_get_all ()->len > 1)
+        {
+          GtkWidget *image = find_widget (preview_pane (1), is_type,
+                                          GSIZE_TO_POINTER (GTK_TYPE_IMAGE));
+
+          CHECK (find_widget (preview_pane (1), is_label_containing,
+                              "1 page") != NULL);
+          CHECK (image != NULL &&
+                 gtk_image_get_storage_type (GTK_IMAGE (image)) ==
+                     GTK_IMAGE_PIXBUF);
+          snapshot ("6-preview-pdf.png");
+        }
+      break;
+
+    case 18:    /* Tab: the other panel comes back, the preview moves to this
+                 * side */
+      mc_panel_grab_focus (panel (1));
+      CHECK (preview_in_front (0));
+      CHECK (!preview_in_front (1));
+      set_preview (FALSE);
+      CHECK (!preview_in_front (0));
+      /* Ctrl+D: the folder of the active panel ("sinistra") becomes a
+       * bookmark, with the name the dialog proposes. */
+      CHECK (mc_window_get_n_bookmarks (window ()) == 1);   /* Home */
+      answer_later (300, GTK_RESPONSE_OK);
+      win_action ("add-bookmark");
+      break;
+
+    case 19:
+      CHECK (mc_window_get_n_bookmarks (window ()) == 2);
+      {
+        GtkWidget *button = find_widget (window (), is_button_labelled,
+                                         "sinistra");
+        gchar     *path = g_build_filename (g_get_user_config_dir (),
+                                            "manzolo-commander",
+                                            "bookmarks.ini", NULL);
+        gchar     *saved = NULL;
+
+        CHECK (g_file_get_contents (path, &saved, NULL, NULL) &&
+               strstr (saved, "name=sinistra") != NULL);
+        g_free (saved);
+        g_free (path);
+        /* A click takes the active panel there. */
+        mc_panel_grab_focus (panel (0));
+        CHECK (button != NULL);
+        if (button != NULL)
+          gtk_button_clicked (GTK_BUTTON (button));
+        uri = uri_of ("sinistra");
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), uri) == 0);
+        g_free (uri);
+      }
       break;
 
     default:

@@ -11,7 +11,23 @@ system work and are tested. What is not there yet is listed under
 ## What it does
 
 - Two independent panels side by side, each with an editable path bar, a
-  detailed list (name, size, date, permissions) and a status line
+  detailed list (name, size, date, permissions) and a status line. Every
+  file has the icon of its kind (image, PDF, archive, script...); the
+  desktop's own folders (home, Desktop, Downloads...) have theirs, and links
+  an arrow
+- A bar of icons for the commands used most, and a bar of bookmarks: a
+  name, a location and an icon each, chosen from a grid. Ctrl+D (or the
+  last icon) bookmarks the folder of the active panel; the right button on
+  a bookmark edits, moves or removes it. They are kept in
+  `~/.config/manzolo-commander/bookmarks.ini`; the first time there is one
+  for home and each of the desktop's folders
+- A preview (F9): the other side shows the file under the cursor, a moment
+  after the cursor stops. Images and text are shown by the program itself;
+  the first page of a PDF by the `pdf-preview` plugin; anything else gets a
+  card with its icon, kind, size and date. Tab swaps the sides. Plugins can
+  add previewers for other kinds of file
+- With the [Manzolo icon theme](../manzolo-icons) installed the program uses
+  its icons, the dark variant with a dark interface
 - Copy, move, delete, rename, new folder, new file. Copy, move and delete
   run in a worker thread, with a dialog to stop them if they take long
 - Copy and move ask once what to do with what is already there: folders of
@@ -46,6 +62,8 @@ system work and are tested. What is not there yet is listed under
 | F8 or Delete | Delete (for good: not to the wastebasket) |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
+| F9 | Preview |
+| Ctrl+D | Bookmark this folder |
 | Ctrl+R | Refresh |
 | Ctrl+L | Type a path |
 | Ctrl+U / Alt+I | Swap the panels / same folder in the other panel |
@@ -131,6 +149,12 @@ plugin (the SHA-256 of the selected files).
 
 **What a plugin can register**
 
+- A `McPreviewer`: what the preview pane shows for some kinds of file. Its
+  `applies` gets the entry and its kind (`content_type`, never NULL), its
+  `create` returns the widget, sized to fit. Previewers of plugins are asked
+  before the program's own. [`plugins/pdf-preview/`](plugins/pdf-preview/pdf-preview.c)
+  is a real one, built only where Poppler is installed (`libpoppler-glib-dev`).
+
 - A `McAction`: an entry of the context menu, with an optional `applies` that
   decides for which selections it is shown. External viewers and editors are
   actions that start a program.
@@ -197,6 +221,8 @@ src/main.c            starts the application
 src/app.c             the application: actions, menu bar, shortcuts, settings
 src/window.c          the window: the two panels, the commands, the jobs
 src/panel.c           a panel: path bar, list, marks, sorting
+src/preview.c         the preview pane, and the previewers of images and text
+src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move and delete, on any pair of providers
 src/vfs.c             the registry of providers, sorting, formatting
 src/vfs-gio.c         the built-in provider, over GIO

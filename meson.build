@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -34,9 +34,11 @@ public_inc = include_directories('include')
 # Everything but main() is a library, so that the tests can link it.
 core = static_library('commander-core',
   'src/app.c',
+  'src/bookmarks.c',
   'src/operations.c',
   'src/panel.c',
   'src/plugin.c',
+  'src/preview.c',
   'src/settings.c',
   'src/vfs.c',
   'src/vfs-gio.c',
@@ -71,7 +73,7 @@ test_env = environment()
 test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
 test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
 
-foreach name : ['operations', 'vfs', 'plugin', 'settings']
+foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

@@ -9,6 +9,7 @@
 typedef struct {
   gboolean show_hidden;
   gboolean dark_theme;
+  gboolean preview;       /* the preview pane (F9) */
   gint     width;         /* window size, pixels */
   gint     height;
   gchar   *left;          /* the folder of each panel, as a URI; may be NULL */

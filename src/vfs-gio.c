@@ -10,7 +10,8 @@
 
 #define ATTRIBUTES \
   "standard::name,standard::type,standard::is-symlink,standard::is-hidden," \
-  "standard::size,standard::target-uri,time::modified,unix::mode"
+  "standard::size,standard::target-uri,time::modified,unix::mode," \
+  "standard::fast-content-type"
 
 static McEntry *
 entry_from_info (GFile *file, GFileInfo *info)
@@ -29,6 +30,8 @@ entry_from_info (GFile *file, GFileInfo *info)
   entry->size = g_file_info_get_attribute_uint64 (info, "standard::size");
   entry->mtime = g_file_info_get_attribute_uint64 (info, "time::modified");
   entry->mode = g_file_info_get_attribute_uint32 (info, "unix::mode");
+  entry->content_type = g_strdup (g_file_info_get_attribute_string (
+      info, "standard::fast-content-type"));
   entry->is_dir = type == G_FILE_TYPE_DIRECTORY;
 
   /* The listing does not follow links: ask where this one leads. */

@@ -267,7 +267,83 @@ test_entry_copy (void)
   g_assert_true (copy->is_dir);
   g_assert_cmpuint (copy->size, ==, 42);
   g_assert_cmpint (copy->mtime, ==, 7);
+  g_assert_null (copy->content_type);
   mc_entry_free (copy);
+
+  original.content_type = (gchar *) "image/png";
+  copy = mc_entry_copy (&original);
+  g_assert_cmpstr (copy->content_type, ==, "image/png");
+  g_assert_true (copy->content_type != original.content_type);
+  mc_entry_free (copy);
+}
+
+/* ---- kinds of file and icons -------------------------------------------- */
+
+static gboolean
+icon_has_name (GIcon *icon, const gchar *name)
+{
+  if (G_IS_EMBLEMED_ICON (icon))
+    icon = g_emblemed_icon_get_icon (G_EMBLEMED_ICON (icon));
+  return G_IS_THEMED_ICON (icon) &&
+         g_strv_contains (g_themed_icon_get_names (G_THEMED_ICON (icon)),
+                          name);
+}
+
+static void
+assert_icon (McEntry *e, const gchar *name, gboolean emblem)
+{
+  GIcon *icon = mc_entry_get_icon (e);
+
+  if (!icon_has_name (icon, name))
+    g_error ("%s: no icon \"%s\" in %s", e->name, name,
+             g_icon_to_string (icon));
+  g_assert_cmpint (G_IS_EMBLEMED_ICON (icon), ==, emblem);
+  g_object_unref (icon);
+}
+
+static void
+test_content_types_and_icons (void)
+{
+  McEntry e = entry ("photo.JPG", FALSE, 1, 1);
+  gchar  *type, *downloads;
+
+  e.uri = (gchar *) "file:///tmp/photo.JPG";
+  type = mc_entry_get_content_type (&e);
+  g_assert_cmpstr (type, ==, "image/jpeg");      /* guessed from the name */
+  g_free (type);
+  assert_icon (&e, "image-jpeg", FALSE);
+
+  /* What the provider says wins over the name. */
+  e.content_type = (gchar *) "application/pdf";
+  type = mc_entry_get_content_type (&e);
+  g_assert_cmpstr (type, ==, "application/pdf");
+  g_free (type);
+  assert_icon (&e, "application-pdf", FALSE);
+  e.content_type = NULL;
+
+  e.name = (gchar *) "setup.sh";
+  e.is_symlink = TRUE;
+  assert_icon (&e, "application-x-shellscript", TRUE);
+  e.is_symlink = FALSE;
+
+  /* Folders: the plain one, home, and Downloads as the user named it. */
+  e.is_dir = TRUE;
+  e.name = (gchar *) "src";
+  e.uri = (gchar *) "file:///tmp/src";
+  type = mc_entry_get_content_type (&e);
+  g_assert_cmpstr (type, ==, "inode/directory");
+  g_free (type);
+  assert_icon (&e, "folder", FALSE);
+
+  e.uri = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+  assert_icon (&e, "user-home", FALSE);
+  g_free (e.uri);
+
+  downloads = g_build_filename (g_get_home_dir (), "Scaricati", NULL);
+  e.uri = g_filename_to_uri (downloads, NULL, NULL);
+  assert_icon (&e, "folder-download", FALSE);
+  g_free (e.uri);
+  g_free (downloads);
 }
 
 /* ---- the registry ------------------------------------------------------- */
@@ -385,6 +461,19 @@ main (int argc, char **argv)
 {
   gchar *path, *link;
   int    status;
+  gchar *home, *config;
+
+  /* A home of its own, with Downloads named as an Italian desktop names
+   * it: set before GLib reads either. */
+  home = g_dir_make_tmp ("manzolo-commander-home-XXXXXX", NULL);
+  config = g_build_filename (home, ".config", NULL);
+  g_mkdir (config, 0700);
+  path = g_build_filename (config, "user-dirs.dirs", NULL);
+  g_assert_true (g_file_set_contents (
+      path, "XDG_DOWNLOAD_DIR=\"$HOME/Scaricati\"\n", -1, NULL));
+  g_free (path);
+  g_setenv ("HOME", home, TRUE);
+  g_setenv ("XDG_CONFIG_HOME", config, TRUE);
 
   g_test_init (&argc, &argv, NULL);
   mc_vfs_init ();
@@ -417,6 +506,8 @@ main (int argc, char **argv)
   g_test_add_func ("/vfs/compare", test_compare);
   g_test_add_func ("/vfs/format-mode", test_format_mode);
   g_test_add_func ("/vfs/entry-copy", test_entry_copy);
+  g_test_add_func ("/vfs/content-types-and-icons",
+                   test_content_types_and_icons);
   g_test_add_func ("/vfs/gvfs-archives", test_gvfs_archives);
   g_test_add_func ("/vfs/registry", test_registry);
   status = g_test_run ();

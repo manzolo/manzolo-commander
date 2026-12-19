@@ -12,6 +12,7 @@
 
 static GPtrArray *plugins;      /* McPlugin* */
 static GPtrArray *actions;      /* const McAction* */
+static GPtrArray *previewers;   /* const McPreviewer* */
 static void     (*refresh_func) (void);
 
 static void
@@ -21,6 +22,7 @@ ensure_lists (void)
     {
       plugins = g_ptr_array_new ();
       actions = g_ptr_array_new ();
+      previewers = g_ptr_array_new ();
     }
 }
 
@@ -44,6 +46,26 @@ host_register_action (const McAction *action)
       return;
     }
   g_ptr_array_add (actions, (gpointer) action);
+}
+
+static void
+host_register_previewer (const McPreviewer *previewer)
+{
+  guint i;
+
+  g_return_if_fail (previewer != NULL && previewer->id != NULL &&
+                    previewer->applies != NULL && previewer->create != NULL);
+
+  ensure_lists ();
+  for (i = 0; i < previewers->len; i++)
+    if (g_str_equal (((const McPreviewer *) previewers->pdata[i])->id,
+                     previewer->id))
+      {
+        g_warning ("previewer “%s” already registered: ignored",
+                   previewer->id);
+        return;
+      }
+  g_ptr_array_add (previewers, (gpointer) previewer);
 }
 
 static void
@@ -72,6 +94,7 @@ static const McHostApi host_api = {
   host_register_action,
   host_show_message,
   host_refresh_panels,
+  host_register_previewer,
 };
 
 /* ---- loading ------------------------------------------------------------ */
@@ -90,7 +113,7 @@ mc_plugin_load (const gchar *path, GError **error)
   McPluginInitFunc    init = NULL;
   gpointer            symbol = NULL;
   McPlugin           *plugin;
-  guint               i, n_actions, n_providers;
+  guint               i, n_actions, n_previewers, n_providers;
 
   ensure_lists ();
 
@@ -143,6 +166,7 @@ mc_plugin_load (const gchar *path, GError **error)
     }
 
   n_actions = actions->len;
+  n_previewers = previewers->len;
   n_providers = mc_vfs_get_n_providers ();
   if (!init (&host_api))
     {
@@ -152,6 +176,7 @@ mc_plugin_load (const gchar *path, GError **error)
        * registered before giving up is taken back. The library itself is
        * not closed, in case it left something else pointing into it. */
       g_ptr_array_set_size (actions, n_actions);
+      g_ptr_array_set_size (previewers, n_previewers);
       mc_vfs_forget_providers_after (n_providers);
       g_module_make_resident (module);
       return FALSE;
@@ -269,4 +294,17 @@ void
 mc_plugins_set_refresh_func (void (*func) (void))
 {
   refresh_func = func;
+}
+
+const GPtrArray *
+mc_plugins_get_previewers (void)
+{
+  ensure_lists ();
+  return previewers;
+}
+
+void
+mc_plugins_register_previewer (const McPreviewer *previewer)
+{
+  host_register_previewer (previewer);
 }

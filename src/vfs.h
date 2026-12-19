@@ -46,4 +46,12 @@ gint mc_entry_compare (const McEntry *a, const McEntry *b,
 /* "drwxr-xr-x", or "" when the permissions are not known. */
 gchar *mc_entry_format_mode (const McEntry *entry);
 
+/* The kind of a file ("image/png"), as its provider said or guessed from
+ * its name; "inode/directory" for a folder. To be freed with g_free(). */
+gchar *mc_entry_get_content_type (const McEntry *entry);
+
+/* The icon to show for an entry: its kind of file, or for folders the
+ * place it is (home, Downloads...), with an arrow on links. */
+GIcon *mc_entry_get_icon (const McEntry *entry);
+
 #endif

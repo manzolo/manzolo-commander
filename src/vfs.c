@@ -111,6 +111,7 @@ mc_entry_free (McEntry *entry)
     return;
   g_free (entry->name);
   g_free (entry->uri);
+  g_free (entry->content_type);
   g_free (entry);
 }
 
@@ -121,6 +122,7 @@ mc_entry_copy (const McEntry *entry)
 
   copy->name = g_strdup (entry->name);
   copy->uri = g_strdup (entry->uri);
+  copy->content_type = g_strdup (entry->content_type);
   return copy;
 }
 
@@ -175,4 +177,88 @@ mc_entry_format_mode (const McEntry *entry)
     text[i + 1] = (entry->mode & (1u << (8 - i))) ? bits[i] : '-';
   text[10] = '\0';
   return g_strdup (text);
+}
+
+gchar *
+mc_entry_get_content_type (const McEntry *entry)
+{
+  if (entry->is_dir)
+    return g_strdup ("inode/directory");
+  if (entry->content_type != NULL)
+    return g_strdup (entry->content_type);
+  return g_content_type_guess (entry->name, NULL, 0, NULL);
+}
+
+/* The icons of the folders that have a name of their own on the desktop:
+ * home, Desktop, Downloads... */
+static const gchar *
+special_folder_icon (const gchar *uri)
+{
+  static const struct {
+    GUserDirectory dir;
+    const gchar   *icon;
+  } places[] = {
+    { G_USER_DIRECTORY_DESKTOP, "user-desktop" },
+    { G_USER_DIRECTORY_DOCUMENTS, "folder-documents" },
+    { G_USER_DIRECTORY_DOWNLOAD, "folder-download" },
+    { G_USER_DIRECTORY_MUSIC, "folder-music" },
+    { G_USER_DIRECTORY_PICTURES, "folder-pictures" },
+    { G_USER_DIRECTORY_PUBLIC_SHARE, "folder-publicshare" },
+    { G_USER_DIRECTORY_TEMPLATES, "folder-templates" },
+    { G_USER_DIRECTORY_VIDEOS, "folder-videos" },
+  };
+  gchar       *path = g_filename_from_uri (uri, NULL, NULL);
+  const gchar *icon = NULL;
+  gsize        i;
+
+  if (path == NULL)
+    return NULL;
+  if (g_strcmp0 (path, g_get_home_dir ()) == 0)
+    icon = "user-home";
+  for (i = 0; icon == NULL && i < G_N_ELEMENTS (places); i++)
+    {
+      const gchar *dir = g_get_user_special_dir (places[i].dir);
+
+      /* An unset special folder is the home folder itself. */
+      if (dir != NULL && g_strcmp0 (dir, g_get_home_dir ()) != 0 &&
+          g_strcmp0 (path, dir) == 0)
+        icon = places[i].icon;
+    }
+  g_free (path);
+  return icon;
+}
+
+GIcon *
+mc_entry_get_icon (const McEntry *entry)
+{
+  GIcon *icon;
+
+  if (entry->is_dir)
+    {
+      const gchar *special = special_folder_icon (entry->uri);
+      const gchar *names[] = { special != NULL ? special : "folder",
+                               "folder", NULL };
+
+      icon = g_themed_icon_new_from_names ((gchar **) names, -1);
+    }
+  else
+    {
+      gchar *type = mc_entry_get_content_type (entry);
+
+      icon = g_content_type_get_icon (type);
+      g_free (type);
+    }
+
+  if (entry->is_symlink)
+    {
+      GIcon  *link = g_themed_icon_new ("emblem-symbolic-link");
+      GEmblem *emblem = g_emblem_new (link);
+      GIcon  *with = g_emblemed_icon_new (icon, emblem);
+
+      g_object_unref (emblem);
+      g_object_unref (link);
+      g_object_unref (icon);
+      icon = with;
+    }
+  return icon;
 }

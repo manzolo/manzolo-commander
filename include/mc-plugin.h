@@ -26,7 +26,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused when it is loaded. */
-#define MC_PLUGIN_API_VERSION 1
+#define MC_PLUGIN_API_VERSION 2
 
 /* ---- entries ------------------------------------------------------------ */
 
@@ -41,6 +41,8 @@ typedef struct {
   guint64  size;        /* bytes */
   gint64   mtime;       /* seconds since 1970, 0 if unknown */
   guint32  mode;        /* Unix permission bits, 0 if unknown */
+  gchar   *content_type; /* e.g. "image/png", or NULL: then the program
+                          * guesses it from the name */
 } McEntry;
 
 /* ---- virtual file systems ----------------------------------------------- */
@@ -135,6 +137,23 @@ typedef struct {
 
 /* ---- the program, seen from a plugin ------------------------------------ */
 
+/* A previewer: shows a file in the preview pane (F9). The program asks the
+ * previewers in the order they were registered, those of plugins before its
+ * own (images and text), and uses the first that applies. */
+typedef struct {
+  const gchar *id;        /* unique: "plugin-name.previewer" */
+  /* TRUE if it can show this file. `content_type` is never NULL. */
+  gboolean (*applies) (const McEntry *entry, const gchar *content_type,
+                       gpointer user_data);
+  /* The widget that shows the file, or NULL with `error` set. Called in the
+   * main thread whenever the cursor rests on a file: it should be quick,
+   * and read only what it shows (the first page, the first lines). */
+  GtkWidget *(*create) (const McEntry *entry, const gchar *content_type,
+                        gint width, gint height, GError **error,
+                        gpointer user_data);
+  gpointer user_data;
+} McPreviewer;
+
 typedef struct {
   guint api_version;
 
@@ -147,6 +166,7 @@ typedef struct {
 
   /* Reloads both panels, after an action that changed the files. */
   void (*refresh_panels) (void);
+  void (*register_previewer) (const McPreviewer *previewer);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

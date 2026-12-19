@@ -1,0 +1,330 @@
+/* preview.c - the preview pane. See preview.h. */
+#include <string.h>
+
+#include "plugin.h"
+#include "preview.h"
+#include "vfs.h"
+
+struct _McPreview {
+  GtkWidget *box;         /* the pane */
+  GtkWidget *content;     /* what shows the file now, or the card */
+  McEntry   *pending;     /* to be shown when the timer fires */
+  guint      timer;
+};
+
+/* ---- the program's own previewers --------------------------------------- */
+
+/* The path of a local file, NULL for anything else: the built-in previewers
+ * do not read through the network. */
+static gchar *
+local_path (const McEntry *entry)
+{
+  return g_str_has_prefix (entry->uri, "file://")
+             ? g_filename_from_uri (entry->uri, NULL, NULL)
+             : NULL;
+}
+
+static gboolean
+image_applies (const McEntry *entry, const gchar *content_type,
+               gpointer user_data)
+{
+  gchar   *path;
+  gboolean ok;
+
+  if (!g_str_has_prefix (content_type, "image/") ||
+      entry->size > MC_PREVIEW_IMAGE_BYTES)
+    return FALSE;
+  path = local_path (entry);
+  ok = path != NULL;
+  g_free (path);
+  return ok;
+}
+
+static GtkWidget *
+image_create (const McEntry *entry, const gchar *content_type, gint width,
+              gint height, GError **error, gpointer user_data)
+{
+  gchar     *path = local_path (entry);
+  GdkPixbuf *pixbuf;
+  GtkWidget *image;
+  gint       w = 0, h = 0;
+
+  /* Larger images are made to fit; smaller ones are not blown up. */
+  if (gdk_pixbuf_get_file_info (path, &w, &h) == NULL)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                   "Not an image this program can read");
+      g_free (path);
+      return NULL;
+    }
+  pixbuf = gdk_pixbuf_new_from_file_at_scale (path, MIN (w, width),
+                                              MIN (h, height), TRUE, error);
+  g_free (path);
+  if (pixbuf == NULL)
+    return NULL;
+  image = gtk_image_new_from_pixbuf (pixbuf);
+  g_object_unref (pixbuf);
+  return image;
+}
+
+static gboolean
+text_applies (const McEntry *entry, const gchar *content_type,
+              gpointer user_data)
+{
+  gchar   *path;
+  gboolean ok;
+
+  if (!g_content_type_is_a (content_type, "text/plain"))
+    return FALSE;
+  path = local_path (entry);
+  ok = path != NULL;
+  g_free (path);
+  return ok;
+}
+
+static GtkWidget *
+text_create (const McEntry *entry, const gchar *content_type, gint width,
+             gint height, GError **error, gpointer user_data)
+{
+  GFile        *file = g_file_new_for_uri (entry->uri);
+  GInputStream *in = G_INPUT_STREAM (g_file_read (file, NULL, error));
+  gchar        *data, *text;
+  gsize         n = 0;
+  GtkWidget    *view, *scroller;
+
+  g_object_unref (file);
+  if (in == NULL)
+    return NULL;
+  data = g_malloc (MC_PREVIEW_TEXT_BYTES + 1);
+  if (!g_input_stream_read_all (in, data, MC_PREVIEW_TEXT_BYTES, &n, NULL,
+                                error))
+    {
+      g_object_unref (in);
+      g_free (data);
+      return NULL;
+    }
+  g_object_unref (in);
+  if (memchr (data, '\0', n) != NULL)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                   "Binary content");
+      g_free (data);
+      return NULL;
+    }
+  /* Cut at the last whole line when the file goes on. */
+  if (n == MC_PREVIEW_TEXT_BYTES)
+    {
+      gchar *last = g_strrstr_len (data, n, "\n");
+
+      if (last != NULL)
+        n = last - data + 1;
+    }
+  text = g_utf8_make_valid (data, n);
+  g_free (data);
+
+  view = gtk_text_view_new ();
+  gtk_text_view_set_editable (GTK_TEXT_VIEW (view), FALSE);
+  gtk_text_view_set_monospace (GTK_TEXT_VIEW (view), TRUE);
+  gtk_text_view_set_left_margin (GTK_TEXT_VIEW (view), 6);
+  gtk_text_buffer_set_text (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)),
+                            text, -1);
+  g_free (text);
+  scroller = gtk_scrolled_window_new (NULL, NULL);
+  gtk_container_add (GTK_CONTAINER (scroller), view);
+  return scroller;
+}
+
+static const McPreviewer image_previewer = {
+  .id = "builtin.image",
+  .applies = image_applies,
+  .create = image_create,
+};
+
+static const McPreviewer text_previewer = {
+  .id = "builtin.text",
+  .applies = text_applies,
+  .create = text_create,
+};
+
+void
+mc_preview_register_builtin (void)
+{
+  mc_plugins_register_previewer (&image_previewer);
+  mc_plugins_register_previewer (&text_previewer);
+}
+
+const McPreviewer *
+mc_preview_choose (const McEntry *entry)
+{
+  const GPtrArray   *all = mc_plugins_get_previewers ();
+  const McPreviewer *chosen = NULL;
+  gchar             *type;
+  guint              i;
+
+  if (entry == NULL || entry->is_dir)
+    return NULL;
+  type = mc_entry_get_content_type (entry);
+  for (i = 0; chosen == NULL && i < all->len; i++)
+    {
+      const McPreviewer *p = g_ptr_array_index (all, i);
+
+      if (p->applies (entry, type, p->user_data))
+        chosen = p;
+    }
+  g_free (type);
+  return chosen;
+}
+
+/* ---- the pane ----------------------------------------------------------- */
+
+static gchar *
+format_date (gint64 mtime)
+{
+  GDateTime *date = mtime > 0 ? g_date_time_new_from_unix_local (mtime) : NULL;
+  gchar     *text = date != NULL ? g_date_time_format (date, "%Y-%m-%d %H:%M")
+                                 : g_strdup ("");
+
+  if (date != NULL)
+    g_date_time_unref (date);
+  return text;
+}
+
+/* The card: the icon of the kind of file, its name and details, and why
+ * there is no preview, when there was a reason. */
+static GtkWidget *
+make_card (const McEntry *entry, const gchar *problem)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  GtkWidget *image, *label;
+  GIcon     *icon = mc_entry_get_icon (entry);
+  gchar     *type = mc_entry_get_content_type (entry);
+  gchar     *description = g_content_type_get_description (type);
+  gchar     *size = entry->is_dir ? g_strdup ("") : g_format_size (entry->size);
+  gchar     *date = format_date (entry->mtime);
+  gchar     *markup;
+
+  image = gtk_image_new_from_gicon (icon, GTK_ICON_SIZE_DIALOG);
+  gtk_image_set_pixel_size (GTK_IMAGE (image), 96);
+  markup = g_markup_printf_escaped (
+      "<b>%s</b>\n%s\n%s%s%s%s%s",
+      entry->name, description, size, *size != '\0' ? "\n" : "", date,
+      problem != NULL ? "\n\n" : "", problem != NULL ? problem : "");
+  label = gtk_label_new (NULL);
+  gtk_label_set_markup (GTK_LABEL (label), markup);
+  gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_CENTER);
+  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+  gtk_label_set_selectable (GTK_LABEL (label), TRUE);
+
+  gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
+  gtk_box_pack_start (GTK_BOX (box), image, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+  g_object_unref (icon);
+  g_free (type);
+  g_free (description);
+  g_free (size);
+  g_free (date);
+  g_free (markup);
+  return box;
+}
+
+static void
+set_content (McPreview *p, GtkWidget *content)
+{
+  if (p->content != NULL)
+    gtk_widget_destroy (p->content);
+  p->content = content;
+  if (content != NULL)
+    {
+      gtk_box_pack_start (GTK_BOX (p->box), content, TRUE, TRUE, 0);
+      gtk_widget_show_all (content);
+    }
+}
+
+void
+mc_preview_show_now (McPreview *p, const McEntry *entry)
+{
+  const McPreviewer *previewer;
+  GtkWidget         *shown = NULL;
+  GError            *error = NULL;
+  gint               width, height;
+
+  if (p->timer != 0)
+    {
+      g_source_remove (p->timer);
+      p->timer = 0;
+    }
+  if (entry == NULL)
+    {
+      set_content (p, NULL);
+      return;
+    }
+
+  width = MAX (gtk_widget_get_allocated_width (p->box) - 12, 64);
+  height = MAX (gtk_widget_get_allocated_height (p->box) - 12, 64);
+  previewer = mc_preview_choose (entry);
+  if (previewer != NULL)
+    {
+      gchar *type = mc_entry_get_content_type (entry);
+
+      shown = previewer->create (entry, type, width, height, &error,
+                                 previewer->user_data);
+      g_free (type);
+    }
+  if (shown == NULL)
+    shown = make_card (entry, error != NULL ? error->message : NULL);
+  g_clear_error (&error);
+  set_content (p, shown);
+}
+
+static gboolean
+on_timer (gpointer user_data)
+{
+  McPreview *p = user_data;
+  McEntry   *entry = p->pending;
+
+  p->timer = 0;
+  p->pending = NULL;
+  mc_preview_show_now (p, entry);
+  mc_entry_free (entry);
+  return G_SOURCE_REMOVE;
+}
+
+void
+mc_preview_show (McPreview *p, const McEntry *entry)
+{
+  mc_entry_free (p->pending);
+  p->pending = entry != NULL ? mc_entry_copy (entry) : NULL;
+  if (p->timer != 0)
+    g_source_remove (p->timer);
+  p->timer = g_timeout_add (150, on_timer, p);
+}
+
+McPreview *
+mc_preview_new (void)
+{
+  McPreview *p = g_new0 (McPreview, 1);
+
+  p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
+                               "mc-preview");
+  g_object_ref_sink (p->box);
+  return p;
+}
+
+void
+mc_preview_free (McPreview *p)
+{
+  if (p == NULL)
+    return;
+  if (p->timer != 0)
+    g_source_remove (p->timer);
+  mc_entry_free (p->pending);
+  g_object_unref (p->box);
+  g_free (p);
+}
+
+GtkWidget *
+mc_preview_get_widget (McPreview *p)
+{
+  return p->box;
+}

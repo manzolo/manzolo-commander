@@ -1,5 +1,5 @@
-/* A plugin that gives up while starting, after it has registered an action
- * and a kind of location: neither must be there afterwards. */
+/* A plugin that gives up while starting, after it has registered an action,
+ * a previewer and a kind of location: none must be there afterwards. */
 #include <mc-plugin.h>
 
 static gboolean
@@ -32,9 +32,30 @@ static const McAction failing_action = {
   .activate = failing_activate,
 };
 
+static gboolean
+failing_applies (const McEntry *entry, const gchar *content_type,
+                 gpointer user_data)
+{
+  return TRUE;
+}
+
+static GtkWidget *
+failing_create (const McEntry *entry, const gchar *content_type, gint width,
+                gint height, GError **error, gpointer user_data)
+{
+  return gtk_label_new ("left behind");
+}
+
+static const McPreviewer failing_previewer = {
+  .id = "failing.previewer",
+  .applies = failing_applies,
+  .create = failing_create,
+};
+
 MC_PLUGIN_DEFINE ("failing-init", "cannot start", "1.0")
 {
   host_api->register_vfs (&failing_vfs);
   host_api->register_action (&failing_action);
+  host_api->register_previewer (&failing_previewer);
   return FALSE;
 }

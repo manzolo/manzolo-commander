@@ -78,8 +78,10 @@ append_row (McPanel *p, McEntry *entry)
   gchar      *mode = mc_entry_format_mode (entry);
 
   gtk_list_store_append (p->store, &iter);
+  GIcon      *icon = mc_entry_get_icon (entry);
+
   gtk_list_store_set (p->store, &iter,
-                      COL_ICON, entry->is_dir ? "folder" : "text-x-generic",
+                      COL_ICON, icon,
                       COL_NAME, name,
                       COL_SIZE, size,
                       COL_DATE, date,
@@ -88,6 +90,7 @@ append_row (McPanel *p, McEntry *entry)
                       COL_WEIGHT, PANGO_WEIGHT_NORMAL,
                       COL_ENTRY, entry,
                       -1);
+  g_object_unref (icon);
   g_free (name);
   g_free (size);
   g_free (date);
@@ -264,12 +267,15 @@ fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
   parent = vfs->get_parent (p->uri);
   if (parent != NULL)
     {
+      GIcon *up = g_themed_icon_new ("go-up");
+
       gtk_list_store_append (p->store, &iter);
       gtk_list_store_set (p->store, &iter,
-                          COL_ICON, "go-up",
+                          COL_ICON, up,
                           COL_NAME, "..",
                           COL_WEIGHT, PANGO_WEIGHT_NORMAL,
                           -1);
+      g_object_unref (up);
       g_free (parent);
     }
   for (i = 0; i < p->entries->len; i++)
@@ -696,6 +702,23 @@ on_focus_in (GtkWidget *widget, GdkEvent *event, gpointer user_data)
 }
 
 static void
+on_cursor_changed (GtkTreeView *view, gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  if (p->callbacks.cursor_moved != NULL)
+    p->callbacks.cursor_moved (p, p->callbacks.user_data);
+}
+
+const McEntry *
+mc_panel_get_cursor_entry (McPanel *p)
+{
+  GtkTreeIter iter;
+
+  return cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
+}
+
+static void
 on_path_activate (GtkEntry *entry, gpointer user_data)
 {
   McPanel *p = user_data;
@@ -796,7 +819,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->cancellable = g_cancellable_new ();
   p->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
 
-  p->store = gtk_list_store_new (N_COLUMNS, G_TYPE_STRING, G_TYPE_STRING,
+  p->store = gtk_list_store_new (N_COLUMNS, G_TYPE_ICON, G_TYPE_STRING,
                                  G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
                                  G_TYPE_BOOLEAN, G_TYPE_INT, G_TYPE_POINTER);
 
@@ -816,7 +839,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_tree_view_column_set_title (column, "Name");
   renderer = gtk_cell_renderer_pixbuf_new ();
   gtk_tree_view_column_pack_start (column, renderer, FALSE);
-  gtk_tree_view_column_add_attribute (column, renderer, "icon-name", COL_ICON);
+  gtk_tree_view_column_add_attribute (column, renderer, "gicon", COL_ICON);
   renderer = gtk_cell_renderer_text_new ();
   g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
   gtk_tree_view_column_pack_start (column, renderer, TRUE);
@@ -864,6 +887,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   g_signal_connect (p->view, "button-press-event",
                     G_CALLBACK (on_view_button_press), p);
   g_signal_connect (p->view, "focus-in-event", G_CALLBACK (on_focus_in), p);
+  g_signal_connect (p->view, "cursor-changed",
+                    G_CALLBACK (on_cursor_changed), p);
   g_signal_connect (p->path_entry, "focus-in-event",
                     G_CALLBACK (on_focus_in), p);
   g_signal_connect (p->path_entry, "activate",

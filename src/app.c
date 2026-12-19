@@ -1,7 +1,10 @@
 /* app.c - the application: its actions, its menu bar and its shortcuts. */
 #include "app.h"
 
+#include <string.h>
+
 #include "plugin.h"
+#include "preview.h"
 #include "settings.h"
 #include "vfs.h"
 #include "window.h"
@@ -36,12 +39,58 @@ main_window (GtkApplication *app)
 
 /* ---- settings ----------------------------------------------------------- */
 
+/* Is the icon theme `name` installed, for this user or for all? */
+static gboolean
+icon_theme_installed (const gchar *name)
+{
+  const gchar *const *dirs = g_get_system_data_dirs ();
+  gchar              *path;
+  gboolean            found;
+
+  path = g_build_filename (g_get_user_data_dir (), "icons", name,
+                           "index.theme", NULL);
+  found = g_file_test (path, G_FILE_TEST_EXISTS);
+  g_free (path);
+  for (; !found && *dirs != NULL; dirs++)
+    {
+      path = g_build_filename (*dirs, "icons", name, "index.theme", NULL);
+      found = g_file_test (path, G_FILE_TEST_EXISTS);
+      g_free (path);
+    }
+  return found;
+}
+
+/* The icons of the Manzolo icon theme, when it is installed; its dark
+ * variant with a dark interface, chosen here or by the desktop's theme. */
+static void
+apply_icon_theme (void)
+{
+  GtkSettings *gtk = gtk_settings_get_default ();
+  gchar       *gtk_theme = NULL;
+  gboolean     dark = settings_get ()->dark_theme;
+  const gchar *name;
+
+  g_object_get (gtk, "gtk-theme-name", &gtk_theme, NULL);
+  if (gtk_theme != NULL)
+    {
+      gchar *lower = g_ascii_strdown (gtk_theme, -1);
+
+      dark = dark || strstr (lower, "dark") != NULL;
+      g_free (lower);
+      g_free (gtk_theme);
+    }
+  name = dark ? "Manzolo-Dark" : "Manzolo";
+  if (icon_theme_installed (name))
+    g_object_set (gtk, "gtk-icon-theme-name", name, NULL);
+}
+
 static void
 apply_dark_theme (void)
 {
   g_object_set (gtk_settings_get_default (),
                 "gtk-application-prefer-dark-theme",
                 settings_get ()->dark_theme, NULL);
+  apply_icon_theme ();
 }
 
 /* The setting behind each check item of the "View" menu. */
@@ -54,6 +103,8 @@ toggle_setting (const gchar *action_name)
     return &s->show_hidden;
   if (g_str_equal (action_name, "dark-theme"))
     return &s->dark_theme;
+  if (g_str_equal (action_name, "preview"))
+    return &s->preview;
   return NULL;
 }
 
@@ -137,6 +188,7 @@ static const GActionEntry app_actions[] = {
   { "about", on_about },
   { "show-hidden", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
+  { "preview", NULL, NULL, "false", on_toggle_changed },
 };
 
 /* ---- menu bar and shortcuts --------------------------------------------- */
@@ -195,10 +247,13 @@ setup_menubar (GtkApplication *app)
     { "_Location…", "win.focus-path" },
     { NULL },
     { "_Swap Panels", "win.swap" },
+    { NULL },
+    { "_Bookmark This Folder…", "win.add-bookmark" },
     { "Same Folder in the _Other Panel", "win.same-folder" },
   };
   static const MenuItem view_items[] = {
     { "_Hidden Files", "app.show-hidden" },
+    { "_Preview", "app.preview" },
     { "_Dark Theme", "app.dark-theme" },
     { NULL },
     { "Select _All", "win.select-all" },
@@ -238,6 +293,8 @@ setup_shortcuts (GtkApplication *app)
     { "win.delete", { "F8" } },
     { "app.quit", { "F10", "<Primary>q" } },
     { "app.show-hidden", { "<Primary>h" } },
+    { "app.preview", { "F9" } },
+    { "win.add-bookmark", { "<Primary>d" } },
     { "win.refresh", { "<Primary>r" } },
     { "win.focus-path", { "<Primary>l" } },
     { "win.swap", { "<Primary>u" } },
@@ -267,7 +324,8 @@ refresh_panels (void)
 static void
 on_startup (GApplication *app, gpointer user_data)
 {
-  static const gchar *const toggles[] = { "show-hidden", "dark-theme" };
+  static const gchar *const toggles[] = { "show-hidden", "dark-theme",
+                                          "preview" };
   GtkCssProvider *css = gtk_css_provider_new ();
   gchar          *path = settings_default_path ();
   gsize           i;
@@ -279,6 +337,7 @@ on_startup (GApplication *app, gpointer user_data)
   mc_vfs_init ();
   mc_plugins_set_refresh_func (refresh_panels);
   mc_plugins_load_default ();
+  mc_preview_register_builtin ();
 
   g_action_map_add_action_entries (G_ACTION_MAP (app), app_actions,
                                    G_N_ELEMENTS (app_actions), app);

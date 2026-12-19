@@ -62,6 +62,7 @@ test_broken_plugins_are_refused (void)
    * gave up: a plugin that did not start leaves nothing behind. */
   g_assert_null (mc_plugins_find_action ("failing.action"));
   g_assert_true (mc_vfs_for_uri ("failing://somewhere") == mc_vfs_gio ());
+  g_assert_cmpuint (mc_plugins_get_previewers ()->len, ==, 0);
 
   g_assert_false (mc_plugin_load ("/nonexistent/plugin.so", &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
@@ -119,6 +120,17 @@ test_example_plugin (void)
   g_free (path);
 }
 
+static gboolean
+has_pdf_preview (void)
+{
+  gchar   *path = g_build_filename (g_getenv ("MC_TEST_EXAMPLE_DIR"),
+                                    "pdf-preview." G_MODULE_SUFFIX, NULL);
+  gboolean found = g_file_test (path, G_FILE_TEST_EXISTS);
+
+  g_free (path);
+  return found;
+}
+
 /* A whole folder: the good ones are loaded, the others are reported and
  * skipped. */
 static void
@@ -131,12 +143,42 @@ test_load_dir (void)
                     ==, 0);
   g_test_assert_expected_messages ();
 
-  /* Already loaded by the test before: refused again, with a warning. */
+  /* The example, already loaded by the test before: refused again, with a
+   * warning. The PDF preview, built where Poppler is installed, is new. */
   g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*example*");
   g_assert_cmpuint (mc_plugins_load_dir (g_getenv ("MC_TEST_EXAMPLE_DIR")),
-                    ==, 0);
+                    ==, has_pdf_preview () ? 1 : 0);
   g_test_assert_expected_messages ();
-  g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 1);
+  g_assert_cmpuint (mc_plugins_get_all ()->len, ==,
+                    has_pdf_preview () ? 2 : 1);
+}
+
+/* The PDF preview offers itself for local PDFs only. */
+static void
+test_pdf_preview (void)
+{
+  const GPtrArray   *all = mc_plugins_get_previewers ();
+  const McPreviewer *pdf = NULL;
+  McEntry            entry = { 0 };
+  guint              i;
+
+  if (!has_pdf_preview ())
+    {
+      g_test_skip ("built without Poppler");
+      return;
+    }
+  for (i = 0; i < all->len; i++)
+    if (g_str_equal (((const McPreviewer *) all->pdata[i])->id,
+                     "pdf-preview.pdf"))
+      pdf = all->pdata[i];
+  g_assert_nonnull (pdf);
+
+  entry.name = (gchar *) "doc.pdf";
+  entry.uri = (gchar *) "file:///tmp/doc.pdf";
+  g_assert_true (pdf->applies (&entry, "application/pdf", pdf->user_data));
+  g_assert_false (pdf->applies (&entry, "text/plain", pdf->user_data));
+  entry.uri = (gchar *) "sftp://host/doc.pdf";
+  g_assert_false (pdf->applies (&entry, "application/pdf", pdf->user_data));
 }
 
 int
@@ -154,6 +196,7 @@ main (int argc, char **argv)
                    test_broken_plugins_are_refused);
   g_test_add_func ("/plugin/example-plugin", test_example_plugin);
   g_test_add_func ("/plugin/load-dir", test_load_dir);
+  g_test_add_func ("/plugin/pdf-preview", test_pdf_preview);
 
   return g_test_run ();
 }

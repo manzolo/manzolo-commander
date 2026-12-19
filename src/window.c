@@ -4,9 +4,11 @@
 #include <gdk/gdkkeysyms.h>
 #include <string.h>
 
+#include "bookmarks.h"
 #include "operations.h"
 #include "panel.h"
 #include "plugin.h"
+#include "preview.h"
 #include "settings.h"
 #include "vfs.h"
 
@@ -18,6 +20,14 @@ typedef struct {
   gint       active;          /* index of the panel commands start from */
   GtkWidget *context_menu;    /* the last one shown, kept until the next */
   gboolean   busy;            /* a job is running: no other command */
+
+  /* Each side shows its panel, or the preview of the file under the cursor
+   * of the other side (F9). */
+  GtkWidget *sides[2];        /* GtkStack: "panel" and "preview" */
+  McPreview *previews[2];
+
+  GPtrArray *bookmarks;       /* McBookmark*, as the bar shows them */
+  GtkWidget *bookmark_bar;
 } McWindow;
 
 static McWindow *
@@ -801,7 +811,194 @@ on_plugin_action (GSimpleAction *simple, GVariant *parameter,
     with_selection (w, action, TRUE);
 }
 
+/* ---- the preview ------------------------------------------------------- */
+
+static void
+update_preview (McWindow *w)
+{
+  gboolean on = settings_get ()->preview;
+  gint     i;
+
+  for (i = 0; i < 2; i++)
+    {
+      gboolean shows_preview = on && i != w->active;
+
+      gtk_stack_set_visible_child_name (GTK_STACK (w->sides[i]),
+                                        shows_preview ? "preview" : "panel");
+      if (shows_preview)
+        mc_preview_show_now (
+            w->previews[i], mc_panel_get_cursor_entry (w->panels[w->active]));
+      else
+        mc_preview_show_now (w->previews[i], NULL);
+    }
+}
+
+static void
+on_cursor_moved (McPanel *panel, gpointer user_data)
+{
+  McWindow *w = user_data;
+  gint      other = w->active == 0 ? 1 : 0;
+
+  if (settings_get ()->preview && panel == w->panels[w->active])
+    mc_preview_show (w->previews[other], mc_panel_get_cursor_entry (panel));
+}
+
+/* ---- bookmarks ---------------------------------------------------------- */
+
+static void rebuild_bookmark_bar (McWindow *w);
+
+static void
+save_bookmarks (McWindow *w)
+{
+  gchar  *path = mc_bookmarks_default_path ();
+  GError *error = NULL;
+
+  if (!mc_bookmarks_save (w->bookmarks, path, &error))
+    {
+      show_error (w, "Cannot save the bookmarks", error->message);
+      g_error_free (error);
+    }
+  g_free (path);
+}
+
+static void
+on_icon_chosen (GtkFlowBox *box, GtkFlowBoxChild *child, gpointer user_data)
+{
+  g_object_set_data_full (G_OBJECT (box), "mc-icon",
+                          g_strdup (g_object_get_data (G_OBJECT (child),
+                                                       "mc-icon")),
+                          g_free);
+}
+
+/* The dialog of a bookmark: its name, its location and its icon, chosen
+ * from a grid. Returns a new bookmark, or NULL if cancelled. */
+static McBookmark *
+edit_bookmark (McWindow *w, const gchar *title, const McBookmark *initial)
+{
+  const gchar *const *icons = mc_bookmarks_icon_choices ();
+  GtkWidget  *dialog, *content, *grid, *name, *location, *flow, *label;
+  McBookmark *result = NULL;
+  guint       i;
+
+  dialog = gtk_dialog_new_with_buttons (
+      title, GTK_WINDOW (w->window),
+      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+      "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_OK, NULL);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+  content = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
+  g_object_set (content, "margin", 12, "spacing", 8, NULL);
+
+  grid = gtk_grid_new ();
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 8);
+  name = gtk_entry_new ();
+  gtk_entry_set_text (GTK_ENTRY (name), initial->name);
+  gtk_entry_set_activates_default (GTK_ENTRY (name), TRUE);
+  gtk_widget_set_hexpand (name, TRUE);
+  location = gtk_entry_new ();
+  gtk_entry_set_text (GTK_ENTRY (location), initial->uri);
+  gtk_entry_set_activates_default (GTK_ENTRY (location), TRUE);
+  label = gtk_label_new_with_mnemonic ("_Name");
+  gtk_label_set_mnemonic_widget (GTK_LABEL (label), name);
+  gtk_label_set_xalign (GTK_LABEL (label), 1.0);
+  gtk_grid_attach (GTK_GRID (grid), label, 0, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), name, 1, 0, 1, 1);
+  label = gtk_label_new_with_mnemonic ("_Location");
+  gtk_label_set_mnemonic_widget (GTK_LABEL (label), location);
+  gtk_label_set_xalign (GTK_LABEL (label), 1.0);
+  gtk_grid_attach (GTK_GRID (grid), label, 0, 1, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), location, 1, 1, 1, 1);
+  gtk_box_pack_start (GTK_BOX (content), grid, FALSE, FALSE, 0);
+
+  label = gtk_label_new ("Icon");
+  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+  gtk_box_pack_start (GTK_BOX (content), label, FALSE, FALSE, 0);
+  flow = gtk_flow_box_new ();
+  gtk_flow_box_set_selection_mode (GTK_FLOW_BOX (flow),
+                                   GTK_SELECTION_SINGLE);
+  gtk_flow_box_set_max_children_per_line (GTK_FLOW_BOX (flow), 11);
+  gtk_flow_box_set_min_children_per_line (GTK_FLOW_BOX (flow), 11);
+  g_object_set_data_full (G_OBJECT (flow), "mc-icon",
+                          g_strdup (initial->icon), g_free);
+  for (i = 0; icons[i] != NULL; i++)
+    {
+      GtkWidget *image = gtk_image_new_from_icon_name (icons[i],
+                                                       GTK_ICON_SIZE_DND);
+      GtkWidget *child = gtk_flow_box_child_new ();
+
+      gtk_image_set_pixel_size (GTK_IMAGE (image), 32);
+      gtk_widget_set_tooltip_text (child, icons[i]);
+      gtk_container_add (GTK_CONTAINER (child), image);
+      g_object_set_data (G_OBJECT (child), "mc-icon", (gpointer) icons[i]);
+      gtk_container_add (GTK_CONTAINER (flow), child);
+      if (g_strcmp0 (icons[i], initial->icon) == 0)
+        gtk_flow_box_select_child (GTK_FLOW_BOX (flow),
+                                   GTK_FLOW_BOX_CHILD (child));
+    }
+  g_signal_connect (flow, "child-activated", G_CALLBACK (on_icon_chosen),
+                    NULL);
+  gtk_box_pack_start (GTK_BOX (content), flow, FALSE, FALSE, 0);
+  gtk_widget_show_all (content);
+
+  while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
+    {
+      GList       *selected = gtk_flow_box_get_selected_children (
+          GTK_FLOW_BOX (flow));
+      const gchar *icon = selected != NULL
+          ? g_object_get_data (selected->data, "mc-icon")
+          : g_object_get_data (G_OBJECT (flow), "mc-icon");
+      gchar       *text = g_strstrip (g_strdup (
+          gtk_entry_get_text (GTK_ENTRY (name))));
+      gchar       *uri = mc_vfs_uri_from_input (
+          gtk_entry_get_text (GTK_ENTRY (location)));
+
+      g_list_free (selected);
+      if (*text != '\0' && uri != NULL)
+        result = mc_bookmark_new (text, uri, icon);
+      g_free (text);
+      g_free (uri);
+      if (result != NULL)
+        break;
+      gtk_widget_error_bell (dialog);
+    }
+  gtk_widget_destroy (dialog);
+  return result;
+}
+
+static void
+on_add_bookmark (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  McWindow    *w = user_data;
+  const gchar *uri = mc_panel_get_location (active_panel (w));
+  const McVfs *vfs;
+  McBookmark  *initial, *made;
+  gchar       *shown;
+
+  if (uri == NULL)
+    return;
+  vfs = mc_vfs_for_uri (uri);
+  shown = vfs->display_name (uri);
+  initial = mc_bookmark_new (NULL, uri, "folder");
+  initial->name = g_path_get_basename (shown);
+  if (g_str_equal (initial->name, "/") || g_str_equal (initial->name, "."))
+    {
+      g_free (initial->name);
+      initial->name = g_strdup (shown);
+    }
+  g_free (shown);
+
+  made = edit_bookmark (w, "New Bookmark", initial);
+  mc_bookmark_free (initial);
+  if (made == NULL)
+    return;
+  g_ptr_array_add (w->bookmarks, made);
+  save_bookmarks (w);
+  rebuild_bookmark_bar (w);
+}
+
 static const GActionEntry window_actions[] = {
+  { "add-bookmark", on_add_bookmark },
   { "view", on_view },
   { "edit", on_edit },
   { "copy", on_copy },
@@ -830,6 +1027,8 @@ on_panel_focused (McPanel *panel, gpointer user_data)
   w->active = panel == w->panels[1] ? 1 : 0;
   mc_panel_set_active (w->panels[0], w->active == 0);
   mc_panel_set_active (w->panels[1], w->active == 1);
+  if (w->sides[0] != NULL)
+    update_preview (w);
 }
 
 /* Enter on a file: a plugin may open it like a folder (an archive);
@@ -858,6 +1057,10 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
     {
     case GDK_KEY_Tab:
     case GDK_KEY_ISO_Left_Tab:
+      /* With the preview on, the other panel comes back and this one
+       * gives its place to the preview. */
+      gtk_stack_set_visible_child_name (
+          GTK_STACK (w->sides[w->active == 0 ? 1 : 0]), "panel");
       mc_panel_grab_focus (other_panel (w));
       return TRUE;
 
@@ -956,6 +1159,9 @@ mc_window_free (gpointer data)
   drop_context_menu (w);
   mc_panel_free (w->panels[0]);
   mc_panel_free (w->panels[1]);
+  mc_preview_free (w->previews[0]);
+  mc_preview_free (w->previews[1]);
+  g_ptr_array_unref (w->bookmarks);
   g_free (w);
 }
 
@@ -977,6 +1183,196 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   settings->left = g_strdup (mc_panel_get_location (w->panels[0]));
   settings->right = g_strdup (mc_panel_get_location (w->panels[1]));
   return FALSE;
+}
+
+/* The commands used most, as icons. */
+static GtkWidget *
+build_toolbar (void)
+{
+  static const struct {
+    const gchar *icon;        /* NULL: a separator */
+    const gchar *label;
+    const gchar *action;
+    gboolean     toggle;
+  } items[] = {
+    { "go-up", "The folder above (Alt+Up)", "win.go-up" },
+    { "go-home", "Home folder (Alt+Home)", "win.go-home" },
+    { "view-refresh", "Refresh (Ctrl+R)", "win.refresh" },
+    { NULL },
+    { "document-send", "Copy to the other panel (F5)", "win.copy" },
+    { "edit-move", "Move to the other panel (F6)", "win.move" },
+    { "folder-new", "New folder (F7)", "win.make-directory" },
+    { "edit-rename", "Rename (F2)", "win.rename" },
+    { "edit-delete", "Delete (F8)", "win.delete" },
+    { NULL },
+    { "document-open", "Open (F3)", "win.view" },
+    { "insert-text", "Edit (F4)", "win.edit" },
+    { NULL },
+    { "view-reveal", "Hidden files (Ctrl+H)", "app.show-hidden", TRUE },
+    { "view-preview", "Preview (F9)", "app.preview", TRUE },
+    { "object-flip-horizontal", "Swap the panels (Ctrl+U)", "win.swap" },
+    { NULL },
+    { "bookmark-new", "Bookmark this folder (Ctrl+D)", "win.add-bookmark" },
+  };
+  GtkWidget *toolbar = gtk_toolbar_new ();
+  gsize      i;
+
+  gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
+  gtk_toolbar_set_icon_size (GTK_TOOLBAR (toolbar),
+                             GTK_ICON_SIZE_LARGE_TOOLBAR);
+  for (i = 0; i < G_N_ELEMENTS (items); i++)
+    {
+      GtkToolItem *item;
+
+      if (items[i].icon == NULL)
+        item = gtk_separator_tool_item_new ();
+      else
+        {
+          item = items[i].toggle ? gtk_toggle_tool_button_new ()
+                                 : gtk_tool_button_new (NULL, NULL);
+          gtk_tool_button_set_label (GTK_TOOL_BUTTON (item), items[i].label);
+          gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (item),
+                                         items[i].icon);
+          gtk_tool_item_set_tooltip_text (item, items[i].label);
+          gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
+                                          items[i].action);
+          /* The keyboard focus stays in the panels. */
+          gtk_widget_set_can_focus (gtk_bin_get_child (GTK_BIN (item)),
+                                    FALSE);
+        }
+      gtk_toolbar_insert (GTK_TOOLBAR (toolbar), item, -1);
+    }
+  return toolbar;
+}
+
+/* The bar of bookmarks: a click takes the active panel there; the right
+ * button edits, moves or removes one. */
+static void
+on_bookmark_clicked (GtkButton *button, gpointer user_data)
+{
+  McWindow   *w = user_data;
+  guint       i = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (button),
+                                                       "mc-index"));
+  McBookmark *b;
+
+  if (i >= w->bookmarks->len)
+    return;
+  b = g_ptr_array_index (w->bookmarks, i);
+  mc_panel_set_location (active_panel (w), b->uri);
+  mc_panel_grab_focus (active_panel (w));
+}
+
+typedef enum { BM_EDIT, BM_LEFT, BM_RIGHT, BM_REMOVE } BookmarkCommand;
+
+static void
+on_bookmark_command (GtkMenuItem *item, gpointer user_data)
+{
+  McWindow       *w = user_data;
+  guint           i = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (item),
+                                                           "mc-index"));
+  BookmarkCommand command = GPOINTER_TO_INT (g_object_get_data (
+      G_OBJECT (item), "mc-command"));
+  McBookmark     *made;
+
+  if (i >= w->bookmarks->len)
+    return;
+  switch (command)
+    {
+    case BM_EDIT:
+      made = edit_bookmark (w, "Edit Bookmark",
+                            g_ptr_array_index (w->bookmarks, i));
+      if (made == NULL)
+        return;
+      mc_bookmark_free (w->bookmarks->pdata[i]);
+      w->bookmarks->pdata[i] = made;
+      break;
+    case BM_LEFT:
+      if (i == 0)
+        return;
+      mc_bookmarks_move (w->bookmarks, i, i - 1);
+      break;
+    case BM_RIGHT:
+      mc_bookmarks_move (w->bookmarks, i, i + 1);
+      break;
+    case BM_REMOVE:
+      g_ptr_array_remove_index (w->bookmarks, i);
+      break;
+    }
+  save_bookmarks (w);
+  rebuild_bookmark_bar (w);
+}
+
+static gboolean
+on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
+                          gpointer user_data)
+{
+  static const struct {
+    const gchar    *label;
+    BookmarkCommand command;
+  } commands[] = {
+    { "_Edit…", BM_EDIT },
+    { "Move _Left", BM_LEFT },
+    { "Move _Right", BM_RIGHT },
+    { "_Remove", BM_REMOVE },
+  };
+  McWindow  *w = user_data;
+  GtkWidget *menu;
+  gsize      i;
+
+  if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
+    return FALSE;
+  drop_context_menu (w);
+  menu = gtk_menu_new ();
+  for (i = 0; i < G_N_ELEMENTS (commands); i++)
+    {
+      GtkWidget *item = gtk_menu_item_new_with_mnemonic (commands[i].label);
+
+      g_object_set_data (G_OBJECT (item), "mc-index",
+                         g_object_get_data (G_OBJECT (button), "mc-index"));
+      g_object_set_data (G_OBJECT (item), "mc-command",
+                         GINT_TO_POINTER (commands[i].command));
+      g_signal_connect (item, "activate", G_CALLBACK (on_bookmark_command), w);
+      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+    }
+  gtk_widget_show_all (menu);
+  gtk_menu_attach_to_widget (GTK_MENU (menu), w->window, NULL);
+  w->context_menu = menu;
+  gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) event);
+  return TRUE;
+}
+
+static void
+rebuild_bookmark_bar (McWindow *w)
+{
+  GList *children = gtk_container_get_children (
+      GTK_CONTAINER (w->bookmark_bar));
+  GList *l;
+  guint  i;
+
+  for (l = children; l != NULL; l = l->next)
+    gtk_widget_destroy (l->data);
+  g_list_free (children);
+
+  for (i = 0; i < w->bookmarks->len; i++)
+    {
+      McBookmark *b = g_ptr_array_index (w->bookmarks, i);
+      GtkWidget  *button = gtk_button_new_with_label (b->name);
+
+      gtk_button_set_image (GTK_BUTTON (button),
+                            gtk_image_new_from_icon_name (
+                                b->icon, GTK_ICON_SIZE_SMALL_TOOLBAR));
+      gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
+      gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+      gtk_widget_set_can_focus (button, FALSE);
+      gtk_widget_set_tooltip_text (button, b->uri);
+      g_object_set_data (G_OBJECT (button), "mc-index", GUINT_TO_POINTER (i));
+      g_signal_connect (button, "clicked", G_CALLBACK (on_bookmark_clicked),
+                        w);
+      g_signal_connect (button, "button-press-event",
+                        G_CALLBACK (on_bookmark_button_press), w);
+      gtk_box_pack_start (GTK_BOX (w->bookmark_bar), button, FALSE, FALSE, 0);
+    }
+  gtk_widget_show_all (w->bookmark_bar);
 }
 
 /* The row of function keys at the bottom, as in Midnight Commander. */
@@ -1035,12 +1431,15 @@ GtkWidget *
 mc_window_new (GtkApplication *app)
 {
   static const McPanelCallbacks callbacks_template = {
-    on_file_activated, on_panel_focused, on_context_menu, on_panel_key, NULL
+    on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
+    on_cursor_moved, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();
   McPanelCallbacks callbacks = callbacks_template;
-  GtkWidget       *box, *paned;
+  GtkWidget       *box, *paned, *scroller;
+  gchar           *path;
+  gint             i;
 
   w->window = gtk_application_window_new (app);
   g_object_set_data_full (G_OBJECT (w->window), WINDOW_DATA_KEY, w,
@@ -1052,15 +1451,36 @@ mc_window_new (GtkApplication *app)
   callbacks.user_data = w;
   w->panels[0] = mc_panel_new (&callbacks);
   w->panels[1] = mc_panel_new (&callbacks);
+  for (i = 0; i < 2; i++)
+    {
+      w->previews[i] = mc_preview_new ();
+      w->sides[i] = gtk_stack_new ();
+      gtk_stack_add_named (GTK_STACK (w->sides[i]),
+                           mc_panel_get_widget (w->panels[i]), "panel");
+      gtk_stack_add_named (GTK_STACK (w->sides[i]),
+                           mc_preview_get_widget (w->previews[i]), "preview");
+    }
 
   paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
-  gtk_paned_pack1 (GTK_PANED (paned), mc_panel_get_widget (w->panels[0]),
-                   TRUE, FALSE);
-  gtk_paned_pack2 (GTK_PANED (paned), mc_panel_get_widget (w->panels[1]),
-                   TRUE, FALSE);
+  gtk_paned_pack1 (GTK_PANED (paned), w->sides[0], TRUE, FALSE);
+  gtk_paned_pack2 (GTK_PANED (paned), w->sides[1], TRUE, FALSE);
+
+  path = mc_bookmarks_default_path ();
+  w->bookmarks = mc_bookmarks_load (path);
+  if (w->bookmarks == NULL)
+    w->bookmarks = mc_bookmarks_defaults ();
+  g_free (path);
+  w->bookmark_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  scroller = gtk_scrolled_window_new (NULL, NULL);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
+                                  GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+  gtk_container_add (GTK_CONTAINER (scroller), w->bookmark_bar);
+  rebuild_bookmark_bar (w);
   gtk_paned_set_position (GTK_PANED (paned), settings->width / 2);
 
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  gtk_box_pack_start (GTK_BOX (box), build_toolbar (), FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), scroller, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), paned, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
@@ -1092,6 +1512,24 @@ mc_window_apply_settings (GtkWidget *window)
     return;
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
+  if (w->sides[0] != NULL)
+    update_preview (w);
+}
+
+guint
+mc_window_get_n_bookmarks (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  return w != NULL ? w->bookmarks->len : 0;
+}
+
+gpointer
+mc_window_get_preview (GtkWidget *window, gint side)
+{
+  McWindow *w = get_data (window);
+
+  return w != NULL && (side == 0 || side == 1) ? w->previews[side] : NULL;
 }
 
 void

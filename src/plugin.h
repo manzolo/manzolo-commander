@@ -38,4 +38,9 @@ const McAction *mc_plugins_find_action (const gchar *id);
 /* What the "refresh_panels" function given to plugins calls. */
 void mc_plugins_set_refresh_func (void (*func) (void));
 
+/* The previewers, those of the plugins first; and how the program adds its
+ * own, after the plugins have been loaded. */
+const GPtrArray *mc_plugins_get_previewers     (void);
+void             mc_plugins_register_previewer (const McPreviewer *previewer);
+
 #endif
