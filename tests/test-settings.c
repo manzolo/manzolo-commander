@@ -39,6 +39,7 @@ test_defaults (void)
   settings_set_defaults (&s);
   g_assert_false (s.show_hidden);
   g_assert_false (s.dark_theme);
+  g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_cmpint (s.width, ==, 1100);
   g_assert_cmpint (s.height, ==, 650);
   g_assert_null (s.left);
@@ -56,6 +57,7 @@ test_round_trip (void)
   settings_set_defaults (&saved);
   saved.show_hidden = TRUE;
   saved.dark_theme = TRUE;
+  saved.manzolo_icons = TRUE;
   saved.width = 1400;
   saved.height = 900;
   saved.left = g_strdup ("file:///tmp");
@@ -68,6 +70,7 @@ test_round_trip (void)
   settings_load_from (&loaded, path);
   g_assert_true (loaded.show_hidden);
   g_assert_true (loaded.dark_theme);
+  g_assert_true (loaded.manzolo_icons);
   g_assert_cmpint (loaded.width, ==, 1400);
   g_assert_cmpint (loaded.height, ==, 900);
   g_assert_cmpstr (loaded.left, ==, "file:///tmp");

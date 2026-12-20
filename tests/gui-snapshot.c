@@ -518,6 +518,39 @@ tooltip_of (const gchar *action)
   return NULL;
 }
 
+static gchar *desktop_icons;   /* the icon theme the program found */
+
+static gchar *
+icon_theme_name (void)
+{
+  gchar *name = NULL;
+
+  g_object_get (gtk_settings_get_default (), "gtk-icon-theme-name", &name,
+                NULL);
+  return name;
+}
+
+static gboolean
+app_action_enabled (const gchar *name)
+{
+  return g_action_group_get_action_enabled (G_ACTION_GROUP (app), name);
+}
+
+/* An icon theme with no icons of its own, where the program looks. */
+static void
+fake_icon_theme (const gchar *name)
+{
+  gchar *dir = g_build_filename (g_get_user_data_dir (), "icons", name, NULL);
+  gchar *index = g_build_filename (dir, "index.theme", NULL);
+
+  g_mkdir_with_parents (dir, 0700);
+  CHECK (g_file_set_contents (index,
+                              "[Icon Theme]\nName=Test\nInherits=Adwaita\n"
+                              "Directories=\n", -1, NULL));
+  g_free (index);
+  g_free (dir);
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -536,6 +569,26 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      /* The desktop's icons; Manzolo is not installed here, so it is not
+       * offered, and asking for it changes nothing. */
+      {
+        gchar *icons = icon_theme_name ();
+
+        CHECK (!app_action_enabled ("manzolo-icons"));
+        g_action_group_change_action_state (G_ACTION_GROUP (app),
+                                            "manzolo-icons",
+                                            g_variant_new_boolean (TRUE));
+        CHECK (g_strcmp0 (icon_theme_name (), icons) == 0);
+        g_action_group_change_action_state (G_ACTION_GROUP (app),
+                                            "manzolo-icons",
+                                            g_variant_new_boolean (FALSE));
+        g_free (icons);
+        desktop_icons = icon_theme_name ();
+        /* Installed now: Manzolo becomes a choice, from the next change of
+         * look (step 12). */
+        fake_icon_theme ("Manzolo");
+        fake_icon_theme ("Manzolo-Dark");
+      }
       /* Icons no standard theme has come with the program: never the
        * "missing" sign, with or without the Manzolo theme. */
       {
@@ -677,6 +730,43 @@ next_step (gpointer user_data)
 
         CHECK (captured != NULL && strstr (captured, sum) != NULL);
         g_free (sum);
+      }
+      g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                          g_variant_new_boolean (TRUE));
+      /* Manzolo installed: offered, the dark set with the dark theme, the
+       * light one without, and back to the desktop's when unticked. */
+      CHECK (app_action_enabled ("manzolo-icons"));
+      {
+        gchar *icons = icon_theme_name ();
+
+        CHECK (g_strcmp0 (icons, desktop_icons) == 0);   /* not by itself */
+        g_free (icons);
+      }
+      g_action_group_change_action_state (G_ACTION_GROUP (app),
+                                          "manzolo-icons",
+                                          g_variant_new_boolean (TRUE));
+      {
+        gchar *icons = icon_theme_name ();
+
+        CHECK (g_strcmp0 (icons, "Manzolo-Dark") == 0);
+        g_free (icons);
+      }
+      g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                          g_variant_new_boolean (FALSE));
+      {
+        gchar *icons = icon_theme_name ();
+
+        CHECK (g_strcmp0 (icons, "Manzolo") == 0);
+        g_free (icons);
+      }
+      g_action_group_change_action_state (G_ACTION_GROUP (app),
+                                          "manzolo-icons",
+                                          g_variant_new_boolean (FALSE));
+      {
+        gchar *icons = icon_theme_name ();
+
+        CHECK (g_strcmp0 (icons, desktop_icons) == 0);
+        g_free (icons);
       }
       g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
                                           g_variant_new_boolean (TRUE));

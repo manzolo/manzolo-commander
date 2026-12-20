@@ -26,6 +26,7 @@ settings_set_defaults (Settings *s)
   s->show_hidden = FALSE;
   s->dark_theme = FALSE;
   s->preview = FALSE;
+  s->manzolo_icons = FALSE;
   s->width = 1100;
   s->height = 650;
   s->left = NULL;
@@ -107,6 +108,8 @@ settings_load_from (Settings *s, const gchar *path)
       s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
                                     s->dark_theme);
       s->preview = read_boolean (kf, GROUP_VIEW, "preview", s->preview);
+      s->manzolo_icons = read_boolean (kf, GROUP_VIEW, "manzolo-icons",
+                                       s->manzolo_icons);
       s->width = read_integer (kf, GROUP_WINDOW, "width", s->width,
                                500, 10000);
       s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
@@ -128,6 +131,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "show-hidden", s->show_hidden);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
   g_key_file_set_boolean (kf, GROUP_VIEW, "preview", s->preview);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
   g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
   if (s->left != NULL)

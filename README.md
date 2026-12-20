@@ -27,8 +27,9 @@ system work and are tested. What is not there yet is listed under
   the first page of a PDF by the `pdf-preview` plugin; anything else gets a
   card with its icon, kind, size and date. Tab swaps the sides. Plugins can
   add previewers for other kinds of file
-- With the [Manzolo icon theme](../manzolo-icons) installed the program uses
-  its icons, the dark variant with a dark interface
+- The desktop's icons; *View › Manzolo Icons* switches to the [Manzolo
+  icon theme](../manzolo-icons), the dark variant with a dark interface:
+  offered when that theme is installed
 - Copy, move, delete, rename, new folder, new file. Copy, move and delete
   run in a worker thread, with a dialog to stop them if they take long
 - Copy and move ask once what to do with what is already there: folders of
