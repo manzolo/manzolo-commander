@@ -1,4 +1,6 @@
 /* preview.c - the preview pane. See preview.h. */
+#include <glib/gstdio.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "plugin.h"
@@ -68,6 +70,45 @@ image_create (const McEntry *entry, const gchar *content_type, gint width,
   return image;
 }
 
+gboolean
+mc_preview_looks_like_text (const guchar *data, gsize length)
+{
+  gsize i, odd = 0;
+
+  for (i = 0; i < length; i++)
+    {
+      guchar c = data[i];
+
+      if (c == 0)
+        return FALSE;
+      if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f' &&
+           c != '\v' && c != 0x1b) ||
+          c == 0x7f)
+        odd++;
+    }
+  /* One in a hundred at most. */
+  return odd * 100 <= length;
+}
+
+/* A file whose name says nothing (.profile, .bashrc, fstab, LICENSE): its
+ * first bytes do. */
+static gboolean
+sniffed_as_text (const gchar *path)
+{
+  guchar   data[MC_PREVIEW_SNIFF_BYTES];
+  gsize    n = 0;
+  gboolean text = FALSE;
+  FILE    *f = g_fopen (path, "rb");
+
+  if (f == NULL)
+    return FALSE;
+  n = fread (data, 1, sizeof data, f);
+  fclose (f);
+  if (n > 0)
+    text = mc_preview_looks_like_text (data, n);
+  return text;
+}
+
 static gboolean
 text_applies (const McEntry *entry, const gchar *content_type,
               gpointer user_data)
@@ -75,10 +116,13 @@ text_applies (const McEntry *entry, const gchar *content_type,
   gchar   *path;
   gboolean ok;
 
-  if (!g_content_type_is_a (content_type, "text/plain"))
-    return FALSE;
   path = local_path (entry);
-  ok = path != NULL;
+  if (path == NULL || entry->is_dir)
+    ok = FALSE;
+  else if (g_content_type_is_a (content_type, "text/plain"))
+    ok = TRUE;
+  else
+    ok = g_content_type_is_unknown (content_type) && sniffed_as_text (path);
   g_free (path);
   return ok;
 }

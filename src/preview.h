@@ -33,4 +33,12 @@ void mc_preview_register_builtin (void);
 /* The largest image the image previewer opens. */
 #define MC_PREVIEW_IMAGE_BYTES (64 * 1024 * 1024)
 
+/* How much of a file of unknown kind is read to tell whether it is text. */
+#define MC_PREVIEW_SNIFF_BYTES 4096
+
+/* Whether these first bytes of a file look like text: no zero byte, and
+ * hardly any control character but tabs, line breaks, form feeds and
+ * escapes. UTF-8 is not required: an old Latin-1 file is text too. */
+gboolean mc_preview_looks_like_text (const guchar *data, gsize length);
+
 #endif

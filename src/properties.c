@@ -1,6 +1,8 @@
 /* properties.c - the Properties window. See properties.h. */
 #include "properties.h"
 
+#include "checksums.h"
+
 static void
 row_free (gpointer data)
 {
@@ -200,6 +202,280 @@ on_destroy (GtkWidget *dialog, gpointer user_data)
   counting_release (counting);
 }
 
+/* ---- checksums ---------------------------------------------------------- */
+
+/* The checksums part of the window, shared with the reading, which may end
+ * after the window is gone. */
+typedef struct {
+  GtkWidget    *dialog;        /* NULL once the window is gone */
+  GtkWidget    *calculate, *progress, *values_box, *status;
+  GtkWidget    *values[MC_N_CHECKSUMS], *copies[MC_N_CHECKSUMS];
+  GtkWidget    *compare, *verdict;
+  gchar        *uri;
+  guint64       total;
+  gchar       **sums;          /* once read */
+  GCancellable *cancellable;
+  gint          permille;      /* written by the reading thread */
+  guint         tick;
+  gint          owners;
+} Sums;
+
+static void
+sums_release (Sums *sums)
+{
+  if (--sums->owners > 0)
+    return;
+  g_clear_object (&sums->cancellable);
+  g_strfreev (sums->sums);
+  g_free (sums->uri);
+  g_free (sums);
+}
+
+/* What the pasted checksum is, said under the box. */
+static void
+show_verdict (Sums *sums)
+{
+  const gchar *pasted = gtk_entry_get_text (GTK_ENTRY (sums->compare));
+  gchar       *trimmed = g_strstrip (g_strdup (pasted));
+  gchar       *text;
+  gint         found;
+
+  if (*trimmed == '\0')
+    text = g_strdup ("");
+  else if (sums->sums == NULL)
+    text = g_strdup ("Calculate the checksums to compare.");
+  else if ((found = mc_checksum_match (trimmed, sums->sums)) >= 0)
+    text = g_strdup_printf ("\u2714 Same file: the %s matches.",
+                            mc_checksum_names[found]);
+  else
+    text = g_strdup ("\u2716 Matches none of the four: not the same "
+                     "file, or a checksum of another kind.");
+  gtk_label_set_text (GTK_LABEL (sums->verdict), text);
+  g_free (text);
+  g_free (trimmed);
+}
+
+static void
+on_compare_changed (GtkEditable *editable, gpointer user_data)
+{
+  show_verdict (user_data);
+}
+
+static gboolean
+on_sums_tick (gpointer user_data)
+{
+  Sums *sums = user_data;
+
+  gtk_progress_bar_set_fraction (
+      GTK_PROGRESS_BAR (sums->progress),
+      g_atomic_int_get (&sums->permille) / 1000.0);
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+on_sums_read (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  Sums   *sums = user_data;
+  GError *error = NULL;
+  gchar **values = mc_checksums_finish (result, &error);
+  gint    i;
+
+  if (sums->tick != 0)
+    {
+      g_source_remove (sums->tick);
+      sums->tick = 0;
+    }
+  if (sums->dialog != NULL)
+    {
+      gtk_widget_hide (sums->progress);
+      if (values != NULL)
+        {
+          sums->sums = values;
+          values = NULL;
+          for (i = 0; i < MC_N_CHECKSUMS; i++)
+            {
+              gtk_label_set_text (GTK_LABEL (sums->values[i]), sums->sums[i]);
+              gtk_widget_set_sensitive (sums->copies[i], TRUE);
+            }
+          gtk_widget_hide (sums->calculate);
+          show_verdict (sums);
+        }
+      else
+        {
+          gtk_label_set_text (GTK_LABEL (sums->status), error->message);
+          gtk_widget_show (sums->status);
+          gtk_widget_set_sensitive (sums->calculate, TRUE);
+        }
+    }
+  g_strfreev (values);
+  g_clear_error (&error);
+  sums_release (sums);
+}
+
+static void
+on_calculate (GtkButton *button, gpointer user_data)
+{
+  Sums *sums = user_data;
+
+  gtk_widget_set_sensitive (sums->calculate, FALSE);
+  gtk_widget_hide (sums->status);
+  g_atomic_int_set (&sums->permille, 0);
+  gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (sums->progress), 0);
+  gtk_widget_show (sums->progress);
+  sums->tick = g_timeout_add (100, on_sums_tick, sums);
+  sums->owners++;
+  mc_checksums_async (sums->uri, sums->total, &sums->permille,
+                      sums->cancellable, on_sums_read, sums);
+}
+
+static void
+on_copy (GtkButton *button, gpointer user_data)
+{
+  Sums *sums = user_data;
+  gint  i = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "which"));
+  gchar *said;
+
+  if (sums->sums == NULL)
+    return;
+  gtk_clipboard_set_text (
+      gtk_widget_get_clipboard (GTK_WIDGET (button), GDK_SELECTION_CLIPBOARD),
+      sums->sums[i], -1);
+  said = g_strdup_printf ("%s copied.", mc_checksum_names[i]);
+  gtk_label_set_text (GTK_LABEL (sums->status), said);
+  gtk_widget_show (sums->status);
+  g_free (said);
+}
+
+static void
+on_sums_destroy (GtkWidget *dialog, gpointer user_data)
+{
+  Sums *sums = user_data;
+
+  sums->dialog = NULL;
+  if (sums->tick != 0)
+    {
+      g_source_remove (sums->tick);
+      sums->tick = 0;
+    }
+  g_cancellable_cancel (sums->cancellable);
+  sums_release (sums);
+}
+
+static GtkWidget *
+dim (const gchar *text)
+{
+  GtkWidget *label = gtk_label_new (text);
+
+  gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                               "dim-label");
+  gtk_label_set_xalign (GTK_LABEL (label), 0);
+  return label;
+}
+
+/* The Checksums part, for a file: nothing is read until asked. */
+static GtkWidget *
+checksums_part (GtkWidget *dialog, const McEntry *entry)
+{
+  Sums      *sums = g_new0 (Sums, 1);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  GtkWidget *grid = gtk_grid_new ();
+  GtkWidget *compare_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gint       i;
+
+  sums->dialog = dialog;
+  sums->uri = g_strdup (entry->uri);
+  sums->total = entry->size;
+  sums->cancellable = g_cancellable_new ();
+  sums->owners = 1;
+  g_signal_connect (dialog, "destroy", G_CALLBACK (on_sums_destroy), sums);
+
+  g_object_set (box, "margin", 18, "margin-top", 0, NULL);
+  sums->calculate = gtk_button_new_with_mnemonic (
+      "C_alculate MD5, SHA-1, SHA-256, SHA-512");
+  gtk_widget_set_name (sums->calculate, "checksums-calculate");
+  g_signal_connect (sums->calculate, "clicked", G_CALLBACK (on_calculate),
+                    sums);
+  gtk_box_pack_start (GTK_BOX (head), sums->calculate, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), head, FALSE, FALSE, 0);
+
+  sums->progress = gtk_progress_bar_new ();
+  gtk_widget_set_name (sums->progress, "checksums-progress");
+  gtk_widget_set_no_show_all (sums->progress, TRUE);
+  gtk_box_pack_start (GTK_BOX (box), sums->progress, FALSE, FALSE, 0);
+
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 4);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 10);
+  for (i = 0; i < MC_N_CHECKSUMS; i++)
+    {
+      GtkWidget *name = dim (mc_checksum_names[i]);
+      GtkWidget *value = gtk_label_new (NULL);
+      GtkWidget *copy = gtk_button_new_from_icon_name ("edit-copy-symbolic",
+                                                       GTK_ICON_SIZE_BUTTON);
+      gchar     *id = g_ascii_strdown (mc_checksum_names[i], -1);
+      gchar     *widget_name = g_strdup_printf ("checksum-%s", id);
+      gchar     *tip = g_strdup_printf ("Copy the %s", mc_checksum_names[i]);
+
+      gtk_widget_set_halign (name, GTK_ALIGN_END);
+      gtk_widget_set_valign (name, GTK_ALIGN_START);
+      gtk_label_set_selectable (GTK_LABEL (value), TRUE);
+      gtk_label_set_line_wrap (GTK_LABEL (value), TRUE);
+      gtk_label_set_line_wrap_mode (GTK_LABEL (value), PANGO_WRAP_CHAR);
+      gtk_label_set_width_chars (GTK_LABEL (value), 64);
+      gtk_label_set_max_width_chars (GTK_LABEL (value), 64);
+      gtk_label_set_xalign (GTK_LABEL (value), 0);
+      gtk_widget_set_hexpand (value, TRUE);
+      gtk_style_context_add_class (gtk_widget_get_style_context (value),
+                                   "monospace");
+      gtk_widget_set_can_focus (value, FALSE);
+      gtk_widget_set_name (value, widget_name);
+      sums->values[i] = value;
+      sums->copies[i] = copy;
+      gtk_widget_set_sensitive (copy, FALSE);
+      gtk_widget_set_valign (copy, GTK_ALIGN_START);
+      gtk_widget_set_tooltip_text (copy, tip);
+      gtk_button_set_relief (GTK_BUTTON (copy), GTK_RELIEF_NONE);
+      g_object_set_data (G_OBJECT (copy), "which", GINT_TO_POINTER (i));
+      g_free (widget_name);
+      widget_name = g_strdup_printf ("copy-%s", id);
+      gtk_widget_set_name (copy, widget_name);
+      g_signal_connect (copy, "clicked", G_CALLBACK (on_copy), sums);
+      gtk_grid_attach (GTK_GRID (grid), name, 0, i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), value, 1, i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), copy, 2, i, 1, 1);
+      g_free (tip);
+      g_free (widget_name);
+      g_free (id);
+    }
+  /* Empty until read, but there: the window does not change size. */
+  sums->values_box = grid;
+  gtk_box_pack_start (GTK_BOX (box), grid, FALSE, FALSE, 0);
+
+  sums->status = dim ("");
+  gtk_widget_set_name (sums->status, "checksums-status");
+  gtk_widget_set_no_show_all (sums->status, TRUE);
+  gtk_box_pack_start (GTK_BOX (box), sums->status, FALSE, FALSE, 0);
+
+  gtk_box_pack_start (GTK_BOX (compare_row), dim ("Compare with"), FALSE,
+                      FALSE, 0);
+  sums->compare = gtk_entry_new ();
+  gtk_widget_set_name (sums->compare, "checksums-compare");
+  gtk_entry_set_placeholder_text (GTK_ENTRY (sums->compare),
+                                  "paste the checksum the site gives");
+  gtk_widget_set_hexpand (sums->compare, TRUE);
+  g_signal_connect (sums->compare, "changed",
+                    G_CALLBACK (on_compare_changed), sums);
+  gtk_box_pack_start (GTK_BOX (compare_row), sums->compare, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), compare_row, FALSE, FALSE, 0);
+  sums->verdict = gtk_label_new (NULL);
+  gtk_label_set_xalign (GTK_LABEL (sums->verdict), 0);
+  gtk_label_set_line_wrap (GTK_LABEL (sums->verdict), TRUE);
+  gtk_label_set_width_chars (GTK_LABEL (sums->verdict), 50);
+  gtk_widget_set_name (sums->verdict, "checksums-verdict");
+  gtk_box_pack_start (GTK_BOX (box), sums->verdict, FALSE, FALSE, 0);
+  return box;
+}
+
 /* What GIO knows of the entry, or NULL where GIO does not serve it. */
 static GFileInfo *
 query (const McEntry *entry)
@@ -277,9 +553,28 @@ mc_properties_show (GtkWindow *parent, const McEntry *entry,
       g_free (widget_name);
     }
 
-  gtk_container_add (
-      GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),
-      grid);
+  /* A file, or a link to one (what is read is what it points to): its
+   * checksums on a tab of their own, or the window would not fit. */
+  if (!entry->is_dir && mc_vfs_for_uri (entry->uri)->open_read != NULL)
+    {
+      GtkWidget *pages = gtk_notebook_new ();
+      GtkWidget *sums = checksums_part (dialog, entry);
+
+      gtk_widget_set_name (pages, "properties-pages");
+      g_object_set (sums, "margin-top", 18, NULL);
+      gtk_notebook_append_page (GTK_NOTEBOOK (pages), grid,
+                                gtk_label_new_with_mnemonic ("_General"));
+      gtk_notebook_append_page (GTK_NOTEBOOK (pages), sums,
+                                gtk_label_new_with_mnemonic ("C_hecksums"));
+      g_object_set (pages, "margin", 8, NULL);
+      gtk_container_add (
+          GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),
+          pages);
+    }
+  else
+    gtk_container_add (
+        GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),
+        grid);
 
   if (entry->is_dir && !entry->is_symlink && size_label != NULL)
     {

@@ -1377,6 +1377,208 @@ forget_measures (void)
 
 /* measure/ holds tree/a (100 bytes), tree/sub/b (50), tree2/c (3) and
  * plain.txt (7). */
+/* A widget of the Properties window by its name. */
+static GtkWidget *
+named (GtkWidget *dialog, const gchar *name)
+{
+  return dialog != NULL ? find_widget (dialog, is_named, (gpointer) name)
+                        : NULL;
+}
+
+static const gchar *
+label_of (GtkWidget *dialog, const gchar *name)
+{
+  GtkWidget *label = named (dialog, name);
+
+  return label != NULL ? gtk_label_get_text (GTK_LABEL (label)) : NULL;
+}
+
+static gboolean
+wait_for_label (GtkWidget *dialog, const gchar *name, const gchar *value)
+{
+  gint i;
+
+  for (i = 0; i < 100; i++)
+    {
+      if (g_strcmp0 (label_of (dialog, name), value) == 0)
+        return TRUE;
+      wait_ms (50);
+    }
+  g_printerr ("%s: \"%s\", expected \"%s\"\n", name,
+              label_of (dialog, name), value);
+  return FALSE;
+}
+
+/* Whether this program holds the file open: its descriptors, in /proc. */
+static gboolean
+file_is_open (const gchar *path)
+{
+  GDir        *fds = g_dir_open ("/proc/self/fd", 0, NULL);
+  const gchar *fd;
+  gboolean     open = FALSE;
+
+  if (fds == NULL)
+    return FALSE;
+  while (!open && (fd = g_dir_read_name (fds)) != NULL)
+    {
+      gchar *link = g_build_filename ("/proc/self/fd", fd, NULL);
+      gchar *target = g_file_read_link (link, NULL);
+
+      open = g_strcmp0 (target, path) == 0;
+      g_free (target);
+      g_free (link);
+    }
+  g_dir_close (fds);
+  return open;
+}
+
+/* Checksums in Properties: asked for, the values coreutils gives,
+ * copied, compared with what is pasted; none for a folder. */
+static void
+test_checksums (void)
+{
+  static const gchar *const known[][2] = {
+    { "checksum-md5", "900150983cd24fb0d6963f7d28e17f72" },
+    { "checksum-sha-1", "a9993e364706816aba3e25717850c26c9cd0d89d" },
+    { "checksum-sha-256", "ba7816bf8f01cfea414140de5dae2223"
+                          "b00361a396177a9cb410ff61f20015ad" },
+    { "checksum-sha-512", "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea2"
+                          "0a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd"
+                          "454d4423643ce80e2a9ac94fa54ca49f" },
+  };
+  gchar     *uri = uri_of ("sums");
+  gchar     *path, *upper, *copied;
+  GtkWidget *dialog, *calculate, *compare;
+  gint       least = 0, natural = 0;
+  gsize      i;
+
+  g_mkdir_with_parents (path_of ("sums/folder"), 0755);
+  write_file ("sums/abc.txt", "abc");
+  /* 256 MB of nothing, taking no room: seconds of reading. */
+  path = path_of ("sums/big.bin");
+  {
+    FILE *f = fopen (path, "wb");
+
+    CHECK (f != NULL && ftruncate (fileno (f), 256 * 1024 * 1024) == 0);
+    if (f != NULL)
+      fclose (f);
+  }
+  mc_panel_set_location (panel (0), uri);
+  mc_panel_grab_focus (panel (0));
+
+  /* A folder: nothing to read. */
+  mc_panel_select_name (panel (0), "folder");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  CHECK (dialog != NULL && named (dialog, "checksums-calculate") == NULL);
+  if (dialog != NULL)
+    gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+
+  mc_panel_select_name (panel (0), "abc.txt");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  calculate = named (dialog, "checksums-calculate");
+  compare = named (dialog, "checksums-compare");
+  CHECK (calculate != NULL && compare != NULL);
+  if (calculate == NULL || compare == NULL)
+    {
+      if (dialog != NULL)
+        gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+      g_free (path);
+      g_free (uri);
+      return;
+    }
+  /* On a tab of their own; nothing read until asked. */
+  CHECK (!gtk_widget_get_mapped (calculate));
+  gtk_notebook_set_current_page (
+      GTK_NOTEBOOK (named (dialog, "properties-pages")), 1);
+  CHECK (gtk_widget_get_mapped (calculate));
+  CHECK (g_strcmp0 (label_of (dialog, "checksum-sha-256"), "") == 0);
+  CHECK (!gtk_widget_get_sensitive (named (dialog, "copy-sha-256")));
+  gtk_widget_get_preferred_width (dialog, NULL, &natural);
+  least = natural;
+  gtk_entry_set_text (GTK_ENTRY (compare), known[2][1]);
+  CHECK (wait_for_label (dialog, "checksums-verdict",
+                         "Calculate the checksums to compare."));
+
+  gtk_button_clicked (GTK_BUTTON (calculate));
+  for (i = 0; i < G_N_ELEMENTS (known); i++)
+    CHECK (wait_for_label (dialog, known[i][0], known[i][1]));
+  CHECK (gtk_widget_get_sensitive (named (dialog, "copy-sha-256")));
+  CHECK (!gtk_widget_get_visible (calculate));
+  /* As wide as before: nothing jumps when the values arrive. */
+  gtk_widget_get_preferred_width (dialog, NULL, &natural);
+  CHECK (natural == least);
+  CHECK (!gtk_widget_get_visible (named (dialog, "checksums-progress")));
+  /* What was pasted before is compared as soon as they are there. */
+  CHECK (wait_for_label (dialog, "checksums-verdict",
+                         "\u2714 Same file: the SHA-256 matches."));
+
+  /* Copied as they are, with a word to say so. */
+  gtk_button_clicked (GTK_BUTTON (named (dialog, "copy-sha-256")));
+  copied = gtk_clipboard_wait_for_text (
+      gtk_widget_get_clipboard (dialog, GDK_SELECTION_CLIPBOARD));
+  CHECK (g_strcmp0 (copied, known[2][1]) == 0);
+  g_free (copied);
+  CHECK (g_strcmp0 (label_of (dialog, "checksums-status"),
+                    "SHA-256 copied.") == 0);
+  gtk_button_clicked (GTK_BUTTON (named (dialog, "copy-md5")));
+  copied = gtk_clipboard_wait_for_text (
+      gtk_widget_get_clipboard (dialog, GDK_SELECTION_CLIPBOARD));
+  CHECK (g_strcmp0 (copied, known[0][1]) == 0);
+  g_free (copied);
+
+  /* Pasted in capitals, or as sha512sum writes a line: still the same. */
+  upper = g_ascii_strup (known[1][1], -1);
+  gtk_entry_set_text (GTK_ENTRY (compare), upper);
+  CHECK (g_strcmp0 (label_of (dialog, "checksums-verdict"),
+                    "\u2714 Same file: the SHA-1 matches.") == 0);
+  g_free (upper);
+  upper = g_strdup_printf ("%s  abc.txt", known[3][1]);
+  gtk_entry_set_text (GTK_ENTRY (compare), upper);
+  CHECK (g_strcmp0 (label_of (dialog, "checksums-verdict"),
+                    "\u2714 Same file: the SHA-512 matches.") == 0);
+  upper[0] = upper[0] == 'd' ? 'e' : 'd';
+  gtk_entry_set_text (GTK_ENTRY (compare), upper);
+  CHECK (g_str_has_prefix (label_of (dialog, "checksums-verdict"),
+                           "\u2716 Matches none"));
+  g_free (upper);
+  gtk_entry_set_text (GTK_ENTRY (compare), "");
+  CHECK (g_strcmp0 (label_of (dialog, "checksums-verdict"), "") == 0);
+
+  /* SHA-512 on two lines at most, the window not taller than a screen. */
+  gtk_widget_get_preferred_height (dialog, &least, &natural);
+  if (natural >= 700)
+    g_printerr ("Properties with checksums: %d pixels tall\n", natural);
+  CHECK (natural < 700);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+
+  /* A big file, the window closed while it is read: nothing breaks
+   * (fatal criticals), and the reading stops: the file is let go at once,
+   * not after the seconds the whole of it would take. */
+  mc_panel_select_name (panel (0), "big.bin");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  calculate = named (dialog, "checksums-calculate");
+  CHECK (calculate != NULL);
+  if (calculate != NULL)
+    {
+      gtk_button_clicked (GTK_BUTTON (calculate));
+      CHECK (gtk_widget_get_visible (named (dialog, "checksums-progress")));
+      CHECK (!gtk_widget_get_sensitive (calculate));
+      wait_ms (100);
+      CHECK (file_is_open (path));
+      gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+      wait_ms (300);
+      CHECK (!file_is_open (path));
+    }
+  g_free (path);
+  g_free (uri);
+}
+
 static void
 test_folder_tools (void)
 {
@@ -1618,6 +1820,55 @@ test_folder_tools (void)
                   gtk_adjustment_get_value (scroll));
     CHECK (g_str_equal (mc_panel_get_cursor_entry (panel (0))->name, "f150"));
     g_free (many);
+  }
+
+  /* Files whose name says nothing (as .profile, fstab, LICENSE): text if
+   * their first bytes are, Latin-1 included; the card if they are not. */
+  {
+    gchar *sniff = uri_of ("sniff");
+    gchar *path;
+    gint   k;
+
+    g_mkdir_with_parents (path_of ("sniff"), 0755);
+    write_file ("sniff/settings", "export PATH=$HOME/bin:$PATH\n");
+    path = path_of ("sniff/latin");
+    CHECK (g_file_set_contents (path, "caff\xe8 forte\n", -1, NULL));
+    g_free (path);
+    path = path_of ("sniff/blob");
+    CHECK (g_file_set_contents (path, "ELF\0\1\2\3", 7, NULL));
+    g_free (path);
+    mc_panel_set_location (panel (0), sniff);
+    mc_panel_grab_focus (panel (0));
+    set_preview (TRUE);
+    mc_panel_select_name (panel (0), "settings");
+    for (k = 0, path = NULL; k < 60; k++)
+      {
+        g_free (path);
+        wait_ms (50);
+        path = preview_text (1);
+        if (g_strcmp0 (path, "export PATH=$HOME/bin:$PATH\n") == 0)
+          break;
+      }
+    CHECK (g_strcmp0 (path, "export PATH=$HOME/bin:$PATH\n") == 0);
+    g_free (path);
+    mc_panel_select_name (panel (0), "latin");
+    for (k = 0, path = NULL; k < 60; k++)
+      {
+        g_free (path);
+        wait_ms (50);
+        path = preview_text (1);
+        if (path != NULL && g_str_has_prefix (path, "caff"))
+          break;
+      }
+    CHECK (path != NULL && g_str_has_suffix (path, " forte\n"));
+    g_free (path);
+    mc_panel_select_name (panel (0), "blob");
+    wait_ms (400);
+    path = preview_text (1);
+    CHECK (path == NULL);
+    g_free (path);
+    set_preview (FALSE);
+    g_free (sniff);
   }
   g_free (uri);
 }
@@ -2286,6 +2537,7 @@ next_step (gpointer user_data)
 
     case 26:    /* folder sizes, Properties, the refresh on coming back */
       test_folder_tools ();
+      test_checksums ();
       break;
 
     case 27:    /* Quit while compressing: the work stops, nothing is left

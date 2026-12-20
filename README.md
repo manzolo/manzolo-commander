@@ -65,7 +65,10 @@ deleted, renamed or compressed, and what failed.
   `~/.config/manzolo-commander/bookmarks.ini`; the first time there is one
   for home and each of the desktop's folders
 - A preview (F9): the other side shows the file under the cursor, a moment
-  after the cursor stops. Images and text are shown by the program itself;
+  after the cursor stops. Images and text are shown by the program itself,
+  text also when the name says nothing (`.profile`, `fstab`, `LICENSE`): the
+  first 4 KB are looked at, and without zero bytes or control characters
+  they are text, Latin-1 included;
   the first page of a PDF by the `pdf-preview` plugin; what an archive
   holds (zip, tar.gz and the other tars, 7z, rar, iso, deb...: how many
   files and folders, their size unpacked, the first 200 names) by
@@ -105,7 +108,12 @@ deleted, renamed or compressed, and what failed.
   (where the file system records it) and when its details changed,
   permissions as letters and as the number chmod takes, owner and group,
   and where a link points. A folder's contents are counted in the window;
-  on ".." it shows the folder itself
+  on ".." it shows the folder itself. For a file, the *Checksums* tab
+  calculates MD5, SHA-1, SHA-256 and SHA-512 in one reading, in the
+  background with a progress bar (closing the window stops it); each can be
+  selected or copied with its button, and a checksum pasted in *Compare
+  with* (in capitals too, or a whole line as `sha256sum` writes it) says
+  whether it matches and which one
 - Back to the window, the local folders shown are read again: what other
   programs added, changed or removed appears, with the cursor, the marks
   and the scroll where they were. Nothing moves if nothing changed.
@@ -327,6 +335,14 @@ Seven groups, none of which needs a display (Compress needs libarchive):
 - `test-compress`: archive contents and failure cleanup
 - `test-activity`: timestamps, chronological order, the 200-entry limit,
   session isolation and single-line handling of unusual filenames
+- `test-checksums`: the four checksums of known contents (empty, "abc",
+  3 MiB, more than one reading) against the values coreutils gives,
+  cancelling, a real file and a missing one, matching what is pasted
+- `test-preview`: telling text from the first bytes of a file
+- `test-dirsize`: a known tree with a loop, a link to a folder and a folder
+  that cannot be read
+- `test-properties`: the rows of the Properties window for known times,
+  permissions and links
 
 `tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the
 real application on a Broadway display (GTK's own, drawn in memory, so
@@ -352,6 +368,9 @@ src/app.c             the application: actions, menu bar, shortcuts, settings
 src/window.c          the window: the two panels, the commands, the jobs
 src/panel.c           a panel: path bar, list, marks, sorting
 src/preview.c         the preview pane, and the previewers of images and text
+src/checksums.c       MD5, SHA-1, SHA-256 and SHA-512 of a file, in one reading
+src/dirsize.c         what a folder holds, counted without following links
+src/properties.c      the Properties window
 src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move and delete, on any pair of providers
