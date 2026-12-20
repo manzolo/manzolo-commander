@@ -678,14 +678,17 @@ preview_box_pane (void)
   return preview != NULL ? mc_preview_get_widget (preview) : NULL;
 }
 
-/* Shift+F9, then the time it takes: a busy machine (the CI) can be
- * slower than a fixed wait. `on`: what the box should be after it. */
+/* What Shift+F9 does: the app.preview-box action (that Shift+F9 is its
+ * key is checked with has_accel). A key synthesized here reached the
+ * window only now and then on the CI runner; the action always does.
+ * Then the time it takes. `on`: what the box should be after it. */
 static void
 press_shift_f9 (gboolean on)
 {
   gint i;
 
-  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  mc_panel_grab_focus (panel (1));
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preview-box", NULL);
   for (i = 0; i < 60 && settings_get ()->preview_box != on; i++)
     wait_ms (50);
   wait_ms (250);
