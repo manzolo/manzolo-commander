@@ -28,7 +28,7 @@ system work and are tested. What is not there yet is listed under
   card with its icon, kind, size and date. Tab swaps the sides. Plugins can
   add previewers for other kinds of file
 - The desktop's icons; *View › Manzolo Icons* switches to the [Manzolo
-  icon theme](../manzolo-icons), the dark variant with a dark interface:
+  icon theme](https://github.com/manzolo/manzolo-icons), the dark variant with a dark interface:
   offered when that theme is installed
 - Copy, move, delete, rename, new folder, new file. Copy, move and delete
   run in a worker thread, with a dialog to stop them if they take long
@@ -60,7 +60,7 @@ system work and are tested. What is not there yet is listed under
   by the desktop's own dialog
 - Archives, also through GVfs: Enter on a zip, tar, tar.gz, tar.xz, 7z, rar
   or iso goes inside (read-only)
-- F4 opens the file in an editor, [manzolo-notepad](../manzolo-notepad/) by
+- F4 opens the file in an editor, [manzolo-notepad](https://github.com/manzolo/manzolo-notepad) by
   default
 - *Compress…* in the context menu (the `compress` plugin, built where
   libarchive is installed): the selection into a zip or a tar.gz next to
@@ -94,6 +94,20 @@ system work and are tested. What is not there yet is listed under
 
 In the copy and move dialog the destination can be edited: an existing
 folder receives the items; for a single item, anything else is its new name.
+
+## Download
+
+A Debian package for Debian 13, Ubuntu 26.04 and newer (amd64) comes with
+every [release](https://github.com/manzolo/manzolo-commander/releases/latest):
+
+```sh
+sudo apt install ./manzolo-commander_*_amd64.deb
+```
+
+Each one is built and tested by GitHub Actions
+(`.github/workflows/release.yml`): every test, the window test too, in a
+clean Debian 13, then the package installed and started on Debian 13 and
+Ubuntu 26.04.
 
 ## Build
 

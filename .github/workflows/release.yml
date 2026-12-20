@@ -1,0 +1,68 @@
+# Tests every change; a version tag (v1.2.3) also builds the Debian
+# package and puts it in a GitHub release.
+#
+# A release made before this file existed, or to be made again: Actions >
+# "Test and release" > Run workflow, with its tag.
+name: Test and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to release (v1.2.3); empty: only the tests'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Every test, the window test too
+        run: mkdir -p /out && sh packaging/ci-test.sh "$GITHUB_WORKSPACE"
+      - name: The window test's pictures, when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: /out/snapshots
+
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: The package, built in a clean Debian 13
+        run: packaging/build-deb.sh
+      - name: Installed and started on Debian 13 and Ubuntu 26.04
+        run: |
+          for image in debian:13 ubuntu:26.04; do
+            packaging/check-deb.sh dist/*.deb "$image"
+          done
+      - name: The release, with the package
+        run: |
+          deb=$(ls dist/*.deb)
+          notes="Debian package for Debian 13, Ubuntu 26.04 and newer (amd64).
+
+          Install it with: \`sudo apt install ./$(basename "$deb")\`"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$deb" --clobber
+          else
+            gh release create "$TAG" "$deb" --verify-tag \
+              --title "Manzolo Commander ${TAG#v}" --notes "$notes"
+          fi
