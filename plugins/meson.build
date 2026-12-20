@@ -125,3 +125,34 @@ if gstreamer.found()
     timeout: 120,
   )
 endif
+
+# Saved SSH folders, with sshfs where the GIO SFTP backend is missing.
+ssh_places_core = static_library('ssh-places-core',
+  'ssh-places/ssh-places-core.c',
+  dependencies: gtk,
+  pic: true,
+)
+ssh_places_plugin = shared_module('ssh-places',
+  'ssh-places/ssh-places.c',
+  include_directories: public_inc,
+  link_with: ssh_places_core,
+  dependencies: gtk,
+  name_prefix: '',
+  install: true,
+  install_dir: plugin_dir,
+)
+test('ssh-places',
+  executable('test-ssh-places', '..' / 'tests' / 'test-ssh-places.c',
+    include_directories: include_directories('ssh-places'),
+    link_with: ssh_places_core,
+    dependencies: gtk,
+  ),
+)
+test('ssh-places-dialog', find_program('..' / 'tests' / 'ssh-places.sh'),
+  args: executable('test-ssh-places-dialog', '..' / 'tests' / 'test-ssh-places-dialog.c',
+    dependencies: core_dep,
+  ),
+  env: ['MC_TEST_SSH_PLUGIN=' + meson.current_build_dir() / 'ssh-places.so'],
+  depends: ssh_places_plugin,
+  timeout: 60,
+)

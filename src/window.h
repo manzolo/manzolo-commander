@@ -20,6 +20,8 @@ void mc_window_refresh (GtkWidget *window);
 void mc_window_show_location (GtkWidget *window, gint side, const gchar *uri,
                               gboolean item, gboolean properties);
 
+gboolean mc_window_leave_location (GtkWidget *window, const gchar *uri);
+
 /* Where the bar's disks and places come from: GIO's volume monitor, or
  * (for the tests) a function that returns a GPtrArray of McDrive*.
  * NULL puts back the monitor. mc_window_refresh_drives() reads it again. */

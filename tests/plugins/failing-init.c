@@ -52,10 +52,17 @@ static const McPreviewer failing_previewer = {
   .create = failing_create,
 };
 
+static const McAction failing_menu = {
+  .id = "failing.menu",
+  .label = "Failed menu",
+  .activate = failing_activate,
+};
+
 MC_PLUGIN_DEFINE ("failing-init", "cannot start", "1.0")
 {
   host_api->register_vfs (&failing_vfs);
   host_api->register_action (&failing_action);
   host_api->register_previewer (&failing_previewer);
+  host_api->register_menu_action (&failing_menu);
   return FALSE;
 }

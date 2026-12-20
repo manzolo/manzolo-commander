@@ -13,6 +13,7 @@
 
 static GPtrArray *plugins;      /* McPlugin* */
 static GPtrArray *actions;      /* const McAction* */
+static GPtrArray *menu_actions; /* const McAction* */
 static GPtrArray *previewers;   /* const McPreviewer* */
 static void     (*refresh_func) (void);
 
@@ -23,6 +24,7 @@ ensure_lists (void)
     {
       plugins = g_ptr_array_new ();
       actions = g_ptr_array_new ();
+      menu_actions = g_ptr_array_new ();
       previewers = g_ptr_array_new ();
     }
 }
@@ -36,7 +38,7 @@ host_register_vfs (const McVfs *vfs)
 }
 
 static void
-host_register_action (const McAction *action)
+register_action (GPtrArray *list, const McAction *action)
 {
   g_return_if_fail (action != NULL && action->id != NULL &&
                     action->label != NULL && action->activate != NULL);
@@ -46,7 +48,33 @@ host_register_action (const McAction *action)
       g_warning ("action “%s” already registered: ignored", action->id);
       return;
     }
-  g_ptr_array_add (actions, (gpointer) action);
+  g_ptr_array_add (list, (gpointer) action);
+}
+
+static void
+host_register_action (const McAction *action)
+{
+  ensure_lists ();
+  register_action (actions, action);
+}
+
+static void
+host_register_menu_action (const McAction *action)
+{
+  ensure_lists ();
+  register_action (menu_actions, action);
+}
+
+static void
+host_open_location (GtkWindow *window, const gchar *uri)
+{
+  mc_window_show_location (GTK_WIDGET (window), -1, uri, FALSE, FALSE);
+}
+
+static gboolean
+host_leave_location (GtkWindow *window, const gchar *uri)
+{
+  return mc_window_leave_location (GTK_WIDGET (window), uri);
 }
 
 static void
@@ -104,6 +132,9 @@ static const McHostApi host_api = {
   host_refresh_panels,
   host_register_previewer,
   host_log_activity,
+  host_register_menu_action,
+  host_open_location,
+  host_leave_location,
 };
 
 /* ---- loading ------------------------------------------------------------ */
@@ -122,7 +153,8 @@ mc_plugin_load (const gchar *path, GError **error)
   McPluginInitFunc    init = NULL;
   gpointer            symbol = NULL;
   McPlugin           *plugin;
-  guint               i, n_actions, n_previewers, n_providers;
+  static McHostApi     legacy_host;
+  guint               i, n_actions, n_previewers, n_providers, n_menu;
 
   ensure_lists ();
 
@@ -150,7 +182,7 @@ mc_plugin_load (const gchar *path, GError **error)
 
   /* Checked before running any of its code: a plugin built against other
    * structs would read ours wrongly. */
-  if (info->api_version != MC_PLUGIN_API_VERSION)
+  if (info->api_version != MC_PLUGIN_API_VERSION && info->api_version != 3)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                    "%s: made for version %u of the plugin interface, "
@@ -174,16 +206,21 @@ mc_plugin_load (const gchar *path, GError **error)
         }
     }
 
+  n_menu = menu_actions->len;
   n_actions = actions->len;
   n_previewers = previewers->len;
   n_providers = mc_vfs_get_n_providers ();
-  if (!init (&host_api))
+  /* API 4 only appends host callbacks: API 3 keeps its exact prefix. */
+  legacy_host = host_api;
+  legacy_host.api_version = 3;
+  if (!init (info->api_version == 3 ? &legacy_host : &host_api))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
                    "%s: the plugin “%s” did not start", path, info->name);
       /* A plugin that did not start leaves nothing behind: what it
        * registered before giving up is taken back. The library itself is
        * not closed, in case it left something else pointing into it. */
+      g_ptr_array_set_size (menu_actions, n_menu);
       g_ptr_array_set_size (actions, n_actions);
       g_ptr_array_set_size (previewers, n_previewers);
       mc_vfs_forget_providers_after (n_providers);
@@ -296,7 +333,21 @@ mc_plugins_find_action (const gchar *id)
       if (g_str_equal (action->id, id))
         return action;
     }
+  for (i = 0; i < menu_actions->len; i++)
+    {
+      const McAction *action = menu_actions->pdata[i];
+
+      if (g_str_equal (action->id, id))
+        return action;
+    }
   return NULL;
+}
+
+const GPtrArray *
+mc_plugins_get_menu_actions (void)
+{
+  ensure_lists ();
+  return menu_actions;
 }
 
 void

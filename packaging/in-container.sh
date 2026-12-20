@@ -53,7 +53,7 @@ Architecture: $arch
 Maintainer: Manzolo <manzolo@libero.it>
 Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
 Depends: $depends
-Recommends: gvfs-backends, gvfs-fuse, manzolo-notepad, gstreamer1.0-gtk3,
+Recommends: sshfs, gvfs-backends, gvfs-fuse, manzolo-notepad, gstreamer1.0-gtk3,
  gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Section: utils
 Priority: optional

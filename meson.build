@@ -77,10 +77,14 @@ install_data('data' / app_id + '.svg',
 
 subdir('plugins')
 subdir('tests/plugins')
+legacy_plugin = shared_module('legacy-v3', 'tests/plugins/legacy-v3.c',
+  dependencies: gtk,
+  name_prefix: '',
+)
 
 # Every plugin built here: "meson test" builds only what the tests depend
 # on, and the tests count and use them all.
-optional_plugins = ([thumbnail_preview_plugin] +
+optional_plugins = ([thumbnail_preview_plugin, ssh_places_plugin] +
   (libarchive.found() ? [compress_plugin, archive_preview_plugin] : []) +
   (poppler.found() ? [pdf_preview_plugin] : []) +
   (gstreamer.found() ? [media_preview_plugin] : []))
@@ -88,6 +92,7 @@ optional_plugins = ([thumbnail_preview_plugin] +
 # None of the tests needs a display.
 test_env = environment()
 test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
+test_env.set('MC_TEST_LEGACY_PLUGIN', meson.current_build_dir() / 'legacy-v3.so')
 test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
 
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity',
@@ -98,7 +103,7 @@ foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activit
       dependencies: core_dep,
     ),
     env: test_env,
-    depends: [example_plugin, broken_plugins] + optional_plugins,
+    depends: [example_plugin, broken_plugins, legacy_plugin] + optional_plugins,
   )
 endforeach
 

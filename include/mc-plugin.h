@@ -25,8 +25,8 @@
 G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
- * version is refused when it is loaded. */
-#define MC_PLUGIN_API_VERSION 3
+ * version is refused unless its structs are still compatible. */
+#define MC_PLUGIN_API_VERSION 4
 
 /* ---- entries ------------------------------------------------------------ */
 
@@ -170,6 +170,16 @@ typedef struct {
 
   /* One completed result or failure, on the main thread. In memory only. */
   void (*log_activity) (GtkWindow *parent, const gchar *message);
+
+  /* API 4: a command in Go, independent of the selected files. Registered
+   * during init; uses McAction and the same lifetime rules as context actions. */
+  void (*register_menu_action) (const McAction *action);
+
+  /* Main thread only, for the window supplied to activate(). */
+  void (*open_location) (GtkWindow *window, const gchar *uri);
+  /* Moves both panels out of this location and its children before unmount.
+   * FALSE if a file operation is running or a panel cannot leave; do not unmount. */
+  gboolean (*leave_location) (GtkWindow *window, const gchar *uri);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

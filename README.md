@@ -169,6 +169,16 @@ deleted, renamed or compressed, and what failed.
 - Hidden files on request, dark theme, the folders of last time. The theme
   is the program's own choice: with the dark theme off it is light even on
   a dark desktop (the light twin of the desktop's theme, or Adwaita)
+- *Go › SSH Places…* connects to an SSH folder by host, port, user and remote
+  folder. Save keeps named connections in `~/.config/manzolo-commander/ssh-places.ini`
+  (or under `$XDG_CONFIG_HOME`), without passwords. It uses GVfs SFTP when
+  available and falls back to `sshfs`, mounted under
+  `$XDG_RUNTIME_DIR/manzolo-commander/ssh/<name>`. Disconnect moves both panels
+  out before unmounting. Keys and the SSH agent are tried first; GVfs or an
+  SSH askpass helper handles any password. For sshfs password prompts, install
+  an askpass helper and set `SSH_ASKPASS` to its executable, or provide
+  `ssh-askpass` in `PATH`. Connections stay mounted when the dialog or app closes;
+  use Disconnect to unmount them. Removing a saved connection does not unmount it
 - Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
   is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
   or `dav://host/` in the path bar. The password, if one is needed, is asked
@@ -250,7 +260,8 @@ The `Makefile` wraps the same commands: `make build`, `make run`,
 
 At run time, network locations and archives need GVfs and its backends
 (`gvfs-backends` on Debian and Ubuntu, `gvfs-smb`, `gvfs-mtp`... elsewhere).
-Without them the program works on local files only.
+Without them, SSH Places can still open SSH folders when `sshfs` is installed.
+Other network protocols still need their GVfs backends.
 
 ## Plugins
 
@@ -318,7 +329,12 @@ model, but not installed: the checksums are in *Properties*.
 
 - A `McAction`: an entry of the context menu, with an optional `applies` that
   decides for which selections it is shown. External viewers and editors are
-  actions that start a program.
+  actions that start a program. API 4 also accepts a `McAction` through
+  `register_menu_action` for a command under Go, independent of the selection.
+  `open_location(window, uri)` opens a folder in the active panel;
+  `leave_location(window, uri)` moves both panels out before unmounting and
+  refuses while a file operation is running. These callbacks run on the main
+  thread. The SSH Places plugin uses them without adding another VFS provider.
 - A `McVfs`: a provider of locations named by URI. It lists a folder, opens
   files for reading and, if it can, for writing. A provider without
   `open_write` is read-only, and the program refuses to write to it. With
@@ -337,11 +353,12 @@ model, but not installed: the checksums are in *Properties*.
 
 - What a plugin registers must stay valid until the program ends: use
   static data. A loaded plugin is never unloaded.
-- A plugin built for another `MC_PLUGIN_API_VERSION` is refused before any of
-  its code runs. A second plugin with the same name is also refused.
-  The current API is version 3: rebuild external plugins
-  against `include/mc-plugin.h`. Its new `log_activity(parent, message)` host
-  callback records a result on the main thread, after work finishes or fails.
+- The current `MC_PLUGIN_API_VERSION` is 4. It only appends three host
+  callbacks, so API 3 binaries still load with their original host layout
+  and version. Other API versions are refused before their code runs.
+  Existing plugins also build unchanged against `include/mc-plugin.h`.
+  A second plugin with the same name is refused. API 3's
+  `log_activity(parent, message)` callback remains available.
 - The functions of a `McVfs` may be called from a worker thread, and must
   report failures through their `GError`.
 - `open_write`, `copy_file` and `move` take an `overwrite` flag, and without
@@ -372,6 +389,12 @@ Seven groups, none of which needs a display (Compress needs libarchive):
   saved toggle
 - `test-bookmarks`: bookmark storage and ordering
 - `test-compress`: archive contents and failure cleanup
+- `ssh-places`: saved connections, validation, URI encoding, backend choice,
+  sshfs arguments, askpass fallback, failure cleanup and cancellation using
+  fake commands in a temporary `PATH`; no SSH server or FUSE mount is needed
+- `ssh-places-dialog`: the Go command, saved form, panel navigation, disconnect
+  and cancellation with fake sshfs, on Broadway; skipped if Broadway is missing
+  or cannot start
 - `test-activity`: timestamps, chronological order, the 200-entry limit,
   session isolation and single-line handling of unusual filenames
 - `test-checksums`: the four checksums of known contents (empty, "abc",

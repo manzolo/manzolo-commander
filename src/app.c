@@ -380,6 +380,24 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
+  if (g_str_equal (label, "_Go"))
+    {
+      const GPtrArray *actions = mc_plugins_get_menu_actions ();
+      GMenu *extra = g_menu_new ();
+
+      for (i = 0; i < actions->len; i++)
+        {
+          const McAction *action = actions->pdata[i];
+          GMenuItem *item = g_menu_item_new (action->label, NULL);
+
+          g_menu_item_set_action_and_target (item, "win.plugin-action", "s",
+                                             action->id);
+          g_menu_append_item (extra, item);
+          g_object_unref (item);
+        }
+      g_menu_append_section (menu, NULL, G_MENU_MODEL (extra));
+      g_object_unref (extra);
+    }
   g_menu_append_submenu (bar, label, G_MENU_MODEL (menu));
   g_object_unref (menu);
 }

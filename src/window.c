@@ -3575,3 +3575,39 @@ mc_window_is_busy (GtkWidget *window)
 
   return w != NULL && w->busy;
 }
+
+/* Plugins unmount only after panels have left the location. */
+gboolean
+mc_window_leave_location (GtkWidget *window, const gchar *uri)
+{
+  McWindow *w = get_data (window);
+  GFile *root;
+  guint i;
+
+  if (w == NULL || w->busy || uri == NULL)
+    return FALSE;
+  root = g_file_new_for_uri (uri);
+  for (i = 0; i < 2; i++)
+    {
+      GFile *file = g_file_new_for_uri (mc_panel_get_location (w->panels[i]));
+
+      if (g_file_equal (file, root) || g_file_has_prefix (file, root))
+        {
+          gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+
+          mc_panel_set_location (w->panels[i], home);
+          g_free (home);
+          g_object_unref (file);
+          file = g_file_new_for_uri (mc_panel_get_location (w->panels[i]));
+          if (g_file_equal (file, root) || g_file_has_prefix (file, root))
+            {
+              g_object_unref (file);
+              g_object_unref (root);
+              return FALSE;
+            }
+        }
+      g_object_unref (file);
+    }
+  g_object_unref (root);
+  return TRUE;
+}

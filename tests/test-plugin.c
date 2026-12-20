@@ -63,6 +63,7 @@ test_broken_plugins_are_refused (void)
   g_assert_null (mc_plugins_find_action ("failing.action"));
   g_assert_true (mc_vfs_for_uri ("failing://somewhere") == mc_vfs_gio ());
   g_assert_cmpuint (mc_plugins_get_previewers ()->len, ==, 0);
+  g_assert_cmpuint (mc_plugins_get_menu_actions ()->len, ==, 0);
 
   g_assert_false (mc_plugin_load ("/nonexistent/plugin.so", &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
@@ -145,7 +146,7 @@ optional_plugins (void)
 {
   return (has_pdf_preview () ? 1 : 0) + (has_plugin ("compress") ? 1 : 0) +
          (has_plugin ("archive-preview") ? 1 : 0) +
-         (has_plugin ("media-preview") ? 1 : 0) + 1; /* thumbnails */
+         (has_plugin ("media-preview") ? 1 : 0) + 2; /* thumbnails and SSH places */
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and
@@ -295,6 +296,34 @@ test_compress_offered (void)
   g_assert_false (compress->applies (&selection, compress->user_data));
 }
 
+static void
+test_legacy_plugin (void)
+{
+  GError *error = NULL;
+  const McAction *action;
+  McSelection selection = { 0 };
+
+  g_assert_true (mc_plugin_load (g_getenv ("MC_TEST_LEGACY_PLUGIN"), &error));
+  g_assert_no_error (error);
+  action = mc_plugins_find_action ("legacy.action");
+  g_assert_nonnull (action);
+  action->activate (&selection, action->user_data);
+  g_assert_cmpuint (*(guint *) action->user_data, ==, 1);
+}
+
+static void
+test_ssh_menu (void)
+{
+  const GPtrArray *menu = mc_plugins_get_menu_actions ();
+  const McAction *action = mc_plugins_find_action ("ssh-places.connect");
+
+  g_assert_cmpuint (menu->len, ==, 1);
+  g_assert_true (menu->pdata[0] == action);
+  g_assert_cmpstr (action->label, ==, "SSH Places…");
+  for (guint i = 0; i < mc_plugins_get_actions ()->len; i++)
+    g_assert_true (mc_plugins_get_actions ()->pdata[i] != action);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -314,6 +343,9 @@ main (int argc, char **argv)
   g_test_add_func ("/plugin/archive-preview", test_archive_preview);
   g_test_add_func ("/plugin/thumbnail-preview", test_thumbnail_preview);
   g_test_add_func ("/plugin/compress-offered", test_compress_offered);
+
+  g_test_add_func ("/plugin/ssh-menu", test_ssh_menu);
+  g_test_add_func ("/plugin/legacy-v3", test_legacy_plugin);
 
   return g_test_run ();
 }
