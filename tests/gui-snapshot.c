@@ -1384,16 +1384,60 @@ wait_for_property (GtkWidget *dialog, const gchar *key, const gchar *value)
 /* What the window gets when the desktop takes the focus away, or gives
  * it back. */
 static void
-send_window_focus (gboolean in)
+send_focus (GtkWidget *toplevel, gboolean in)
 {
   GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
 
   event->focus_change.window =
-      g_object_ref (gtk_widget_get_window (window ()));
+      g_object_ref (gtk_widget_get_window (toplevel));
   event->focus_change.send_event = TRUE;
   event->focus_change.in = in;
-  gtk_widget_send_focus_change (window (), event);
+  gtk_widget_send_focus_change (toplevel, event);
   gdk_event_free (event);
+}
+
+static void
+send_window_focus (gboolean in)
+{
+  send_focus (window (), in);
+}
+
+/* Properties, or any other window of the program, and back: that is not
+ * coming back from another program, the panels are not read again. From
+ * elsewhere they are, also when the other window closed meanwhile. */
+static void
+test_focus_inside (void)
+{
+  GtkWidget *other;
+  guint      before = mc_window_get_focus_refreshes (window ());
+
+  other = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_transient_for (GTK_WINDOW (other), GTK_WINDOW (window ()));
+  gtk_widget_show (other);
+  wait_ms (200);
+
+  send_window_focus (FALSE);
+  send_focus (other, TRUE);
+  wait_ms (300);
+  send_focus (other, FALSE);
+  send_window_focus (TRUE);
+  wait_ms (300);
+  CHECK (mc_window_get_focus_refreshes (window ()) == before);
+
+  send_window_focus (FALSE);                    /* to another program */
+  wait_ms (300);
+  send_window_focus (TRUE);
+  wait_ms (100);
+  CHECK (mc_window_get_focus_refreshes (window ()) == before + 1);
+
+  send_window_focus (FALSE);                    /* Properties, closed, */
+  send_focus (other, TRUE);
+  wait_ms (300);
+  gtk_widget_destroy (other);                   /* then another program */
+  wait_ms (300);
+  send_window_focus (TRUE);
+  wait_ms (100);
+  CHECK (mc_window_get_focus_refreshes (window ()) == before + 2);
 }
 
 static gchar *
@@ -1822,6 +1866,8 @@ test_folder_tools (void)
   CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
          g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
                       "plain.txt"));
+
+  test_focus_inside ();
 
   /* A long folder: where it was scrolled to stays. */
   {
@@ -2815,6 +2861,48 @@ test_bars (void)
   g_action_group_change_action_state (app, "drive-bar",
                                       g_variant_new_boolean (TRUE));
   CHECK (shown ("bookmark-scroller") && shown ("drive-scroller") && shown ("bars"));
+
+  /* No gap: without the bookmarks the disks start at the left. */
+  g_action_group_change_action_state (app, "bookmark-bar",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (200);
+  {
+    GtkAllocation bars, drives;
+
+    gtk_widget_get_allocation (find_widget (window (), is_named, "bars"), &bars);
+    gtk_widget_get_allocation (find_widget (window (), is_named,
+                                            "drive-scroller"), &drives);
+    CHECK (drives.x - bars.x < 20);
+  }
+  g_action_group_change_action_state (app, "bookmark-bar",
+                                      g_variant_new_boolean (TRUE));
+
+  /* View > Columns: each one goes away and comes back, in both panels. */
+  {
+    static const gchar *const actions[] = { "column-size", "column-modified",
+                                            "column-permissions" };
+    static const gchar *const titles[] = { "Size", "Modified", "Permissions" };
+    gint k;
+
+    for (k = 0; k < 3; k++)
+      {
+        CHECK (mc_panel_column_shown (panel (0), titles[k]));
+        g_action_group_change_action_state (app, actions[k],
+                                            g_variant_new_boolean (FALSE));
+        CHECK (!mc_panel_column_shown (panel (0), titles[k]));
+        CHECK (!mc_panel_column_shown (panel (1), titles[k]));
+        CHECK (mc_panel_column_shown (panel (0), "Name"));
+        CHECK (k == 2 || mc_panel_column_shown (panel (0), titles[k + 1]));
+      }
+    wait_ms (300);
+    take_snapshot ("23-only-names.png");
+    CHECK (!settings_get ()->column_size && !settings_get ()->column_date &&
+           !settings_get ()->column_mode);
+    for (k = 0; k < 3; k++)
+      g_action_group_change_action_state (app, actions[k],
+                                          g_variant_new_boolean (TRUE));
+    CHECK (mc_panel_column_shown (panel (1), "Permissions"));
+  }
 
   /* the wheel, down: the bar goes right */
   CHECK (scroller != NULL);

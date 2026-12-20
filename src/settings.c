@@ -32,6 +32,9 @@ settings_set_defaults (Settings *s)
   s->manzolo_icons = FALSE;
   s->bookmark_bar = TRUE;
   s->drive_bar = TRUE;
+  s->column_size = TRUE;
+  s->column_date = TRUE;
+  s->column_mode = TRUE;
   s->width = 1100;
   s->height = 650;
   s->left = NULL;
@@ -125,6 +128,12 @@ settings_load_from (Settings *s, const gchar *path)
       s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
                                       s->bookmark_bar);
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+      s->column_size = read_boolean (kf, GROUP_VIEW, "column-size",
+                                     s->column_size);
+      s->column_date = read_boolean (kf, GROUP_VIEW, "column-modified",
+                                     s->column_date);
+      s->column_mode = read_boolean (kf, GROUP_VIEW, "column-permissions",
+                                     s->column_mode);
       s->width = read_integer (kf, GROUP_WINDOW, "width", s->width,
                                500, 10000);
       s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
@@ -153,6 +162,9 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "column-size", s->column_size);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "column-modified", s->column_date);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "column-permissions", s->column_mode);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
   g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
   if (s->left != NULL)

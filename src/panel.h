@@ -83,6 +83,15 @@ gboolean mc_panel_can_go_forward (McPanel *panel);
 
 void mc_panel_set_show_hidden (McPanel *panel, gboolean show);
 
+/* Which columns besides the name are shown. */
+void mc_panel_set_columns (McPanel *panel, gboolean size, gboolean date,
+                           gboolean mode);
+gboolean mc_panel_column_shown (McPanel *panel, const gchar *title);
+
+/* View > Columns, also on a right click on the headers: toggles of the
+ * application's actions column-size, column-modified, column-permissions. */
+GMenuModel *mc_panel_columns_menu (void);
+
 /* The entries to act on: the selected rows or, with none selected, the
  * row under the cursor; never "..". A GPtrArray of McEntry* that the
  * caller frees with g_ptr_array_unref(). */

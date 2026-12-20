@@ -29,6 +29,9 @@ void mc_window_set_drives_source (GPtrArray *(*source) (void));
  * the tests). Free with g_object_unref(). */
 GMenuModel *mc_window_get_context_model (GtkWidget *window);
 
+/* How many times coming back to the window read the panels again. */
+guint mc_window_get_focus_refreshes (GtkWidget *window);
+
 /* For the tests: called at each tick of a copy's progress bar with what it
  * shows. NULL to stop. */
 void mc_window_set_job_observer (void (*observer) (gdouble fraction,

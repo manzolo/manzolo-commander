@@ -30,6 +30,7 @@ struct _McPanel {
   GtkWidget         *status;
   GtkListStore      *store;
   GtkTreeViewColumn *sort_columns[3];   /* indexed by McSortColumn */
+  GtkTreeViewColumn *columns[3];        /* size, date, rights: may be hidden */
 
   gchar        *uri;            /* the folder shown, NULL before the first */
   GPtrArray    *entries;        /* McEntry*, everything in the folder */
@@ -1494,6 +1495,59 @@ add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
   return view_column;
 }
 
+GMenuModel *
+mc_panel_columns_menu (void)
+{
+  GMenu *menu = g_menu_new ();
+
+  g_menu_append (menu, "_Size", "app.column-size");
+  g_menu_append (menu, "_Modified", "app.column-modified");
+  g_menu_append (menu, "_Permissions", "app.column-permissions");
+  return G_MENU_MODEL (menu);
+}
+
+static gboolean
+on_header_pressed (GtkWidget *button, GdkEventButton *event, gpointer user_data)
+{
+  McPanel    *p = user_data;
+  GMenuModel *model;
+  GtkWidget  *menu;
+
+  if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
+    return FALSE;
+  model = mc_panel_columns_menu ();
+  menu = gtk_menu_new_from_model (model);
+  g_object_unref (model);
+  gtk_menu_attach_to_widget (GTK_MENU (menu), p->view, NULL);
+  g_signal_connect (menu, "deactivate", G_CALLBACK (gtk_widget_destroy), NULL);
+  gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) event);
+  return TRUE;
+}
+
+void
+mc_panel_set_columns (McPanel *panel, gboolean size, gboolean date,
+                      gboolean mode)
+{
+  g_return_if_fail (panel != NULL);
+  gtk_tree_view_column_set_visible (panel->columns[0], size);
+  gtk_tree_view_column_set_visible (panel->columns[1], date);
+  gtk_tree_view_column_set_visible (panel->columns[2], mode);
+}
+
+gboolean
+mc_panel_column_shown (McPanel *panel, const gchar *title)
+{
+  GList   *all = gtk_tree_view_get_columns (GTK_TREE_VIEW (panel->view));
+  GList   *l;
+  gboolean shown = FALSE;
+
+  for (l = all; l != NULL; l = l->next)
+    if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0)
+      shown = gtk_tree_view_column_get_visible (l->data);
+  g_list_free (all);
+  return shown;
+}
+
 static void
 make_sortable (McPanel *p, GtkTreeViewColumn *column, McSortColumn sort)
 {
@@ -1555,11 +1609,21 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
   make_sortable (p, column, MC_SORT_NAME);
 
-  make_sortable (p, add_text_column (p, "Size", COL_SIZE, 1.0),
-                 MC_SORT_SIZE);
-  make_sortable (p, add_text_column (p, "Modified", COL_DATE, 0.0),
-                 MC_SORT_DATE);
-  add_text_column (p, "Permissions", COL_MODE, 0.0);
+  p->columns[0] = add_text_column (p, "Size", COL_SIZE, 1.0);
+  p->columns[1] = add_text_column (p, "Modified", COL_DATE, 0.0);
+  p->columns[2] = add_text_column (p, "Permissions", COL_MODE, 0.0);
+  make_sortable (p, p->columns[0], MC_SORT_SIZE);
+  make_sortable (p, p->columns[1], MC_SORT_DATE);
+  /* A right click on any header: which columns to show. */
+  {
+    GList *all = gtk_tree_view_get_columns (GTK_TREE_VIEW (p->view));
+    GList *l;
+
+    for (l = all; l != NULL; l = l->next)
+      g_signal_connect (gtk_tree_view_column_get_button (l->data),
+                        "button-press-event", G_CALLBACK (on_header_pressed), p);
+    g_list_free (all);
+  }
   gtk_tree_view_column_set_sort_indicator (p->sort_columns[MC_SORT_NAME],
                                            TRUE);
 

@@ -1,9 +1,11 @@
 # Each plugin is a shared library named after itself, without the "lib".
+# The example is a model to start from, used by the tests: not installed
+# (its "Compute SHA-256" is in Properties anyway).
 example_plugin = shared_module('example', 'example/example.c',
   include_directories: public_inc,
   dependencies: gtk,
   name_prefix: '',
-  install: true,
+  install: false,
   install_dir: plugin_dir,
 )
 

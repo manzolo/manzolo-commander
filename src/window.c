@@ -46,6 +46,13 @@ typedef struct {
   GtkWidget      *drive_bar;
   GVolumeMonitor *monitor;
   GtkWidget      *bars;           /* the row of both, hidden with both off */
+
+  /* The focus went to another window of this program (Properties, a
+   * question): coming back from it is not coming back from elsewhere. */
+  gboolean        away_inside;
+  GtkWidget      *away_window;    /* the one it went to, watched */
+  guint           away_check;
+  guint           focus_refreshes; /* for the tests */
   GtkWidget      *bookmark_scroller;
   GtkWidget      *drive_scroller;
 
@@ -2080,14 +2087,114 @@ on_fullscreen_changed (GSimpleAction *action, GVariant *state,
 /* Back to the window: what other programs changed in the folders shown
  * appears. Local folders only: a network folder could keep the window
  * waiting; Ctrl+R reads those. */
+static gboolean on_away_check (gpointer user_data);
+
+/* Where the focus went is looked at a moment later: the window that takes
+ * it gets it after the one that gives it up has let it go. */
+static void
+schedule_away_check (McWindow *w)
+{
+  if (w->away_check == 0)
+    w->away_check = g_timeout_add (100, on_away_check, w);
+}
+
+static void
+on_away_window_active (GObject *other, GParamSpec *pspec, gpointer user_data)
+{
+  if (!gtk_window_is_active (GTK_WINDOW (other)))
+    schedule_away_check (user_data);
+}
+
+static void
+on_away_window_unmap (GtkWidget *other, gpointer user_data)
+{
+  schedule_away_check (user_data);
+}
+
+static void
+stop_watching_away (McWindow *w)
+{
+  if (w->away_window != NULL)
+    {
+      g_signal_handlers_disconnect_by_func (w->away_window,
+                                            on_away_window_active, w);
+      g_signal_handlers_disconnect_by_func (w->away_window,
+                                            on_away_window_unmap, w);
+      g_object_remove_weak_pointer (G_OBJECT (w->away_window),
+                                    (gpointer *) &w->away_window);
+      w->away_window = NULL;
+    }
+}
+
+/* Is one of this program's windows, other than the main one, in front?
+ * Then the person is still here: watched until it lets the focus go. */
+static void
+check_where_focus_is (McWindow *w)
+{
+  GList *toplevels = gtk_window_list_toplevels ();
+  GList *l;
+
+  stop_watching_away (w);
+  if (gtk_window_is_active (GTK_WINDOW (w->window)))
+    {
+      g_list_free (toplevels);
+      return;
+    }
+  w->away_inside = FALSE;
+  for (l = toplevels; l != NULL; l = l->next)
+    if (l->data != w->window && gtk_window_is_active (l->data))
+      {
+        w->away_inside = TRUE;
+        w->away_window = l->data;
+        g_object_add_weak_pointer (G_OBJECT (w->away_window),
+                                   (gpointer *) &w->away_window);
+        g_signal_connect (w->away_window, "notify::is-active",
+                          G_CALLBACK (on_away_window_active), w);
+        g_signal_connect (w->away_window, "unmap",
+                          G_CALLBACK (on_away_window_unmap), w);
+        break;
+      }
+  g_list_free (toplevels);
+}
+
+static gboolean
+on_away_check (gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  w->away_check = 0;
+  check_where_focus_is (w);
+  return G_SOURCE_REMOVE;
+}
+
+/* Back to the window: both panels read again, in case another program
+ * changed them; not when the focus only went to a window of this one. */
 static void
 on_active_changed (GObject *window, GParamSpec *pspec, gpointer user_data)
 {
   McWindow *w = user_data;
   gint      i;
 
-  if (!gtk_window_is_active (GTK_WINDOW (window)) || w->busy)
+  if (!gtk_window_is_active (GTK_WINDOW (window)))
+    {
+      schedule_away_check (w);
+      return;
+    }
+  if (w->away_check != 0)
+    {
+      g_source_remove (w->away_check);
+      w->away_check = 0;
+      check_where_focus_is (w);
+    }
+  stop_watching_away (w);
+  if (w->away_inside)
+    {
+      w->away_inside = FALSE;
+      return;
+    }
+  if (w->busy)
     return;
+  w->focus_refreshes++;
   for (i = 0; i < 2; i++)
     {
       /* In a worker thread: a network place that is slow to answer does
@@ -2095,6 +2202,14 @@ on_active_changed (GObject *window, GParamSpec *pspec, gpointer user_data)
       if (mc_panel_get_location (w->panels[i]) != NULL)
         mc_panel_refresh_in_background (w->panels[i]);
     }
+}
+
+guint
+mc_window_get_focus_refreshes (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  return w != NULL ? w->focus_refreshes : 0;
 }
 
 /* The check in the menu says what the window is, also when the desktop
@@ -2543,6 +2658,9 @@ mc_window_free (gpointer data)
 {
   McWindow *w = data;
 
+  if (w->away_check != 0)
+    g_source_remove (w->away_check);
+  stop_watching_away (w);
   drop_context_menu (w);
   mc_panel_free (w->panels[0]);
   mc_panel_free (w->panels[1]);
@@ -3059,7 +3177,7 @@ mc_window_refresh_drives (GtkWidget *window)
 }
 
 /* A bar that does not fit scrolls sideways: with the wheel (up and down
- * turned into left and right) or the thin bar that shows on hover. */
+ * turned into left and right) or the keyboard. */
 static gboolean
 on_bar_scroll (GtkWidget *scroller, GdkEventScroll *event, gpointer unused)
 {
@@ -3094,10 +3212,14 @@ bar_scroller (GtkWidget *bar)
 {
   GtkWidget *scroller = gtk_scrolled_window_new (NULL, NULL);
 
+  /* Scrolled, but with no bar of its own: a thin one would lie over the
+   * buttons and look as if it cut them. The wheel moves it, and the
+   * keyboard brings the button with the focus into sight. */
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
-                                  GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-  gtk_scrolled_window_set_overlay_scrolling (GTK_SCROLLED_WINDOW (scroller),
-                                             TRUE);
+                                  GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+  gtk_container_set_focus_hadjustment (
+      GTK_CONTAINER (bar),
+      gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (scroller)));
   gtk_widget_add_events (scroller, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
   g_signal_connect (scroller, "scroll-event", G_CALLBACK (on_bar_scroll), NULL);
   gtk_container_add (GTK_CONTAINER (scroller), bar);
@@ -3263,9 +3385,9 @@ mc_window_new (GtkApplication *app)
   w->bookmark_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->bookmark_bar),
                                "mc-bookmarks");
-  /* Two bars on one row, each scrolling by itself (the wheel, or a thin
-   * bar that shows on hover): the bookmarks take what is left, the disks
-   * stay at the right, always in sight. */
+  /* Two bars on one row, each scrolling by itself (the wheel, or the
+   * keyboard, no visible bar): the disks right after the bookmarks, or at
+   * the left when the bookmarks are hidden; no gap between them. */
   w->drive_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->drive_bar),
                                "mc-bookmarks");
@@ -3274,14 +3396,16 @@ mc_window_new (GtkApplication *app)
   w->drive_scroller = bar_scroller (w->drive_bar);
   gtk_scrolled_window_set_propagate_natural_width (
       GTK_SCROLLED_WINDOW (w->drive_scroller), TRUE);
+  gtk_scrolled_window_set_propagate_natural_width (
+      GTK_SCROLLED_WINDOW (w->bookmark_scroller), TRUE);
   gtk_scrolled_window_set_max_content_width (
       GTK_SCROLLED_WINDOW (w->drive_scroller), 420);
   gtk_widget_set_name (w->bookmark_scroller, "bookmark-scroller");
   gtk_widget_set_name (w->drive_scroller, "drive-scroller");
   w->bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_name (w->bars, "bars");
-  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_scroller, TRUE, TRUE, 0);
-  gtk_box_pack_end (GTK_BOX (w->bars), w->drive_scroller, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_scroller, FALSE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (w->bars), w->drive_scroller, FALSE, TRUE, 0);
   scroller = w->bars;
   rebuild_bookmark_bar (w);
   w->monitor = g_volume_monitor_get ();
@@ -3347,6 +3471,10 @@ mc_window_apply_settings (GtkWidget *window)
   apply_bars_setting (w);
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
+  for (gint i = 0; i < 2; i++)
+    mc_panel_set_columns (w->panels[i], settings_get ()->column_size,
+                          settings_get ()->column_date,
+                          settings_get ()->column_mode);
   if (w->sides[0] != NULL)
     update_preview (w);
 }

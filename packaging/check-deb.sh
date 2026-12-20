@@ -27,8 +27,10 @@ dpkg -s librsvg2-common >/dev/null 2>&1 ||
 test -f /usr/share/applications/it.manzolo.Commander.desktop
 test -f /usr/share/icons/hicolor/scalable/apps/it.manzolo.Commander.svg
 test -f /usr/share/doc/manzolo-commander/copyright
-ls /usr/lib/*/manzolo-commander/plugins/example.so \
-   /usr/lib/*/manzolo-commander/plugins/pdf-preview.so \
+# The example plugin is a model for the source, not installed.
+! ls /usr/lib/*/manzolo-commander/plugins/example.so >/dev/null 2>&1 ||
+  { echo "the example plugin was installed" >&2; exit 1; }
+ls /usr/lib/*/manzolo-commander/plugins/pdf-preview.so \
    /usr/lib/*/manzolo-commander/plugins/media-preview.so >/dev/null
 
 broadwayd :5 >/dev/null 2>&1 &

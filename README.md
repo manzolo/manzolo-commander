@@ -5,7 +5,7 @@ written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
 
-This is version 0.9.0: the two panels, the file operations and the plugin
+This is version 0.9.1: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -105,12 +105,16 @@ deleted, renamed or compressed, and what failed.
 - USB sticks, discs and network places after the bookmarks: a click opens
   one (mounting it first, asking for a password if it has one), the right
   button ejects or unmounts it; a panel inside it goes home first. Each bar
-  scrolls sideways with the wheel when it does not fit, and *View ›
-  Bookmarks Bar* and *Disks Bar* hide them
+  scrolls sideways with the wheel when it does not fit (no scroll bar over
+  the buttons), and *View › Bookmarks Bar* and *Disks Bar* hide them; the
+  disks follow the bookmarks, with no gap when those are hidden
+- *View › Columns*, or a right click on the headers: Size, Modified and
+  Permissions shown or not, in both panels, remembered
 - The panels follow the folder: a file that another program adds, changes
   or removes shows by itself, and a folder that is deleted leaves the panel
-  on the nearest one above. Coming back to the window reads both panels
-  again in a worker thread
+  on the nearest one above. Coming back to the window from another program
+  reads both panels again in a worker thread (not from a window of its own,
+  such as Properties)
 - Drag and drop with other programs, both ways: files dragged to a panel
   are copied there (moved with Shift), onto a folder row into that folder;
   rows dragged out carry their locations, as a file manager's do
@@ -295,7 +299,8 @@ cp hello.so ~/.local/lib/manzolo-commander/plugins/
 *Help › Loaded Plugins* shows what was loaded and from where. The whole
 interface is in [`include/mc-plugin.h`](include/mc-plugin.h), which is short
 and commented; [`plugins/example/`](plugins/example/example.c) is a real
-plugin (the SHA-256 of the selected files).
+plugin (the SHA-256 of the selected files), built for the tests and as a
+model, but not installed: the checksums are in *Properties*.
 
 **What a plugin can register**
 

@@ -46,6 +46,7 @@ test_defaults (void)
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_true (s.bookmark_bar);       /* both bars shown */
   g_assert_true (s.drive_bar);
+  g_assert_true (s.column_size && s.column_date && s.column_mode);
   g_assert_cmpint (s.width, ==, 1100);
   g_assert_cmpint (s.height, ==, 650);
   g_assert_null (s.left);
@@ -70,6 +71,7 @@ test_round_trip (void)
   saved.manzolo_icons = TRUE;
   saved.bookmark_bar = FALSE;
   saved.drive_bar = FALSE;
+  saved.column_date = FALSE;
   saved.width = 1400;
   saved.height = 900;
   saved.left = g_strdup ("file:///tmp");
@@ -89,6 +91,8 @@ test_round_trip (void)
   g_assert_true (loaded.manzolo_icons);
   g_assert_false (loaded.bookmark_bar);
   g_assert_false (loaded.drive_bar);
+  g_assert_false (loaded.column_date);
+  g_assert_true (loaded.column_size && loaded.column_mode);
   g_assert_cmpint (loaded.width, ==, 1400);
   g_assert_cmpint (loaded.height, ==, 900);
   g_assert_cmpstr (loaded.left, ==, "file:///tmp");

@@ -6,6 +6,7 @@
 #include "plugin.h"
 #include "preview.h"
 #include "settings.h"
+#include "panel.h"
 #include "vfs.h"
 #include "window.h"
 #include "filemanager1.h"
@@ -241,6 +242,12 @@ toggle_setting (const gchar *action_name)
     return &s->bookmark_bar;
   if (g_str_equal (action_name, "drive-bar"))
     return &s->drive_bar;
+  if (g_str_equal (action_name, "column-size"))
+    return &s->column_size;
+  if (g_str_equal (action_name, "column-modified"))
+    return &s->column_date;
+  if (g_str_equal (action_name, "column-permissions"))
+    return &s->column_mode;
   return NULL;
 }
 
@@ -330,6 +337,9 @@ static const GActionEntry app_actions[] = {
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
+  { "column-size", NULL, NULL, "true", on_toggle_changed },
+  { "column-modified", NULL, NULL, "true", on_toggle_changed },
+  { "column-permissions", NULL, NULL, "true", on_toggle_changed },
 };
 
 /* ---- menu bar and shortcuts --------------------------------------------- */
@@ -349,6 +359,15 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
 
   for (i = 0; i < n_items; i++)
     {
+      if (items[i].label != NULL && items[i].action == NULL)
+        {
+          /* the one submenu: the columns, as the panels' headers have it */
+          GMenuModel *columns = mc_panel_columns_menu ();
+
+          g_menu_append_submenu (section, items[i].label, columns);
+          g_object_unref (columns);
+          continue;
+        }
       if (items[i].label != NULL)
         {
           g_menu_append (section, items[i].label, items[i].action);
@@ -408,6 +427,7 @@ setup_menubar (GtkApplication *app)
     { "Preview _Box", "app.preview-box" },
     { "Book_marks Bar", "app.bookmark-bar" },
     { "Dis_ks Bar", "app.drive-bar" },
+    { "_Columns", NULL },
     { "_Dark Theme", "app.dark-theme" },
     { "_Manzolo Icons", "app.manzolo-icons" },
     { NULL },
@@ -495,7 +515,9 @@ on_startup (GApplication *app, gpointer user_data)
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
                                           "preview", "preview-box", "activity-log",
                                           "manzolo-icons", "bookmark-bar",
-                                          "drive-bar" };
+                                          "drive-bar", "column-size",
+                                          "column-modified",
+                                          "column-permissions" };
   GtkCssProvider *css = gtk_css_provider_new ();
   gchar          *path = settings_default_path ();
   gsize           i;
