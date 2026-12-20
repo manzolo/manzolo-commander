@@ -25,13 +25,24 @@ typedef void (*CompressProgress) (guint64 done, guint64 total,
                                   gpointer user_data);
 
 /* Puts `names` (files and folders in `dir`, folders with all they hold)
- * into a new archive at `archive_path`. Links are stored as links. The
- * archive is written aside and appears only when complete; if a file of
- * that name is there by then, nothing is replaced: G_IO_ERROR_EXISTS.
- * Cancelled or failed, nothing is left behind. */
+ * into a new archive at `archive_path`. Links are stored as links, never
+ * followed, even if a file is swapped for one meanwhile. A file that
+ * changes size while it is read stops the work with an error, rather than
+ * a damaged archive. The archive is written aside and appears only when
+ * complete; if a file of that name is there by then, nothing is replaced:
+ * G_IO_ERROR_EXISTS. Cancelled or failed, nothing is left behind. */
 gboolean compress_run (const gchar *archive_path, CompressFormat format,
                        const gchar *dir, const gchar *const *names,
                        CompressProgress progress, gpointer user_data,
                        GCancellable *cancellable, GError **error);
+
+/* For the tests: the function that makes the hard link (linkat()). One
+ * that fails with EPERM is a disk without hard links, as FAT. */
+extern gint (*compress_link_at) (gint olddirfd, const char *oldpath,
+                                 gint newdirfd, const char *newpath,
+                                 gint flags);
+/* For the tests: called with a file's path after it was looked at and
+ * before it is opened, the moment a swap would go unseen. NULL: nothing. */
+extern void (*compress_before_open) (const gchar *path);
 
 #endif

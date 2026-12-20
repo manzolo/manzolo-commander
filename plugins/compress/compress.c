@@ -19,6 +19,8 @@ typedef struct {
   GtkWidget     *dialog;      /* the progress, until it is over */
   GtkWidget     *bar;
   GtkWindow     *parent;
+  gulong         parent_closing; /* its delete-event, while the work runs */
+  gboolean       close_parent;   /* asked to close: done once it stops */
   /* Written by the worker, read by the timer. */
   volatile gint  permille;
 } Job;
@@ -80,6 +82,8 @@ on_done (GObject *source, GAsyncResult *result, gpointer user_data)
   g_source_remove (timer);
   job->bar = NULL;
   gtk_widget_destroy (job->dialog);
+  g_clear_object (&job->dialog);
+  g_signal_handler_disconnect (job->parent, job->parent_closing);
   if (!g_task_propagate_boolean (G_TASK (result), &error))
     {
       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
@@ -88,6 +92,22 @@ on_done (GObject *source, GAsyncResult *result, gpointer user_data)
       g_error_free (error);
     }
   host->refresh_panels ();
+  if (job->close_parent)
+    gtk_window_close (job->parent);
+  if (g_application_get_default () != NULL)
+    g_application_release (g_application_get_default ());
+}
+
+/* The window closed (or the program quit) while compressing: the work is
+ * cancelled, its half-made archive removed, and then the window closes. */
+static gboolean
+on_parent_closing (GtkWidget *window, GdkEvent *event, gpointer user_data)
+{
+  Job *job = user_data;
+
+  job->close_parent = TRUE;
+  g_cancellable_cancel (job->cancellable);
+  return TRUE;
 }
 
 static void
@@ -116,9 +136,9 @@ start (Job *job)
   gchar     *text = g_strdup_printf ("Writing “%s”…", name);
   guint      timer;
 
-  job->dialog = gtk_dialog_new_with_buttons (
-      "Compressing", job->parent, GTK_DIALOG_DESTROY_WITH_PARENT, "_Cancel",
-      GTK_RESPONSE_CANCEL, NULL);
+  /* Held until the work is over: nothing else destroys it under us. */
+  job->dialog = g_object_ref_sink (gtk_dialog_new_with_buttons (
+      "Compressing", job->parent, 0, "_Cancel", GTK_RESPONSE_CANCEL, NULL));
   area = gtk_dialog_get_content_area (GTK_DIALOG (job->dialog));
   g_object_set (area, "margin", 12, "spacing", 8, NULL);
   label = gtk_label_new (text);
@@ -133,6 +153,11 @@ start (Job *job)
   g_signal_connect (job->dialog, "delete-event",
                     G_CALLBACK (on_progress_closed), job);
   gtk_widget_show_all (job->dialog);
+  job->parent_closing = g_signal_connect (
+      job->parent, "delete-event", G_CALLBACK (on_parent_closing), job);
+  /* The program stays until the work has stopped and cleaned up. */
+  if (g_application_get_default () != NULL)
+    g_application_hold (g_application_get_default ());
 
   timer = g_timeout_add (100, show_progress, job);
   task = g_task_new (NULL, job->cancellable, on_done, GUINT_TO_POINTER (timer));

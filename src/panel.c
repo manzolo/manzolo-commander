@@ -185,6 +185,8 @@ update_status (McPanel *p)
   guint64          marked_size = 0;
   gchar           *text;
 
+  if (p->callbacks.marks_changed != NULL)
+    p->callbacks.marks_changed (p, p->callbacks.user_data);
   if (p->error != NULL)
     {
       gtk_style_context_add_class (context, "mc-error");

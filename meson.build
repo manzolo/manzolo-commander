@@ -86,7 +86,23 @@ endforeach
 
 # Not a test: opens the real window on a display that nobody sees and saves
 # pictures of it. See tests/gui-snapshot.sh.
-executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
+gui_snapshot = executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
   dependencies: core_dep,
   build_by_default: false,
+)
+# ...and run by "meson test" too, so that a green "make test" covers the
+# window, Compress included where it is built: skipped without broadwayd.
+gui_env = environment()
+gui_env.set('GUI_SNAPSHOT_BUILD', meson.current_build_dir())
+if libarchive.found()
+  gui_env.set('MC_EXPECT_COMPRESS', '1')
+endif
+test('gui', find_program('tests' / 'gui-snapshot.sh'),
+  args: [meson.current_build_dir() / 'snapshots'],
+  env: gui_env,
+  depends: [gui_snapshot, example_plugin] +
+    (libarchive.found() ? [compress_plugin] : []) +
+    (poppler.found() ? [pdf_preview_plugin] : []),
+  timeout: 600,
+  is_parallel: false,
 )

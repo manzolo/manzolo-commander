@@ -474,6 +474,44 @@ resolve_destination (const gchar *dest_uri, guint n_items, gchar **dst_dir,
   return TRUE;
 }
 
+/* Do both panels show the same folder? */
+static gboolean
+same_folder (McWindow *w)
+{
+  const gchar *here = mc_panel_get_location (active_panel (w));
+  const gchar *there = mc_panel_get_location (other_panel (w));
+
+  return here != NULL && g_strcmp0 (here, there) == 0;
+}
+
+/* "report (copy).txt", then "report (copy 2).txt"...: free in `dir`. A
+ * folder, or a name whose only dot starts it (".bashrc"), keeps all of it
+ * before " (copy)". */
+static gchar *
+copy_name (const gchar *dir, const gchar *name, gboolean is_dir)
+{
+  const gchar *dot = is_dir ? NULL : strrchr (name, '.');
+  gchar       *stem, *candidate = NULL;
+  const gchar *extension;
+  gint         n;
+
+  if (dot == NULL || dot == name)
+    dot = name + strlen (name);
+  stem = g_strndup (name, dot - name);
+  extension = dot;
+  for (n = 1;; n++)
+    {
+      g_free (candidate);
+      candidate = n == 1
+          ? g_strdup_printf ("%s (copy)%s", stem, extension)
+          : g_strdup_printf ("%s (copy %d)%s", stem, n, extension);
+      if (!mc_op_exists (dir, candidate))
+        break;
+    }
+  g_free (stem);
+  return candidate;
+}
+
 static void
 transfer (McWindow *w, gboolean move)
 {
@@ -500,6 +538,16 @@ transfer (McWindow *w, gboolean move)
       : g_strdup_printf ("%s %u items to:", move ? "Move" : "Copy",
                          items->len);
   shown = mc_vfs_for_uri (dst_location)->display_name (dst_location);
+  if (same_folder (w))
+    {
+      /* A copy beside the original: under another name, proposed. */
+      gchar *name = copy_name (dst_location, first->name, first->is_dir);
+      gchar *with_name = g_build_filename (shown, name, NULL);
+
+      g_free (shown);
+      shown = with_name;
+      g_free (name);
+    }
   typed = ask_text (w, move ? "Move" : "Copy", message, shown,
                     move ? "_Move" : "_Copy");
   g_free (first_name);
@@ -524,6 +572,29 @@ transfer (McWindow *w, gboolean move)
       return;
     }
   g_free (dest_uri);
+
+  /* Never onto itself: "overwrite" would destroy what is being copied. */
+  if (g_strcmp0 (dst_dir, mc_panel_get_location (active_panel (w))) == 0)
+    for (i = 0; i < items->len; i++)
+      {
+        const McEntry *item = g_ptr_array_index (items, i);
+
+        if (g_strcmp0 (new_name != NULL ? new_name : item->name,
+                       item->name) == 0)
+          {
+            gchar *name = g_filename_display_name (item->name);
+            gchar *text = g_strdup_printf (
+                "“%s” would go onto itself: give it another name.", name);
+
+            show_error (w, move ? "Cannot move" : "Cannot copy", text);
+            g_free (text);
+            g_free (name);
+            g_free (dst_dir);
+            g_free (new_name);
+            g_ptr_array_unref (items);
+            return;
+          }
+      }
 
   /* Asked once, before starting, for everything that is already there. */
   for (i = 0; i < items->len; i++)
@@ -753,10 +824,36 @@ mc_window_set_launch_hooks (const McLaunchHooks *hooks)
 /* Opens a file with the program the desktop associates to its type, and
  * says which: that program may already be open somewhere else, and the
  * file shows there. */
+/* The type of the file itself, asked now. The listing's quick guess, by
+ * the name only and without following links, would take a link to a text
+ * for a link, and a text without extension for unknown bytes. Remote files
+ * keep that guess: reading them here would make the window wait. */
+static gchar *
+content_type_of (const McEntry *entry)
+{
+  GFile *file = g_file_new_for_uri (entry->uri);
+  gchar *type = NULL;
+
+  if (g_file_is_native (file))
+    {
+      GFileInfo *info = g_file_query_info (
+          file, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
+          G_FILE_QUERY_INFO_NONE, NULL, NULL);
+
+      if (info != NULL)
+        {
+          type = g_strdup (g_file_info_get_content_type (info));
+          g_object_unref (info);
+        }
+    }
+  g_object_unref (file);
+  return type != NULL ? type : g_strdup (mc_entry_get_content_type (entry));
+}
+
 static void
 open_with_default (McWindow *w, const McEntry *entry)
 {
-  const gchar *type = mc_entry_get_content_type (entry);
+  gchar       *type = content_type_of (entry);
   GAppInfo    *app = g_app_info_get_default_for_type (type, FALSE);
   gchar       *name = g_filename_display_name (entry->name);
   GError      *error = NULL;
@@ -770,8 +867,10 @@ open_with_default (McWindow *w, const McEntry *entry)
               name, description);
       g_free (description);
       g_free (name);
+      g_free (type);
       return;
     }
+  g_free (type);
   ok = launch_hooks.open_with != NULL
            ? launch_hooks.open_with (app, entry->uri, &error)
            : real_open_with (app, entry->uri, &error);
@@ -1010,6 +1109,12 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
   update_commands (w);
 }
 
+static void
+on_marks_changed (McPanel *panel, gpointer user_data)
+{
+  update_commands (user_data);
+}
+
 /* ---- bookmarks ---------------------------------------------------------- */
 
 static void rebuild_bookmark_bar (McWindow *w);
@@ -1245,6 +1350,7 @@ update_commands (McWindow *w)
   const gchar   *here, *there;
   const gchar   *busy = "Wait for the operation in progress to end";
   const gchar   *transfer_why = NULL, *item_why = NULL, *edit_why = NULL;
+  const gchar   *move_why = NULL;
 
   if (w->toolbar == NULL || w->why_not == NULL)
     return;                   /* still being built */
@@ -1257,14 +1363,26 @@ update_commands (McWindow *w)
     transfer_why = item_why = busy;
   else if (items->len == 0)
     transfer_why = item_why = "Nothing to act on: “..” is not an item";
-  else if (there == NULL || g_strcmp0 (here, there) == 0)
-    transfer_why = "Both panels show the same folder: open another one on "
-                   "the other side to copy or move there";
+  else if (there == NULL)
+    transfer_why = "The other panel shows no folder";
+  else if (g_strcmp0 (here, there) == 0)
+    {
+      /* One item can be copied beside itself, under another name; moved,
+       * it would only be renamed (F2). */
+      transfer_why = "Both panels show the same folder: open another one on "
+                     "the other side to copy or move there";
+      move_why = items->len == 1
+                     ? "Both panels show the same folder: to give it another "
+                       "name, use Rename (F2)"
+                     : transfer_why;
+      if (items->len == 1)
+        transfer_why = NULL;
+    }
   if (at == NULL || at->is_dir)
     edit_why = why_not_edit (w);
 
   set_command (w, "copy", transfer_why);
-  set_command (w, "move", transfer_why);
+  set_command (w, "move", move_why != NULL ? move_why : transfer_why);
   set_command (w, "rename", item_why);
   set_command (w, "delete", item_why);
   set_command (w, "edit", edit_why);
@@ -1763,7 +1881,7 @@ mc_window_new (GtkApplication *app)
 {
   static const McPanelCallbacks callbacks_template = {
     on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
-    on_cursor_moved, NULL
+    on_cursor_moved, on_marks_changed, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();

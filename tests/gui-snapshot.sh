@@ -13,9 +13,25 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/build/snapshots}
 display=:98
 
-if ! log=$(meson compile -C "$root/build" gui-snapshot example 2>&1); then
-  printf '%s\n' "$log" >&2
-  exit 1
+# Without broadwayd there is nothing to run on: skipped (77, for meson).
+command -v broadwayd >/dev/null 2>&1 || {
+  echo "broadwayd is missing: the window test is skipped" >&2
+  exit 77
+}
+# Run by "meson test" (make test), everything is built already; by hand,
+# everything is built first, plugins included.
+build=${GUI_SNAPSHOT_BUILD:-$root/build}
+if [ -z "${GUI_SNAPSHOT_BUILD:-}" ]; then
+  if ! log=$( (meson compile -C "$build" &&
+               meson compile -C "$build" gui-snapshot) 2>&1); then
+    printf '%s\n' "$log" >&2
+    exit 1
+  fi
+  # Where libarchive is, Compress must be there: its steps are not skipped.
+  if pkg-config --exists libarchive 2>/dev/null; then
+    MC_EXPECT_COMPRESS=1
+    export MC_EXPECT_COMPRESS
+  fi
 fi
 mkdir -p "$out"
 
@@ -24,6 +40,14 @@ config=$(mktemp -d)
 broadwayd "$display" >/dev/null 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
+# A program of its own for text, the default in this config only: F3 must
+# find it for a link to a text and for a text without extension too.
+mkdir -p "$config/.local/share/applications"
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Test Viewer' \
+  'Exec=true %U' 'MimeType=text/plain;' \
+  >"$config/.local/share/applications/mc-test-viewer.desktop"
+printf '%s\n' '[Default Applications]' 'text/plain=mc-test-viewer.desktop' \
+  >"$config/mimeapps.list"
 sleep 1
 
 # A GTK critical is a bug: it stops the run.
@@ -31,5 +55,5 @@ sleep 1
 # Italian back to what it starts.
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config LANGUAGE=it LANG=it_IT.UTF-8 \
-  HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$root/build/plugins \
-  "$root/build/gui-snapshot" "$out"
+  HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$build/plugins \
+  "$build/gui-snapshot" "$out"

@@ -22,6 +22,9 @@ typedef struct {
                            gpointer user_data);
   /* The cursor moved to another row (or the folder changed). */
   void (*cursor_moved) (McPanel *panel, gpointer user_data);
+  /* Rows were marked or unmarked (Insert, Ctrl+A, a click...): what the
+   * commands work on changed, though the cursor did not move. */
+  void (*marks_changed) (McPanel *panel, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 

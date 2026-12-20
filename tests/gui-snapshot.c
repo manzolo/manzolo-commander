@@ -25,6 +25,7 @@ static gint            failures;
 static guint           step;
 static const gchar    *pending_snapshot;
 static gchar          *captured;      /* the text of the last message box */
+static gboolean        quit_while_compressing;
 
 #define CHECK(cond) \
   G_STMT_START { \
@@ -308,6 +309,43 @@ answer (gpointer response)
   return G_SOURCE_REMOVE;
 }
 
+/* Lets the program run for a while: a job in its thread, its timers. */
+static void
+wait_ms (guint ms)
+{
+  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
+
+  while (g_get_monotonic_time () < end)
+    if (!g_main_context_iteration (NULL, FALSE))
+      g_usleep (5000);
+}
+
+static GtkWidget *find_descendant (GtkWidget *root, GType type);
+
+static gchar *proposed;        /* the text a question with a line offered */
+static gchar *to_type;          /* typed over it before OK; NULL: kept */
+
+static gboolean
+answer_typing (gpointer unused)
+{
+  GtkWidget *dialog = open_dialog ();
+  GtkWidget *entry = dialog != NULL ? find_descendant (dialog, GTK_TYPE_ENTRY)
+                                    : NULL;
+
+  if (entry == NULL)
+    {
+      g_printerr ("FAILED (step %u): no question to type in\n", step);
+      failures++;
+      return G_SOURCE_REMOVE;
+    }
+  g_free (proposed);
+  proposed = g_strdup (gtk_entry_get_text (GTK_ENTRY (entry)));
+  if (to_type != NULL)
+    gtk_entry_set_text (GTK_ENTRY (entry), to_type);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+  return G_SOURCE_REMOVE;
+}
+
 /* A dialog blocks the action that opens it: its answer must be on its way
  * before. `delay` is in milliseconds from now. */
 static void
@@ -382,6 +420,7 @@ find_label_saying (GtkWidget *widget, const gchar *words)
 /* ---- launching, recorded instead of done -------------------------------- */
 
 static gchar *opened_uri;       /* what F3 handed to a program */
+static gchar *opened_app;       /* ...and which program */
 static gchar *edited_path;      /* what F4 handed to the editor */
 static gchar *editor_started;
 
@@ -390,6 +429,8 @@ record_open (GAppInfo *program, const gchar *uri, GError **error)
 {
   g_free (opened_uri);
   opened_uri = g_strdup (uri);
+  g_free (opened_app);
+  opened_app = g_strdup (g_app_info_get_id (program));
   return TRUE;
 }
 
@@ -811,6 +852,38 @@ next_step (gpointer user_data)
         CHECK (notice_says ("F4 edits files: “documenti” is a folder"));
         snapshot ("7-notice.png");
         g_free (path);
+
+        /* The type of the file itself: a link to a text and a text without
+         * extension go to the program for text, as a text does. */
+        {
+          static const gchar *const names[] = { "nota.txt", "collegamento",
+                                                "LEGGIMI" };
+          gchar *tipi = uri_of ("tipi");
+          gchar *destra = uri_of ("destra");
+          gchar *target = path_of ("tipi/nota.txt");
+          gchar *link = path_of ("tipi/collegamento");
+          guint  i;
+
+          write_file ("tipi/nota.txt", "una nota\n");
+          write_file ("tipi/LEGGIMI", "leggimi, per favore\n");
+          CHECK (symlink (target, link) == 0);
+          mc_panel_set_location (panel (1), tipi);
+          for (i = 0; i < G_N_ELEMENTS (names); i++)
+            {
+              g_clear_pointer (&opened_app, g_free);
+              mc_panel_select_name (panel (1), names[i]);
+              win_action ("view");
+              if (g_strcmp0 (opened_app, "mc-test-viewer.desktop") != 0)
+                g_printerr ("  %s went to %s\n", names[i],
+                            opened_app != NULL ? opened_app : "nothing");
+              CHECK (g_strcmp0 (opened_app, "mc-test-viewer.desktop") == 0);
+            }
+          mc_panel_set_location (panel (1), destra);
+          g_free (link);
+          g_free (target);
+          g_free (destra);
+          g_free (tipi);
+        }
       }
       break;
 
@@ -822,12 +895,56 @@ next_step (gpointer user_data)
 
         mc_panel_set_location (panel (0), destra);
         mc_panel_grab_focus (panel (1));
-        CHECK (!command_on ("copy"));
+        mc_panel_select_name (panel (1), "alfa.txt");
+        /* One item: copied beside itself, under another name; moved, it
+         * would only be renamed. */
+        CHECK (command_on ("copy"));
         CHECK (!command_on ("move"));
         CHECK (command_on ("rename"));
+        tip = tooltip_of ("win.move");
+        CHECK (tip != NULL && strstr (tip, "Rename (F2)") != NULL);
+        g_free (tip);
+        tip = tooltip_of ("win.copy");
+        CHECK (tip != NULL && strstr (tip, "same folder") == NULL);
+        g_free (tip);
+        {
+          gchar *beside = path_of ("destra/alfa (copy).txt");
+          gchar *itself = path_of ("destra/alfa.txt");
+          gchar *text = NULL;
+
+          to_type = NULL;
+          g_timeout_add (300, answer_typing, NULL);
+          win_action ("copy");
+          CHECK (proposed != NULL && g_str_has_suffix (proposed, "/destra/alfa (copy).txt"));
+          wait_ms (1500);
+          CHECK (g_file_get_contents (beside, &text, NULL, NULL) &&
+                 g_str_has_prefix (text, "alfa"));
+          g_free (text);
+          /* Again: the name is free no more. */
+          mc_panel_select_name (panel (1), "alfa.txt");
+          to_type = itself;               /* and onto itself: refused */
+          g_timeout_add (300, answer_typing, NULL);
+          win_action ("copy");
+          to_type = NULL;
+          CHECK (proposed != NULL && g_str_has_suffix (proposed, "/destra/alfa (copy 2).txt"));
+          CHECK (notice_says ("Cannot copy: “alfa.txt” would go onto itself"));
+          CHECK (g_file_get_contents (itself, &text, NULL, NULL) &&
+                 g_str_has_prefix (text, "alfa"));
+          g_free (text);
+          g_unlink (beside);
+          mc_panel_reload (panel (1));
+          mc_panel_reload (panel (0));
+          g_free (beside);
+          g_free (itself);
+        }
+        /* Several items: no copy either. */
+        mc_panel_select_all (panel (1));
+        CHECK (!command_on ("copy"));
         tip = tooltip_of ("win.copy");
         CHECK (tip != NULL && strstr (tip, "same folder") != NULL);
         g_free (tip);
+        mc_panel_reload (panel (1));      /* the marks go */
+        mc_panel_select_name (panel (1), "alfa.txt");
         press_key (1, GDK_KEY_F6);
         CHECK (notice_says ("Both panels show the same folder"));
         /* The close button takes the notice away. */
@@ -856,6 +973,13 @@ next_step (gpointer user_data)
         CHECK (!command_on ("rename"));
         CHECK (!command_on ("delete"));
         CHECK (!command_on ("copy"));
+        /* Ctrl+A there: the cursor stays on "..", the commands come on. */
+        win_action ("select-all");
+        CHECK (mc_panel_get_cursor_entry (panel (1)) == NULL);
+        CHECK (command_on ("delete"));
+        CHECK (command_on ("copy"));
+        mc_panel_reload (panel (1));      /* the marks go */
+        CHECK (!command_on ("delete"));
         mc_window_set_launch_hooks (NULL);
         g_free (destra);
         g_free (sinistra);
@@ -865,6 +989,9 @@ next_step (gpointer user_data)
     case 23:    /* Compress…: a folder of its own to work in */
       if (mc_plugins_find_action ("compress.compress") == NULL)
         {
+          /* Skipped only where it cannot be built: with libarchive there,
+           * a missing plugin is a failure. */
+          CHECK (g_getenv ("MC_EXPECT_COMPRESS") == NULL);
           g_printerr ("(Compress not built: steps skipped)\n");
           step = 26;
           break;
@@ -945,6 +1072,37 @@ next_step (gpointer user_data)
       }
       break;
 
+    case 26:    /* Quit while compressing: the work stops, nothing is left
+                 * of it, and then the program ends (main() looks) */
+      {
+        gchar  *uri = uri_of ("slow");
+        gchar  *big = path_of ("slow/big.bin");
+        guchar *noise = g_malloc (48 * 1024 * 1024);
+        gsize   i;
+
+        /* Noise: it does not compress, so it takes its time. */
+        for (i = 0; i < 48 * 1024 * 1024; i += 4)
+          *(guint32 *) (noise + i) = g_random_int ();
+        CHECK (g_file_set_contents (big, (const gchar *) noise,
+                                    48 * 1024 * 1024, NULL));
+        g_free (noise);
+        mc_panel_set_location (panel (1), uri);
+        mc_panel_grab_focus (panel (1));
+        mc_panel_select_name (panel (1), "big.bin");
+        g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                        "plugin-action",
+                                        g_variant_new_string (
+                                            "compress.compress"));
+        CHECK (open_dialog () != NULL);
+        if (open_dialog () != NULL)
+          gtk_dialog_response (GTK_DIALOG (open_dialog ()), GTK_RESPONSE_OK);
+        quit_while_compressing = TRUE;
+        g_action_group_activate_action (G_ACTION_GROUP (app), "quit", NULL);
+        g_free (big);
+        g_free (uri);
+      }
+      return G_SOURCE_REMOVE;
+
     default:
       g_action_group_activate_action (G_ACTION_GROUP (app), "quit", NULL);
       return G_SOURCE_REMOVE;
@@ -974,6 +1132,13 @@ main (int argc, char **argv)
   write_file ("sinistra/.nascosto", "x\n");
   write_file ("sinistra/documenti/dentro.txt", "dentro\n");
   write_file ("destra/.keep", "");
+  write_file ("slow/.keep", "");
+  {
+    gchar *keep = path_of ("slow/.keep");
+
+    g_remove (keep);
+    g_free (keep);
+  }
   {
     gchar *keep = path_of ("destra/.keep");
 
@@ -990,6 +1155,28 @@ main (int argc, char **argv)
                 NULL);
   g_application_run (G_APPLICATION (app), 1, argv);
   g_object_unref (app);
+
+  if (quit_while_compressing)
+    {
+      gchar       *slow = path_of ("slow");
+      GDir        *d = g_dir_open (slow, 0, NULL);
+      const gchar *name;
+      GString     *left = g_string_new (NULL);
+
+      while (d != NULL && (name = g_dir_read_name (d)) != NULL)
+        if (!g_str_equal (name, "big.bin"))
+          g_string_append_printf (left, " %s", name);
+      if (d != NULL)
+        g_dir_close (d);
+      if (left->len > 0)
+        {
+          g_printerr ("FAILED: quitting while compressing left:%s\n",
+                      left->str);
+          failures++;
+        }
+      g_string_free (left, TRUE);
+      g_free (slow);
+    }
 
   remove_tree (root);
   g_free (root);
