@@ -28,6 +28,12 @@ typedef struct {
   GtkWidget *sides[2];        /* GtkStack: "panel" and "preview" */
   McPreview *previews[2];
 
+  GtkWidget *preview_split;   /* panels above, preview box below */
+  GtkWidget *preview_frame;
+  GtkWidget *preview_viewport;
+  McPreview *preview_box;     /* exists only while the box is shown */
+  gboolean   restore_preview_height;
+
   GPtrArray *bookmarks;       /* McBookmark*, as the bar shows them */
   GtkWidget *bookmark_bar;
 
@@ -1117,11 +1123,98 @@ on_plugin_action (GSimpleAction *simple, GVariant *parameter,
 /* ---- the preview ------------------------------------------------------- */
 
 static void
+update_preview_box (McWindow *w)
+{
+  Settings *s = settings_get ();
+
+  if (!s->preview_box || s->preview)
+    {
+      gtk_widget_hide (w->preview_frame);
+      if (w->preview_box != NULL)
+        {
+          /* Cancel the delayed load as well as releasing its content. */
+          gtk_widget_destroy (mc_preview_get_widget (w->preview_box));
+          mc_preview_free (w->preview_box);
+          w->preview_box = NULL;
+        }
+      return;
+    }
+
+  if (w->preview_box == NULL)
+    {
+      w->preview_box = mc_preview_new ();
+      mc_preview_set_passive (w->preview_box);
+      gtk_container_add (GTK_CONTAINER (w->preview_viewport),
+                          mc_preview_get_widget (w->preview_box));
+      w->restore_preview_height = TRUE;
+      gtk_widget_show_all (w->preview_viewport);
+      gtk_widget_show (w->preview_frame);
+    }
+  mc_preview_show (w->preview_box,
+                    mc_panel_get_cursor_entry (active_panel (w)));
+}
+
+static void
+on_preview_split_allocated (GtkWidget *widget, GtkAllocation *allocation,
+                            gpointer user_data)
+{
+  McWindow *w = user_data;
+  Settings *s = settings_get ();
+
+  if (w->preview_box == NULL)
+    return;
+  if (w->restore_preview_height)
+    {
+      /* Restore a height, not a fraction of the window: extra space goes
+       * to the file lists when the window grows. Use the actual allocation
+       * so that the divider's theme-dependent size is accounted for. */
+      gtk_paned_set_position (GTK_PANED (widget),
+                              MAX (0, gtk_paned_get_position (
+                                          GTK_PANED (widget)) +
+                                      gtk_widget_get_allocated_height (
+                                          w->preview_frame) -
+                                      s->preview_box_height));
+      w->restore_preview_height = FALSE;
+    }
+  else
+    s->preview_box_height = gtk_widget_get_allocated_height (w->preview_frame);
+}
+
+static GtkWidget *
+build_preview_split (McWindow *w, GtkWidget *panels)
+{
+  GtkWidget *scroller = gtk_scrolled_window_new (NULL, NULL);
+
+  /* The viewport keeps a tall plugin widget or fallback card from
+   * imposing its minimum height on the two file lists. */
+  gtk_widget_set_can_focus (scroller, FALSE);
+  w->preview_viewport = gtk_viewport_new (NULL, NULL);
+  gtk_viewport_set_shadow_type (GTK_VIEWPORT (w->preview_viewport),
+                                GTK_SHADOW_NONE);
+  gtk_container_add (GTK_CONTAINER (scroller), w->preview_viewport);
+  w->preview_frame = gtk_frame_new ("Preview");
+  gtk_container_add (GTK_CONTAINER (w->preview_frame), scroller);
+  gtk_widget_set_size_request (w->preview_frame, -1, 80);
+  gtk_widget_show_all (scroller);
+  gtk_widget_set_no_show_all (w->preview_frame, TRUE);
+
+  w->preview_split = gtk_paned_new (GTK_ORIENTATION_VERTICAL);
+  gtk_widget_set_can_focus (w->preview_split, FALSE);
+  gtk_paned_pack1 (GTK_PANED (w->preview_split), panels, TRUE, FALSE);
+  gtk_paned_pack2 (GTK_PANED (w->preview_split), w->preview_frame,
+                   FALSE, FALSE);
+  g_signal_connect (w->preview_split, "size-allocate",
+                    G_CALLBACK (on_preview_split_allocated), w);
+  return w->preview_split;
+}
+
+static void
 update_preview (McWindow *w)
 {
   gboolean on = settings_get ()->preview;
   gint     i;
 
+  update_preview_box (w);
   for (i = 0; i < 2; i++)
     {
       gboolean shows_preview = on && i != w->active;
@@ -1144,6 +1237,8 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
 
   if (settings_get ()->preview && panel == w->panels[w->active])
     mc_preview_show (w->previews[other], mc_panel_get_cursor_entry (panel));
+  else if (w->preview_box != NULL && panel == w->panels[w->active])
+    mc_preview_show (w->preview_box, mc_panel_get_cursor_entry (panel));
   update_commands (w);
 }
 
@@ -1685,6 +1780,7 @@ mc_window_free (gpointer data)
   mc_panel_free (w->panels[1]);
   mc_preview_free (w->previews[0]);
   mc_preview_free (w->previews[1]);
+  mc_preview_free (w->preview_box);
   g_ptr_array_unref (w->bookmarks);
   if (w->notice_timer != 0)
     g_source_remove (w->notice_timer);
@@ -1741,6 +1837,8 @@ build_toolbar (McWindow *w)
     { NULL },
     { "view-reveal", "Hidden files (Ctrl+H)", "app.show-hidden", TRUE },
     { "view-preview", "Preview (F9)", "app.preview", TRUE },
+    { "view-preview-box", "Preview box below the panels (Shift+F9)",
+      "app.preview-box", TRUE },
     { "object-flip-horizontal", "Swap the panels (Ctrl+U)", "win.swap" },
     { NULL },
     { "bookmark-new", "Bookmark this folder (Ctrl+D)", "win.add-bookmark" },
@@ -2033,7 +2131,8 @@ mc_window_new (GtkApplication *app)
   w->toolbar = build_toolbar (w);
   gtk_box_pack_start (GTK_BOX (box), w->toolbar, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), scroller, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), paned, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), build_preview_split (w, paned),
+                      TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_notice (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
@@ -2086,6 +2185,14 @@ mc_window_get_preview (GtkWidget *window, gint side)
   McWindow *w = get_data (window);
 
   return w != NULL && (side == 0 || side == 1) ? w->previews[side] : NULL;
+}
+
+gpointer
+mc_window_get_preview_box (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  return w != NULL ? w->preview_box : NULL;
 }
 
 void

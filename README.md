@@ -27,6 +27,12 @@ system work and are tested. What is not there yet is listed under
   the first page of a PDF by the `pdf-preview` plugin; anything else gets a
   card with its icon, kind, size and date. Tab swaps the sides. Plugins can
   add previewers for other kinds of file
+- A preview box (Shift+F9, *View › Preview Box*) below both panels, which
+  stay visible and usable. It follows the active panel's cursor with the
+  same previewers. Drag the divider above the box to resize its initial
+  200 px height; its height and toggle are remembered in `settings.ini`
+  (`view/preview-box-height` and `view/preview-box`, off by default).
+  F9 temporarily hides the box while the side preview is on
 - The desktop's icons; *View › Manzolo Icons* switches to the [Manzolo
   icon theme](https://github.com/manzolo/manzolo-icons), the dark variant with a dark interface:
   offered when that theme is installed
@@ -84,6 +90,7 @@ system work and are tested. What is not there yet is listed under
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
 | F9 | Preview |
+| Shift+F9 | Preview box below both panels |
 | F11 | Full screen, and back |
 | Ctrl+D | Bookmark this folder |
 | Ctrl+R | Refresh |

@@ -121,5 +121,6 @@ install_data(
   'data' / 'icons' / 'folder-games.svg',
   'data' / 'icons' / 'folder-root.svg',
   'data' / 'icons' / 'view-preview.svg',
+  'data' / 'icons' / 'view-preview-box.svg',
   install_dir: icons_dir,
 )

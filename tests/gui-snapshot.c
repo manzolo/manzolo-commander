@@ -189,6 +189,14 @@ pixel_of (GtkWidget *widget, gint x, gint y)
 
 typedef gboolean (*WidgetTest) (GtkWidget *widget, gconstpointer data);
 
+static gboolean
+is_tool_button_for (GtkWidget *widget, gconstpointer action)
+{
+  return GTK_IS_TOOL_BUTTON (widget) &&
+         g_strcmp0 (gtk_actionable_get_action_name (GTK_ACTIONABLE (widget)),
+                    action) == 0;
+}
+
 static GtkWidget *
 find_widget (GtkWidget *root_widget, WidgetTest test, gconstpointer data)
 {
@@ -243,9 +251,9 @@ preview_in_front (gint side)
 }
 
 static gchar *
-preview_text (gint side)
+text_in_widget (GtkWidget *widget)
 {
-  GtkWidget     *view = find_widget (preview_pane (side), is_type,
+  GtkWidget     *view = find_widget (widget, is_type,
                                      GSIZE_TO_POINTER (GTK_TYPE_TEXT_VIEW));
   GtkTextBuffer *buffer;
   GtkTextIter    start, end;
@@ -255,6 +263,12 @@ preview_text (gint side)
   buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
   gtk_text_buffer_get_bounds (buffer, &start, &end);
   return gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+}
+
+static gchar *
+preview_text (gint side)
+{
+  return text_in_widget (preview_pane (side));
 }
 
 static void
@@ -464,11 +478,13 @@ list_of (gint side)
 
 /* A key pressed with the focus in a panel's list, as the keyboard would. */
 static void
-press_key (gint side, guint keyval)
+press_modified_key (gint side, guint keyval, GdkModifierType modifiers)
 {
   GtkWidget *list = list_of (side);
   GdkEvent  *event = gdk_event_new (GDK_KEY_PRESS);
   GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+  GdkKeymapKey *keys = NULL;
+  gint         n_keys;
 
   /* To the window, which tries its shortcuts first and then gives the key
    * to the widget with the focus: the list. */
@@ -477,8 +493,24 @@ press_key (gint side, guint keyval)
   event->any.send_event = TRUE;
   gdk_event_set_device (event, gdk_seat_get_keyboard (seat));
   event->key.keyval = keyval;
+  event->key.state = modifiers;
+  /* GTK matches accelerators against the hardware code, not just keyval. */
+  if (gdk_keymap_get_entries_for_keyval (
+          gdk_keymap_get_for_display (gdk_display_get_default ()), keyval,
+          &keys, &n_keys) && n_keys > 0)
+    {
+      event->key.hardware_keycode = keys[0].keycode;
+      event->key.group = keys[0].group;
+    }
+  g_free (keys);
   gtk_widget_event (window (), event);
   gdk_event_free (event);
+}
+
+static void
+press_key (gint side, guint keyval)
+{
+  press_modified_key (side, keyval, 0);
 }
 
 static gboolean
@@ -638,6 +670,189 @@ toolbar_icons_found (void)
   return all;
 }
 
+static GtkWidget *
+preview_box_pane (void)
+{
+  McPreview *preview = mc_window_get_preview_box (window ());
+
+  return preview != NULL ? mc_preview_get_widget (preview) : NULL;
+}
+
+/* Anything in `widget` that a click or a key could give the focus to. */
+static gboolean
+can_take_focus (GtkWidget *widget)
+{
+  GList   *children, *l;
+  gboolean found = gtk_widget_get_can_focus (widget);
+
+  if (!found && GTK_IS_CONTAINER (widget))
+    {
+      children = gtk_container_get_children (GTK_CONTAINER (widget));
+      for (l = children; l != NULL && !found; l = l->next)
+        found = can_take_focus (l->data);
+      g_list_free (children);
+    }
+  return found;
+}
+
+static void
+check_box_text (const gchar *expected, gint side)
+{
+  GtkWidget *pane = preview_box_pane ();
+  gchar     *text;
+
+  CHECK (pane != NULL);
+  if (pane == NULL)
+    return;
+  text = text_in_widget (pane);
+  CHECK (g_strcmp0 (text, expected) == 0);
+  g_free (text);
+  CHECK (gtk_widget_get_mapped (pane));
+  CHECK (gtk_widget_get_mapped (list_of (0)));
+  CHECK (gtk_widget_get_mapped (list_of (1)));
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (side));
+  /* Not even a click inside takes the keyboard from the panels. */
+  CHECK (!can_take_focus (pane));
+}
+
+static void
+check_box_height (GtkWidget *frame, gint height)
+{
+  CHECK (ABS (gtk_widget_get_allocated_height (frame) - height) <= 2);
+  CHECK (ABS (settings_get ()->preview_box_height - height) <= 2);
+}
+
+static void
+test_preview_box_resize (GtkWidget *frame)
+{
+  GtkWidget *split = gtk_widget_get_parent (frame);
+  gint       height = gtk_widget_get_allocated_height (frame) + 35;
+
+  /* The same position change as dragging the divider. */
+  gtk_paned_set_position (GTK_PANED (split),
+                          gtk_paned_get_position (GTK_PANED (split)) - 35);
+  wait_ms (250);
+  check_box_height (frame, height);
+
+  /* Both toggles stay on, but only F9 loads and displays a preview. */
+  press_key (1, GDK_KEY_F9);
+  CHECK (settings_get ()->preview && settings_get ()->preview_box);
+  CHECK (preview_box_pane () == NULL);
+  CHECK (!gtk_widget_get_mapped (frame));
+  CHECK (preview_in_front (0));
+  wait_ms (250);
+  press_key (1, GDK_KEY_F9);
+  wait_ms (250);
+  CHECK (!settings_get ()->preview && settings_get ()->preview_box);
+  check_box_height (frame, height);
+  check_box_text ("alfa\n", 1);
+
+  /* Hiding with a cursor update pending must cancel that update. */
+  mc_panel_select_name (panel (1), "foto.png");
+  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  CHECK (!settings_get ()->preview_box);
+  CHECK (preview_box_pane () == NULL);
+  wait_ms (250);
+  CHECK (!gtk_widget_get_mapped (frame));
+  CHECK (settings_get ()->preview_box_height == height);
+  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  wait_ms (250);
+  check_box_height (frame, height);
+}
+
+static void
+test_preview_box (void)
+{
+  GtkWidget *pane, *frame, *image;
+  GdkPixbuf *pixbuf;
+  gchar     *uri;
+
+  CHECK (has_accel ("app.preview-box", "<Shift>F9"));
+  CHECK (!settings_get ()->preview_box);
+  CHECK (preview_box_pane () == NULL);
+  mc_panel_grab_focus (panel (1));
+  mc_panel_select_name (panel (1), "alfa.txt");
+  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  wait_ms (250);
+  CHECK (settings_get ()->preview_box);
+  check_box_text ("alfa\n", 1);
+  pane = preview_box_pane ();
+  if (pane == NULL)
+    return;
+  frame = gtk_widget_get_ancestor (pane, GTK_TYPE_FRAME);
+  check_box_height (frame, 200);
+
+  mc_panel_select_name (panel (1), "foto.png");
+  wait_ms (250);
+  image = find_widget (pane, is_type, GSIZE_TO_POINTER (GTK_TYPE_IMAGE));
+  pixbuf = image != NULL && gtk_image_get_storage_type (GTK_IMAGE (image)) ==
+                              GTK_IMAGE_PIXBUF
+               ? gtk_image_get_pixbuf (GTK_IMAGE (image)) : NULL;
+  CHECK (pixbuf != NULL && gdk_pixbuf_get_width (pixbuf) == 120 &&
+         gdk_pixbuf_get_height (pixbuf) == 80);
+  CHECK (gtk_widget_get_mapped (list_of (0)));
+  CHECK (gtk_widget_get_mapped (list_of (1)));
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (1));
+  take_snapshot ("8-preview-box.png");
+
+  /* Changing the active panel replaces a pending preview from the other. */
+  uri = uri_of ("destra/documenti");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  mc_panel_select_name (panel (0), "dentro.txt");
+  mc_panel_select_name (panel (1), "beta.txt");
+  press_key (1, GDK_KEY_Tab);
+  wait_ms (250);
+  check_box_text ("dentro\n", 0);
+  mc_panel_select_name (panel (1), "alfa.txt");
+  wait_ms (250);
+  check_box_text ("dentro\n", 0); /* an inactive cursor cannot replace it */
+  press_key (0, GDK_KEY_Tab);
+  wait_ms (250);
+  check_box_text ("alfa\n", 1);
+  test_preview_box_resize (frame);
+
+  if (has_plugin_named ("pdf-preview"))
+    {
+      mc_panel_select_name (panel (1), "doc.pdf");
+      wait_ms (250);
+      CHECK (find_widget (preview_box_pane (), is_label_containing,
+                          "1 page") != NULL);
+      CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (1));
+    }
+  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  wait_ms (250);
+  CHECK (preview_box_pane () == NULL);
+  CHECK (gtk_widget_get_mapped (list_of (0)));
+  CHECK (gtk_widget_get_mapped (list_of (1)));
+
+  /* The button on the toolbar: on, then off, the same as Shift+F9. */
+  {
+    GtkWidget *button = find_widget (window (), is_tool_button_for,
+                                     "app.preview-box");
+
+    CHECK (button != NULL && GTK_IS_TOGGLE_TOOL_BUTTON (button));
+    if (button != NULL)
+      {
+        CHECK (!gtk_toggle_tool_button_get_active (
+            GTK_TOGGLE_TOOL_BUTTON (button)));
+        gtk_button_clicked (GTK_BUTTON (gtk_bin_get_child (GTK_BIN (button))));
+        wait_ms (250);
+        CHECK (settings_get ()->preview_box);
+        CHECK (preview_box_pane () != NULL);
+        CHECK (gtk_toggle_tool_button_get_active (
+            GTK_TOGGLE_TOOL_BUTTON (button)));
+        gtk_button_clicked (GTK_BUTTON (gtk_bin_get_child (GTK_BIN (button))));
+        wait_ms (250);
+        CHECK (!settings_get ()->preview_box);
+        CHECK (preview_box_pane () == NULL);
+      }
+  }
+  uri = uri_of ("sinistra");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -656,6 +871,7 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      CHECK (preview_box_pane () == NULL);
       CHECK (toolbar_icons_found ());
       /* The desktop's icons; Manzolo is not installed here, so it is not
        * offered, and asking for it changes nothing. */
@@ -681,7 +897,8 @@ next_step (gpointer user_data)
        * "missing" sign, with or without the Manzolo theme. */
       {
         static const gchar *const own[] = {
-          "edit-move", "edit-rename", "view-preview", "folder-code",
+          "edit-move", "edit-rename", "view-preview", "view-preview-box",
+          "folder-code",
           "folder-games", "folder-cloud", "folder-root", "emblem-favorite"
         };
         guint k;
@@ -1203,6 +1420,7 @@ next_step (gpointer user_data)
       break;
 
     case 23:    /* Compress…: a folder of its own to work in */
+      test_preview_box ();
       if (mc_plugins_find_action ("compress.compress") == NULL)
         {
           /* Skipped only where it cannot be built: with libarchive there,

@@ -11,6 +11,10 @@ McPreview *mc_preview_new  (void);
 void       mc_preview_free (McPreview *preview);
 GtkWidget *mc_preview_get_widget (McPreview *preview);
 
+/* Keeps keyboard focus in the panels, including when a plugin supplies
+ * focusable content. Set before showing entries in the preview box. */
+void mc_preview_set_passive (McPreview *preview);
+
 /* Shows `entry` (NULL: nothing) a moment later, so that moving the cursor
  * quickly over many files does not load each of them. */
 void mc_preview_show     (McPreview *preview, const McEntry *entry);

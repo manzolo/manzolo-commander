@@ -7,7 +7,7 @@
 
 GtkWidget *mc_window_new (GtkApplication *app);
 
-/* Applies the current settings (hidden files) to both panels. */
+/* Applies the current settings (hidden files and previews). */
 void mc_window_apply_settings (GtkWidget *window);
 
 /* Lists both panels again. */
@@ -35,5 +35,7 @@ gboolean mc_window_is_busy (GtkWidget *window);
  * side (0 left, 1 right). */
 guint    mc_window_get_n_bookmarks (GtkWidget *window);
 gpointer mc_window_get_preview     (GtkWidget *window, gint side);
+/* The McPreview* below both panels, NULL while hidden. */
+gpointer mc_window_get_preview_box (GtkWidget *window);
 
 #endif

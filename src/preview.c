@@ -10,6 +10,7 @@ struct _McPreview {
   GtkWidget *content;     /* what shows the file now, or the card */
   McEntry   *pending;     /* to be shown when the timer fires */
   guint      timer;
+  gboolean   passive;     /* the preview box must not take keyboard focus */
 };
 
 /* ---- the program's own previewers --------------------------------------- */
@@ -228,6 +229,21 @@ make_card (const McEntry *entry, const gchar *problem)
 }
 
 static void
+disable_focus (GtkWidget *widget, gpointer user_data)
+{
+  gtk_widget_set_can_focus (widget, FALSE);
+  if (GTK_IS_CONTAINER (widget))
+    gtk_container_forall (GTK_CONTAINER (widget), disable_focus, NULL);
+}
+
+void
+mc_preview_set_passive (McPreview *p)
+{
+  p->passive = TRUE;
+  disable_focus (p->box, NULL);
+}
+
+static void
 set_content (McPreview *p, GtkWidget *content)
 {
   if (p->content != NULL)
@@ -235,6 +251,8 @@ set_content (McPreview *p, GtkWidget *content)
   p->content = content;
   if (content != NULL)
     {
+      if (p->passive)
+        disable_focus (content, NULL);
       gtk_box_pack_start (GTK_BOX (p->box), content, TRUE, TRUE, 0);
       gtk_widget_show_all (content);
     }

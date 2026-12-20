@@ -39,6 +39,9 @@ test_defaults (void)
   settings_set_defaults (&s);
   g_assert_false (s.show_hidden);
   g_assert_false (s.dark_theme);
+  g_assert_false (s.preview);
+  g_assert_false (s.preview_box);
+  g_assert_cmpint (s.preview_box_height, ==, 200);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_cmpint (s.width, ==, 1100);
   g_assert_cmpint (s.height, ==, 650);
@@ -57,6 +60,9 @@ test_round_trip (void)
   settings_set_defaults (&saved);
   saved.show_hidden = TRUE;
   saved.dark_theme = TRUE;
+  saved.preview = TRUE;
+  saved.preview_box = TRUE;
+  saved.preview_box_height = 240;
   saved.manzolo_icons = TRUE;
   saved.width = 1400;
   saved.height = 900;
@@ -70,6 +76,9 @@ test_round_trip (void)
   settings_load_from (&loaded, path);
   g_assert_true (loaded.show_hidden);
   g_assert_true (loaded.dark_theme);
+  g_assert_true (loaded.preview);
+  g_assert_true (loaded.preview_box);
+  g_assert_cmpint (loaded.preview_box_height, ==, 240);
   g_assert_true (loaded.manzolo_icons);
   g_assert_cmpint (loaded.width, ==, 1400);
   g_assert_cmpint (loaded.height, ==, 900);
@@ -89,6 +98,8 @@ test_missing_file_keeps_defaults (void)
 
   settings_set_defaults (&s);
   settings_load_from (&s, "/nonexistent/manzolo-commander/settings.ini");
+  g_assert_false (s.preview_box);
+  g_assert_cmpint (s.preview_box_height, ==, 200);
   g_assert_cmpint (s.width, ==, 1100);
   g_assert_cmpstr (s.editor, ==, "manzolo-notepad");
   settings_clear (&s);
@@ -108,6 +119,8 @@ test_bad_values (void)
                                       "[view]\n"
                                       "show-hidden=forse\n"
                                       "dark-theme=true\n"
+                                      "preview-box=perhaps\n"
+                                      "preview-box-height=small\n"
                                       "[window]\n"
                                       "width=5\n"
                                       "height=molto\n"
@@ -119,6 +132,8 @@ test_bad_values (void)
   settings_load_from (&s, path);
   g_assert_false (s.show_hidden);       /* unreadable: the default */
   g_assert_true (s.dark_theme);         /* the good key is still read */
+  g_assert_false (s.preview_box);
+  g_assert_cmpint (s.preview_box_height, ==, 200);
   g_assert_cmpint (s.width, ==, 500);   /* too small: the minimum */
   g_assert_cmpint (s.height, ==, 650);
   /* An empty editor would leave F4 with nothing to start. */
@@ -126,6 +141,37 @@ test_bad_values (void)
   g_assert_null (s.left);
 
   settings_clear (&s);
+  remove_temp (path);
+}
+
+static void
+test_preview_box_values (void)
+{
+  static const struct {
+    const gchar *text;
+    gboolean     on;
+    gint         height;
+  } cases[] = {
+    { "[view]\npreview=true\n", FALSE, 200 }, /* older settings */
+    { "[view]\npreview-box=true\npreview-box-height=-1\n", TRUE, 80 },
+    { "[view]\npreview-box=false\npreview-box-height=99999\n", FALSE, 10000 },
+  };
+  gchar   *path = temp_path ();
+  Settings s;
+  guint    i;
+
+  settings_set_defaults (&s);
+  g_assert_true (settings_save_to (&s, path));
+  settings_clear (&s);
+  for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      g_assert_true (g_file_set_contents (path, cases[i].text, -1, NULL));
+      settings_set_defaults (&s);
+      settings_load_from (&s, path);
+      g_assert_cmpint (s.preview_box, ==, cases[i].on);
+      g_assert_cmpint (s.preview_box_height, ==, cases[i].height);
+      settings_clear (&s);
+    }
   remove_temp (path);
 }
 
@@ -150,6 +196,7 @@ main (int argc, char **argv)
   g_test_add_func ("/settings/missing-file-keeps-defaults",
                    test_missing_file_keeps_defaults);
   g_test_add_func ("/settings/bad-values", test_bad_values);
+  g_test_add_func ("/settings/preview-box-values", test_preview_box_values);
   g_test_add_func ("/settings/unwritable-path", test_unwritable_path);
 
   return g_test_run ();

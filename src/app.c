@@ -178,6 +178,8 @@ toggle_setting (const gchar *action_name)
     return &s->dark_theme;
   if (g_str_equal (action_name, "preview"))
     return &s->preview;
+  if (g_str_equal (action_name, "preview-box"))
+    return &s->preview_box;
   if (g_str_equal (action_name, "manzolo-icons"))
     return &s->manzolo_icons;
   return NULL;
@@ -264,6 +266,7 @@ static const GActionEntry app_actions[] = {
   { "show-hidden", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
   { "preview", NULL, NULL, "false", on_toggle_changed },
+  { "preview-box", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
 };
 
@@ -332,6 +335,7 @@ setup_menubar (GtkApplication *app)
   static const MenuItem view_items[] = {
     { "_Hidden Files", "app.show-hidden" },
     { "_Preview", "app.preview" },
+    { "Preview _Box", "app.preview-box" },
     { "_Dark Theme", "app.dark-theme" },
     { "_Manzolo Icons", "app.manzolo-icons" },
     { NULL },
@@ -375,6 +379,7 @@ setup_shortcuts (GtkApplication *app)
     { "app.quit", { "F10", "<Primary>q" } },
     { "app.show-hidden", { "<Primary>h" } },
     { "app.preview", { "F9" } },
+    { "app.preview-box", { "<Shift>F9" } },
     { "win.fullscreen", { "F11" } },
     { "win.add-bookmark", { "<Primary>d" } },
     { "win.refresh", { "<Primary>r" } },
@@ -409,7 +414,8 @@ static void
 on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
-                                          "preview", "manzolo-icons" };
+                                          "preview", "preview-box",
+                                          "manzolo-icons" };
   GtkCssProvider *css = gtk_css_provider_new ();
   gchar          *path = settings_default_path ();
   gsize           i;
