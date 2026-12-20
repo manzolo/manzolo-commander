@@ -11,7 +11,8 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/build/snapshots}
-display=:98
+# GUI_DISPLAY: another number, for two runs at once.
+display=${GUI_DISPLAY:-:98}
 
 # Without broadwayd there is nothing to run on: skipped (77, for meson).
 command -v broadwayd >/dev/null 2>&1 || {
