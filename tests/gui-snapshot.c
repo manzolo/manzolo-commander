@@ -591,6 +591,53 @@ has_accel (const gchar *action, const gchar *accel)
   return found;
 }
 
+/* Every icon of the toolbar is found in the icon theme in use: none is
+ * GTK's "missing" sign. The names not found go to stderr. */
+static gboolean
+toolbar_icons_found (void)
+{
+  GtkWidget *toolbar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  gboolean   all = TRUE;
+  gint       i, n;
+
+  if (toolbar == NULL)
+    return FALSE;
+  n = gtk_toolbar_get_n_items (GTK_TOOLBAR (toolbar));
+  for (i = 0; i < n; i++)
+    {
+      GtkToolItem *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (toolbar), i);
+      GtkWidget   *widget;
+      GIcon       *icon = NULL;
+      GtkIconInfo *info;
+
+      if (!GTK_IS_TOOL_BUTTON (item))
+        continue;
+      widget = gtk_tool_button_get_icon_widget (GTK_TOOL_BUTTON (item));
+      if (widget != NULL && GTK_IS_IMAGE (widget) &&
+          gtk_image_get_storage_type (GTK_IMAGE (widget)) == GTK_IMAGE_GICON)
+        {
+          gtk_image_get_gicon (GTK_IMAGE (widget), &icon, NULL);
+          g_object_ref (icon);
+        }
+      else
+        icon = g_themed_icon_new (
+            gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (item)));
+      info = gtk_icon_theme_lookup_by_gicon (gtk_icon_theme_get_default (),
+                                             icon, 24, 0);
+      if (info == NULL)
+        {
+          gchar *names = g_icon_to_string (icon);
+
+          g_printerr ("no icon in the theme for %s\n", names);
+          g_free (names);
+          all = FALSE;
+        }
+      g_clear_object (&info);
+      g_object_unref (icon);
+    }
+  return all;
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -609,6 +656,7 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      CHECK (toolbar_icons_found ());
       /* The desktop's icons; Manzolo is not installed here, so it is not
        * offered, and asking for it changes nothing. */
       {

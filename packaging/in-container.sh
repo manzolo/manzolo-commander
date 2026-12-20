@@ -40,6 +40,10 @@ depends=$(cd /tmp/shlibs && dpkg-shlibdeps -O "$pkg/usr/bin/$name" \
   $(find "$pkg/usr/lib" -name '*.so') |
   sed -n 's/^shlibs:Depends=//p')
 [ -n "$depends" ] || { echo "no dependencies found" >&2; exit 1; }
+# The icons are SVG (the program's own, and the symbolic ones Adwaita 48
+# keeps for actions): GTK draws them only with this loader, which GTK
+# merely recommends, and a system installed without recommends lacks.
+depends="$depends, librsvg2-common"
 
 mkdir "$pkg/DEBIAN"
 cat > "$pkg/DEBIAN/control" <<CONTROL

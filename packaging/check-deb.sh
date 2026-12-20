@@ -20,6 +20,10 @@ apt-get install -y -qq --no-install-recommends /tmp/package.deb libgtk-3-bin \
   >/dev/null
 
 test -x /usr/bin/manzolo-commander
+# Installed without recommends, as a minimal system is: the SVG loader
+# comes all the same, or the icons would be GTK's "missing" sign.
+dpkg -s librsvg2-common >/dev/null 2>&1 ||
+  { echo "librsvg2-common did not come with the package" >&2; exit 1; }
 test -f /usr/share/applications/it.manzolo.Commander.desktop
 test -f /usr/share/icons/hicolor/scalable/apps/it.manzolo.Commander.svg
 test -f /usr/share/doc/manzolo-commander/copyright
