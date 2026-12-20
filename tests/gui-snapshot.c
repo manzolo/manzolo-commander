@@ -678,6 +678,19 @@ preview_box_pane (void)
   return preview != NULL ? mc_preview_get_widget (preview) : NULL;
 }
 
+/* Shift+F9, then the time it takes: a busy machine (the CI) can be
+ * slower than a fixed wait. `on`: what the box should be after it. */
+static void
+press_shift_f9 (gboolean on)
+{
+  gint i;
+
+  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  for (i = 0; i < 60 && settings_get ()->preview_box != on; i++)
+    wait_ms (50);
+  wait_ms (250);
+}
+
 /* Anything in `widget` that a click or a key could give the focus to. */
 static gboolean
 can_take_focus (GtkWidget *widget)
@@ -749,15 +762,217 @@ test_preview_box_resize (GtkWidget *frame)
 
   /* Hiding with a cursor update pending must cancel that update. */
   mc_panel_select_name (panel (1), "foto.png");
-  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  press_shift_f9 (FALSE);
   CHECK (!settings_get ()->preview_box);
   CHECK (preview_box_pane () == NULL);
   wait_ms (250);
   CHECK (!gtk_widget_get_mapped (frame));
   CHECK (settings_get ()->preview_box_height == height);
-  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  press_shift_f9 (TRUE);
   wait_ms (250);
   check_box_height (frame, height);
+}
+
+/* ---- richer previews: thumbnailers and archives ------------------------ */
+
+/* Thumbnailers of the test's own, in the user's data folder (the test's
+ * HOME), which comes before the system's: one copies a known picture,
+ * one fails, one never ends. */
+static void
+write_thumbnailer (const gchar *name, const gchar *text)
+{
+  gchar *dir = g_build_filename (g_get_user_data_dir (), "thumbnailers",
+                                 NULL);
+  gchar *path = g_build_filename (dir, name, NULL);
+
+  /* Only ever in the test's own HOME. */
+  CHECK (g_str_has_prefix (dir, g_get_home_dir ()) &&
+         g_strcmp0 (g_getenv ("GDK_BACKEND"), "broadway") == 0);
+  g_mkdir_with_parents (dir, 0700);
+  CHECK (g_file_set_contents (path, text, -1, NULL));
+  g_free (path);
+  g_free (dir);
+}
+
+static void
+write_fake_thumbnailers (void)
+{
+  GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 64, 48);
+  gchar     *picture = path_of ("picture.png");
+  gchar     *text;
+
+  gdk_pixbuf_fill (pixbuf, 0x2f78e0ff);
+  CHECK (gdk_pixbuf_save (pixbuf, picture, "png", NULL, NULL));
+  g_object_unref (pixbuf);
+  text = g_strdup_printf ("[Thumbnailer Entry]\nTryExec=cp\n"
+                          "Exec=cp '%s' %%o\nMimeType=video/mp4;\n",
+                          picture);
+  write_thumbnailer ("fake-video.thumbnailer", text);
+  g_free (text);
+  write_thumbnailer ("fake-broken.thumbnailer",
+              "[Thumbnailer Entry]\nExec=false %o\nMimeType=video/webm;\n");
+  write_thumbnailer ("fake-slow.thumbnailer",
+              "[Thumbnailer Entry]\nExec=sleep 30\n"
+              "MimeType=video/x-matroska;\n");
+  g_free (picture);
+}
+
+/* Waits until `widget` holds something `test` accepts, a few seconds at
+ * most. */
+static GtkWidget *
+wait_for (GtkWidget *(*find) (gconstpointer), gconstpointer data)
+{
+  GtkWidget *found = NULL;
+  gint       i;
+
+  /* The preview before stays a moment (mc_preview_show waits): not that. */
+  wait_ms (300);
+  for (i = 0; i < 100 && found == NULL; i++)
+    {
+      wait_ms (50);
+      found = find (data);
+    }
+  return found;
+}
+
+static GtkWidget *
+preview_image (gconstpointer unused)
+{
+  GtkWidget *image = find_widget (preview_pane (1), is_type,
+                                  GSIZE_TO_POINTER (GTK_TYPE_IMAGE));
+
+  return image != NULL && gtk_image_get_storage_type (GTK_IMAGE (image)) ==
+                              GTK_IMAGE_PIXBUF
+             ? image
+             : NULL;
+}
+
+static GtkWidget *
+preview_label (gconstpointer text)
+{
+  return find_widget (preview_pane (1), is_label_containing, text);
+}
+
+/* The pictures the plugin kept: those whole, and those half drawn. */
+static void
+count_kept (guint *whole, guint *parts)
+{
+  gchar       *dir = path_of ("cache/manzolo-commander/thumbnails");
+  GDir        *d = g_dir_open (dir, 0, NULL);
+  const gchar *name;
+
+  *whole = *parts = 0;
+  while (d != NULL && (name = g_dir_read_name (d)) != NULL)
+    {
+      if (g_str_has_suffix (name, ".part.png"))
+        (*parts)++;
+      else if (g_str_has_suffix (name, ".png"))
+        (*whole)++;
+    }
+  if (d != NULL)
+    g_dir_close (d);
+  g_free (dir);
+}
+
+static void
+test_rich_previews (void)
+{
+  static const gchar zip[] =
+      "\x50\x4b\x03\x04\x14\x00\x00\x00\x00\x00\x00\x48\x94\x5d\x00\x00"
+      "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x64\x6f"
+      "\x63\x73\x2f\x50\x4b\x03\x04\x14\x00\x00\x00\x00\x00\x00\x48\x94"
+      "\x5d\x6a\x39\xe0\xd0\x05\x00\x00\x00\x05\x00\x00\x00\x0a\x00\x00"
+      "\x00\x64\x6f\x63\x73\x2f\x61\x2e\x74\x78\x74\x61\x6c\x70\x68\x61"
+      "\x50\x4b\x03\x04\x14\x00\x00\x00\x00\x00\x00\x48\x94\x5d\x9b\xec"
+      "\xf0\xfb\x03\x00\x00\x00\x03\x00\x00\x00\x05\x00\x00\x00\x62\x2e"
+      "\x74\x78\x74\x62\x65\x74\x50\x4b\x01\x02\x14\x03\x14\x00\x00\x00"
+      "\x00\x00\x00\x48\x94\x5d\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+      "\x00\x00\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10\x00\xed\x41"
+      "\x00\x00\x00\x00\x64\x6f\x63\x73\x2f\x50\x4b\x01\x02\x14\x03\x14"
+      "\x00\x00\x00\x00\x00\x00\x48\x94\x5d\x6a\x39\xe0\xd0\x05\x00\x00"
+      "\x00\x05\x00\x00\x00\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+      "\x00\xa4\x01\x23\x00\x00\x00\x64\x6f\x63\x73\x2f\x61\x2e\x74\x78"
+      "\x74\x50\x4b\x01\x02\x14\x03\x14\x00\x00\x00\x00\x00\x00\x48\x94"
+      "\x5d\x9b\xec\xf0\xfb\x03\x00\x00\x00\x03\x00\x00\x00\x05\x00\x00"
+      "\x00\x00\x00\x00\x00\x00\x00\x00\x00\xa4\x01\x50\x00\x00\x00\x62"
+      "\x2e\x74\x78\x74\x50\x4b\x05\x06\x00\x00\x00\x00\x03\x00\x03\x00"
+      "\x9e\x00\x00\x00\x76\x00\x00\x00\x00\x00";
+  GtkWidget *image;
+  gchar     *path;
+  guint      whole, parts;
+
+  CHECK (has_plugin_named ("thumbnail-preview"));
+  write_file ("destra/film.mp4", "not really a film");
+  write_file ("destra/rotto.webm", "not really a film");
+  write_file ("destra/lento.mkv", "not really a film");
+  path = path_of ("destra/pacco.zip");
+  CHECK (g_file_set_contents (path, zip, sizeof zip - 1, NULL));
+  g_free (path);
+  mc_panel_reload (panel (0));
+  wait_ms (300);
+
+  /* A video: the picture its thumbnailer draws, and what it is. */
+  mc_panel_select_name (panel (0), "film.mp4");
+  image = wait_for (preview_image, NULL);
+  CHECK (image != NULL);
+  if (image != NULL)
+    {
+      GdkPixbuf *pixbuf = gtk_image_get_pixbuf (GTK_IMAGE (image));
+      gint       w = gdk_pixbuf_get_width (pixbuf);
+      gint       h = gdk_pixbuf_get_height (pixbuf);
+
+      /* The known picture, 4:3 and blue, scaled to the pane. */
+      CHECK (w > 64 && ABS (w * 3 - h * 4) <= 4);
+      CHECK (gdk_pixbuf_get_pixels (pixbuf)[2] == 0xe0);
+    }
+  CHECK (preview_label (" · ") != NULL);
+  take_snapshot ("6b-preview-video.png");
+  count_kept (&whole, &parts);
+  CHECK (whole == 1 && parts == 0);
+
+  /* Seen again: from the kept picture, at once, even with the
+   * thumbnailer unable to draw it now. */
+  path = path_of ("picture.png");
+  g_remove (path);
+  g_free (path);
+  mc_panel_select_name (panel (0), "alfa.txt");
+  wait_ms (300);
+  mc_panel_select_name (panel (0), "film.mp4");
+  wait_ms (300);
+  CHECK (preview_image (NULL) != NULL);
+  CHECK (find_widget (preview_pane (1), is_type,
+                      GSIZE_TO_POINTER (GTK_TYPE_SPINNER)) == NULL);
+
+  /* A thumbnailer that fails says so. */
+  mc_panel_select_name (panel (0), "rotto.webm");
+  CHECK (wait_for (preview_label, "No picture could be made") != NULL);
+
+  /* One that takes long: a spinner meanwhile; moving on forgets it. */
+  mc_panel_select_name (panel (0), "lento.mkv");
+  wait_ms (400);
+  CHECK (find_widget (preview_pane (1), is_type,
+                      GSIZE_TO_POINTER (GTK_TYPE_SPINNER)) != NULL);
+  count_kept (&whole, &parts);
+  CHECK (whole == 1);
+
+  /* An archive: how much it holds, and the names. */
+  mc_panel_select_name (panel (0), "pacco.zip");
+  if (has_plugin_named ("archive-preview"))
+    {
+      GtkWidget *items;
+
+      CHECK (wait_for (preview_label, "2 files, 1 folder") != NULL);
+      items = preview_label ("docs/a.txt");
+      CHECK (items != NULL && strstr (gtk_label_get_text (GTK_LABEL (items)),
+                                       "b.txt") != NULL);
+      take_snapshot ("6c-preview-archive.png");
+    }
+  else
+    CHECK (g_getenv ("MC_EXPECT_COMPRESS") == NULL);
+  /* The slow one was stopped: nothing half drawn is left. */
+  wait_ms (300);
+  count_kept (&whole, &parts);
+  CHECK (parts == 0);
 }
 
 static void
@@ -772,7 +987,7 @@ test_preview_box (void)
   CHECK (preview_box_pane () == NULL);
   mc_panel_grab_focus (panel (1));
   mc_panel_select_name (panel (1), "alfa.txt");
-  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  press_shift_f9 (TRUE);
   wait_ms (250);
   CHECK (settings_get ()->preview_box);
   check_box_text ("alfa\n", 1);
@@ -820,7 +1035,7 @@ test_preview_box (void)
                           "1 page") != NULL);
       CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (1));
     }
-  press_modified_key (1, GDK_KEY_F9, GDK_SHIFT_MASK);
+  press_shift_f9 (FALSE);
   wait_ms (250);
   CHECK (preview_box_pane () == NULL);
   CHECK (gtk_widget_get_mapped (list_of (0)));
@@ -1176,8 +1391,9 @@ next_step (gpointer user_data)
           CHECK (image != NULL &&
                  gtk_image_get_storage_type (GTK_IMAGE (image)) ==
                      GTK_IMAGE_PIXBUF);
-          snapshot ("6-preview-pdf.png");
+          take_snapshot ("6-preview-pdf.png");
         }
+      test_rich_previews ();
       break;
 
     case 18:    /* Tab: the other panel comes back, the preview moves to this
@@ -1561,6 +1777,15 @@ main (int argc, char **argv)
   out_dir = argv[1];
 
   root = g_dir_make_tmp ("manzolo-commander-XXXXXX", NULL);
+  /* The test's own cache: no picture of its files among the user's.
+   * Before GLib reads it once and for all. */
+  {
+    gchar *cache = g_build_filename (root, "cache", NULL);
+
+    g_setenv ("XDG_CACHE_HOME", cache, TRUE);
+    g_free (cache);
+  }
+  write_fake_thumbnailers ();
   write_file ("sinistra/alfa.txt", "alfa\n");
   write_file ("sinistra/beta.txt", "beta\n");
   write_file ("sinistra/.nascosto", "x\n");

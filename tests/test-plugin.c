@@ -143,7 +143,8 @@ has_pdf_preview (void)
 static guint
 optional_plugins (void)
 {
-  return (has_pdf_preview () ? 1 : 0) + (has_plugin ("compress") ? 1 : 0);
+  return (has_pdf_preview () ? 1 : 0) + (has_plugin ("compress") ? 1 : 0) +
+         (has_plugin ("archive-preview") ? 1 : 0) + 1; /* thumbnails */
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and
@@ -166,6 +167,62 @@ test_load_dir (void)
                     ==, optional_plugins ());
   g_test_assert_expected_messages ();
   g_assert_cmpuint (mc_plugins_get_all ()->len, ==, 1 + optional_plugins ());
+}
+
+static const McPreviewer *
+previewer_named (const gchar *id)
+{
+  const GPtrArray *all = mc_plugins_get_previewers ();
+  guint            i;
+
+  for (i = 0; i < all->len; i++)
+    if (g_str_equal (((const McPreviewer *) all->pdata[i])->id, id))
+      return all->pdata[i];
+  return NULL;
+}
+
+/* Archives: the archive kinds only, local ones; an office document is a
+ * zip too, but not one to list. */
+static void
+test_archive_preview (void)
+{
+  const McPreviewer *p;
+  McEntry            entry = { 0 };
+
+  if (!has_plugin ("archive-preview"))
+    {
+      g_test_skip ("built without libarchive");
+      return;
+    }
+  p = previewer_named ("archive-preview.archives");
+  g_assert_nonnull (p);
+  entry.name = (gchar *) "a.zip";
+  entry.uri = (gchar *) "file:///tmp/a.zip";
+  g_assert_true (p->applies (&entry, "application/zip", p->user_data));
+  g_assert_true (p->applies (&entry, "application/x-compressed-tar",
+                             p->user_data));
+  g_assert_false (p->applies (
+      &entry, "application/vnd.openxmlformats-officedocument."
+              "wordprocessingml.document", p->user_data));
+  g_assert_false (p->applies (&entry, "text/plain", p->user_data));
+  entry.uri = (gchar *) "sftp://host/a.zip";
+  g_assert_false (p->applies (&entry, "application/zip", p->user_data));
+}
+
+/* Thumbnails: never for what the program shows better itself. */
+static void
+test_thumbnail_preview (void)
+{
+  const McPreviewer *p = previewer_named ("thumbnail-preview.thumbnailers");
+  McEntry            entry = { 0 };
+
+  g_assert_nonnull (p);
+  entry.name = (gchar *) "x";
+  entry.uri = (gchar *) "file:///tmp/x";
+  g_assert_false (p->applies (&entry, "text/plain", p->user_data));
+  g_assert_false (p->applies (&entry, "image/png", p->user_data));
+  entry.is_dir = TRUE;
+  g_assert_false (p->applies (&entry, "inode/directory", p->user_data));
 }
 
 /* The PDF preview offers itself for local PDFs only. */
@@ -253,6 +310,8 @@ main (int argc, char **argv)
   g_test_add_func ("/plugin/example-plugin", test_example_plugin);
   g_test_add_func ("/plugin/load-dir", test_load_dir);
   g_test_add_func ("/plugin/pdf-preview", test_pdf_preview);
+  g_test_add_func ("/plugin/archive-preview", test_archive_preview);
+  g_test_add_func ("/plugin/thumbnail-preview", test_thumbnail_preview);
   g_test_add_func ("/plugin/compress-offered", test_compress_offered);
 
   return g_test_run ();

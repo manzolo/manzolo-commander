@@ -46,3 +46,52 @@ if libarchive.found()
     ),
   )
 endif
+
+# Videos, covers, fonts, e-books: the system's thumbnailers. Nothing to
+# build against: GIO runs them.
+thumbnailers_core = static_library('thumbnailers',
+  'thumbnail-preview/thumbnailers.c',
+  dependencies: gtk,
+  pic: true,
+)
+thumbnail_preview_plugin = shared_module('thumbnail-preview',
+  'thumbnail-preview/thumbnail-preview.c',
+  include_directories: public_inc,
+  link_with: thumbnailers_core,
+  dependencies: gtk,
+  name_prefix: '',
+  install: true,
+  install_dir: plugin_dir,
+)
+test('thumbnailers',
+  executable('test-thumbnailers', '..' / 'tests' / 'test-thumbnailers.c',
+    include_directories: include_directories('.'),
+    link_with: thumbnailers_core,
+    dependencies: gtk,
+  ),
+)
+
+# What an archive holds, where libarchive is there.
+if libarchive.found()
+  archive_list_core = static_library('archive-list',
+    'archive-preview/archive-list.c',
+    dependencies: [gtk, libarchive],
+    pic: true,
+  )
+  archive_preview_plugin = shared_module('archive-preview',
+    'archive-preview/archive-preview.c',
+    include_directories: public_inc,
+    link_with: archive_list_core,
+    dependencies: [gtk, libarchive],
+    name_prefix: '',
+    install: true,
+    install_dir: plugin_dir,
+  )
+  test('archive-list',
+    executable('test-archive-list', '..' / 'tests' / 'test-archive-list.c',
+      include_directories: include_directories('.'),
+      link_with: archive_list_core,
+      dependencies: [gtk, libarchive],
+    ),
+  )
+endif

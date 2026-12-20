@@ -106,7 +106,9 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
   env: gui_env,
   depends: [gui_snapshot, example_plugin] +
     (libarchive.found() ? [compress_plugin] : []) +
-    (poppler.found() ? [pdf_preview_plugin] : []),
+    (poppler.found() ? [pdf_preview_plugin] : []) +
+    [thumbnail_preview_plugin] +
+    (libarchive.found() ? [archive_preview_plugin] : []),
   timeout: 600,
   is_parallel: false,
 )

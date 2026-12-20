@@ -24,7 +24,15 @@ system work and are tested. What is not there yet is listed under
   for home and each of the desktop's folders
 - A preview (F9): the other side shows the file under the cursor, a moment
   after the cursor stops. Images and text are shown by the program itself;
-  the first page of a PDF by the `pdf-preview` plugin; anything else gets a
+  the first page of a PDF by the `pdf-preview` plugin; what an archive
+  holds (zip, tar.gz and the other tars, 7z, rar, iso, deb...: how many
+  files and folders, their size unpacked, the first 200 names) by
+  `archive-preview`; videos, audio covers, fonts, e-books and comics by
+  `thumbnail-preview`, which runs the thumbnailers the system has (the
+  freedesktop convention file managers use; a picture the desktop already
+  made is shown at once, the others are drawn in the background and kept
+  in `~/.cache/manzolo-commander/thumbnails`). Archives and pictures are
+  read in the background: moving on stops them. Anything else gets a
   card with its icon, kind, size and date. Tab swaps the sides. Plugins can
   add previewers for other kinds of file
 - A preview box (Shift+F9, *View › Preview Box*) below both panels, which
@@ -197,7 +205,11 @@ plugin (the SHA-256 of the selected files).
   `applies` gets the entry and its kind (`content_type`, never NULL), its
   `create` returns the widget, sized to fit. Previewers of plugins are asked
   before the program's own. [`plugins/pdf-preview/`](plugins/pdf-preview/pdf-preview.c)
-  is a real one, built only where Poppler is installed (`libpoppler-glib-dev`).
+  is a real one, built only where Poppler is installed (`libpoppler-glib-dev`);
+  [`plugins/archive-preview/`](plugins/archive-preview/archive-preview.c) and
+  [`plugins/thumbnail-preview/`](plugins/thumbnail-preview/thumbnail-preview.c)
+  show how a slow preview fills its widget later, from a thread or another
+  program, and stops when the widget goes.
 
 - A `McAction`: an entry of the context menu, with an optional `applies` that
   decides for which selections it is shown. External viewers and editors are
