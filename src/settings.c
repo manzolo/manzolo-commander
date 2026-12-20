@@ -26,6 +26,7 @@ settings_set_defaults (Settings *s)
   s->show_hidden = FALSE;
   s->dark_theme = FALSE;
   s->preview = FALSE;
+  s->activity_log = FALSE;
   s->preview_box = FALSE;
   s->preview_box_height = 200;
   s->manzolo_icons = FALSE;
@@ -109,6 +110,8 @@ settings_load_from (Settings *s, const gchar *path)
                                      s->show_hidden);
       s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
                                     s->dark_theme);
+      s->activity_log = read_boolean (kf, GROUP_VIEW, "activity-log",
+                                      s->activity_log);
       s->preview = read_boolean (kf, GROUP_VIEW, "preview", s->preview);
       s->preview_box = read_boolean (kf, GROUP_VIEW, "preview-box",
                                      s->preview_box);
@@ -137,6 +140,7 @@ settings_save_to (const Settings *s, const gchar *path)
 
   g_key_file_set_boolean (kf, GROUP_VIEW, "show-hidden", s->show_hidden);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "activity-log", s->activity_log);
   g_key_file_set_boolean (kf, GROUP_VIEW, "preview", s->preview);
   g_key_file_set_boolean (kf, GROUP_VIEW, "preview-box", s->preview_box);
   g_key_file_set_integer (kf, GROUP_VIEW, "preview-box-height",

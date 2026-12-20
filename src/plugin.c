@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "vfs.h"
+#include "window.h"
 
 #ifndef PLUGIN_DIR
 #define PLUGIN_DIR "/usr/local/lib/manzolo-commander/plugins"
@@ -88,6 +89,13 @@ host_refresh_panels (void)
     refresh_func ();
 }
 
+static void
+host_log_activity (GtkWindow *parent, const gchar *message)
+{
+  if (parent != NULL)
+    mc_window_log_activity (GTK_WIDGET (parent), message);
+}
+
 static const McHostApi host_api = {
   MC_PLUGIN_API_VERSION,
   host_register_vfs,
@@ -95,6 +103,7 @@ static const McHostApi host_api = {
   host_show_message,
   host_refresh_panels,
   host_register_previewer,
+  host_log_activity,
 };
 
 /* ---- loading ------------------------------------------------------------ */

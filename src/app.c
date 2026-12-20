@@ -16,21 +16,61 @@
 #define APP_VERSION "dev"
 #endif
 
+/* Depth belongs to the containers, never individual file rows. Theme colours
+ * keep the same quiet relief in light and dark, with either icon set. */
 static const gchar STYLE[] =
-    /* The path bar of the active panel stands out: bold, underlined in
-     * the theme's accent. The other one stays readable, only plainer. */
-    ".mc-panel.mc-active .mc-path {"
-    "  font-weight: bold;"
-    "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
-    /* And so does its cursor: the other panel's is a shade, with the
-     * text in full colour. */
+    ".mc-panel { margin: 6px; padding: 3px; border-radius: 7px;"
+    "  background-color: @theme_bg_color;"
+    "  border: 1px solid alpha(@theme_fg_color, 0.18);"
+    "  box-shadow: 0 2px 3px alpha(black, 0.14),"
+    "              inset 0 1px alpha(white, 0.12); }"
+    ".mc-panel.mc-active {"
+    "  border-color: alpha(@theme_selected_bg_color, 0.8);"
+    "  box-shadow: 0 2px 5px alpha(black, 0.18),"
+    "              0 0 3px alpha(@theme_selected_bg_color, 0.3),"
+    "              inset 0 1px alpha(white, 0.18); }"
+    ".mc-path { border-radius: 4px; margin-bottom: 3px;"
+    "  background-image: linear-gradient(to bottom,"
+    "    mix(@theme_bg_color, @theme_base_color, 0.7), @theme_bg_color);"
+    "  box-shadow: inset 0 1px alpha(white, 0.12),"
+    "              0 1px 2px alpha(black, 0.10); }"
+    ".mc-panel.mc-active .mc-path { font-weight: bold;"
+    "  border-color: alpha(@theme_selected_bg_color, 0.6); }"
+    ".mc-panel treeview header button {"
+    "  background-image: linear-gradient(to bottom,"
+    "    mix(@theme_bg_color, @theme_base_color, 0.35), @theme_bg_color);"
+    "  box-shadow: inset 0 1px alpha(white, 0.12),"
+    "              inset 0 -1px alpha(@theme_fg_color, 0.12); }"
     ".mc-panel:not(.mc-active) treeview.view:selected {"
     "  background-color: alpha(@theme_selected_bg_color, 0.3);"
     "  color: @theme_fg_color; }"
+    ".mc-inset { padding: 5px 8px; border-radius: 4px;"
+    "  background-color: mix(@theme_bg_color, @theme_base_color, 0.5);"
+    "  border: 1px solid alpha(@theme_fg_color, 0.14);"
+    "  box-shadow: inset 0 2px 3px alpha(black, 0.16),"
+    "              0 1px alpha(white, 0.10); }"
+    ".mc-preview-frame { margin: 3px 6px 6px; padding: 6px; }"
+    ".mc-preview-frame > border { border: none; }"
+    ".mc-bookmarks { padding: 3px 6px; }"
+    ".mc-bookmarks button, .mc-keybar button {"
+    "  background-image: linear-gradient(to bottom,"
+    "    mix(@theme_bg_color, @theme_base_color, 0.5), @theme_bg_color);"
+    "  border: 1px solid alpha(@theme_fg_color, 0.2);"
+    "  box-shadow: inset 0 1px alpha(white, 0.16),"
+    "              0 2px 1px alpha(black, 0.16);"
+    "  border-radius: 5px; }"
+    ".mc-bookmarks button { padding: 3px 9px; margin: 0 4px 2px 0; }"
+    ".mc-keybar { padding: 5px 4px 7px; }"
+    ".mc-keybar button { padding: 5px 6px; margin: 0 3px; }"
+    ".mc-bookmarks button:hover, .mc-keybar button:hover {"
+    "  border-color: alpha(@theme_selected_bg_color, 0.7); }"
+    ".mc-bookmarks button:active, .mc-keybar button:active {"
+    "  box-shadow: inset 0 2px 3px alpha(black, 0.2); }"
+    ".mc-keybar button:disabled { opacity: 0.55; box-shadow: none; }"
+    ".mc-activity { margin: 0 6px 3px; }"
+    ".mc-activity button { padding: 2px 8px; }"
+    ".mc-activity textview { padding: 6px; }"
     ".mc-error { color: @error_color; }"
-    /* The function keys: flat, the key itself in bold. */
-    ".mc-keybar { padding: 2px 4px; }"
-    ".mc-keybar button { padding: 4px 6px; border-radius: 4px; }"
     ".mc-toolbar { padding: 2px 4px; }"
     ".mc-toolbar toolbutton > button { padding: 4px 6px; }";
 
@@ -178,6 +218,8 @@ toggle_setting (const gchar *action_name)
     return &s->dark_theme;
   if (g_str_equal (action_name, "preview"))
     return &s->preview;
+  if (g_str_equal (action_name, "activity-log"))
+    return &s->activity_log;
   if (g_str_equal (action_name, "preview-box"))
     return &s->preview_box;
   if (g_str_equal (action_name, "manzolo-icons"))
@@ -266,6 +308,7 @@ static const GActionEntry app_actions[] = {
   { "show-hidden", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
   { "preview", NULL, NULL, "false", on_toggle_changed },
+  { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "preview-box", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
 };
@@ -335,6 +378,7 @@ setup_menubar (GtkApplication *app)
   static const MenuItem view_items[] = {
     { "_Hidden Files", "app.show-hidden" },
     { "_Preview", "app.preview" },
+    { "Activity _Log", "app.activity-log" },
     { "Preview _Box", "app.preview-box" },
     { "_Dark Theme", "app.dark-theme" },
     { "_Manzolo Icons", "app.manzolo-icons" },
@@ -414,7 +458,7 @@ static void
 on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
-                                          "preview", "preview-box",
+                                          "preview", "preview-box", "activity-log",
                                           "manzolo-icons" };
   GtkCssProvider *css = gtk_css_provider_new ();
   gchar          *path = settings_default_path ();

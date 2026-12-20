@@ -26,7 +26,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused when it is loaded. */
-#define MC_PLUGIN_API_VERSION 2
+#define MC_PLUGIN_API_VERSION 3
 
 /* ---- entries ------------------------------------------------------------ */
 
@@ -167,6 +167,9 @@ typedef struct {
   /* Reloads both panels, after an action that changed the files. */
   void (*refresh_panels) (void);
   void (*register_previewer) (const McPreviewer *previewer);
+
+  /* One completed result or failure, on the main thread. In memory only. */
+  void (*log_activity) (GtkWindow *parent, const gchar *message);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

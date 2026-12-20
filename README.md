@@ -16,6 +16,19 @@ system work and are tested. What is not there yet is listed under
   file has the icon of its kind (image, PDF, archive, script...); the
   desktop's own folders (home, Desktop, Downloads...) have theirs, and links
   an arrow
+- Subtle raised panel cards, an accent edge on the active side, shaded path
+  bars and headers, bookmark chips and function-key keycaps. Status lines
+  and the preview box are inset. All relief uses GTK 3 CSS and theme colors,
+  in light and dark with desktop or Manzolo icons; file rows and listing
+  behavior are unchanged
+- *View › Activity Log* enables a small button below the panels. Click it
+  to slide the history open or closed; each new result also appears beside
+  the button for five seconds. The setting is `view/activity-log` in
+  `settings.ini`, off by default. When off, the whole strip takes no space.
+  The last 200 timestamped results stay in memory for this session, including
+  while hidden: copy, move, delete, rename, new folder/file, compression,
+  failures and cancellations. Skipped files are reported separately.
+  History is never saved to disk and starts empty on the next launch
 - A bar of icons for the commands used most, and a bar of bookmarks: a
   name, a location and an icon each, chosen from a grid. Ctrl+D (or the
   last icon) bookmarks the folder of the active panel; the right button on
@@ -233,7 +246,10 @@ plugin (the SHA-256 of the selected files).
 - What a plugin registers must stay valid until the program ends: use
   static data. A loaded plugin is never unloaded.
 - A plugin built for another `MC_PLUGIN_API_VERSION` is refused before any of
-  its code runs. So is a second plugin with the same name.
+  its code runs. A second plugin with the same name is also refused.
+  The current API is version 3: rebuild external plugins
+  against `include/mc-plugin.h`. Its new `log_activity(parent, message)` host
+  callback records a result on the main thread, after work finishes or fails.
 - The functions of a `McVfs` may be called from a worker thread, and must
   report failures through their `GError`.
 - `open_write`, `copy_file` and `move` take an `overwrite` flag, and without
@@ -249,7 +265,7 @@ plugin (the SHA-256 of the selected files).
 meson test -C build        # or: make test
 ```
 
-Four groups, none of which needs a display:
+Seven groups, none of which needs a display (Compress needs libarchive):
 
 - `test-operations`: copy, move and delete on a small known tree, including
   merges, links, a provider without short cuts and a read-only one, and the
@@ -260,14 +276,27 @@ Four groups, none of which needs a display:
 - `test-plugin`: the example plugin is loaded and does what it says; a
   plugin for another version, one that fails to start and a library that is
   not a plugin are refused, each for its reason
-- `test-settings`: the preferences
+- `test-settings`: the preferences, including the activity-log default and
+  saved toggle
+- `test-bookmarks`: bookmark storage and ordering
+- `test-compress`: archive contents and failure cleanup
+- `test-activity`: timestamps, chronological order, the 200-entry limit,
+  session isolation and single-line handling of unusual filenames
 
 `tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the
 real application on a Broadway display (GTK's own, drawn in memory, so
 nothing appears on screen), copies, moves and deletes through the real
 dialogs, runs the plugin's action, checks the files on disk and saves
 pictures in `build/snapshots/`. It needs `broadwayd` (`libgtk-3-bin` on
-Debian and Ubuntu).
+Debian and Ubuntu). It also checks the activity strip hidden and shown,
+completed copy/delete ordering, creation, rename, errors and compression,
+and light/dark styling with both icon choices. The new look snapshots are
+`build/snapshots/20-look-light.png`, `build/snapshots/21-look-dark.png` and
+`build/snapshots/22-activity-log.png`. To run alongside another window test:
+
+```sh
+GUI_DISPLAY=:94 make test
+```
 
 ## The source
 
@@ -278,6 +307,7 @@ src/app.c             the application: actions, menu bar, shortcuts, settings
 src/window.c          the window: the two panels, the commands, the jobs
 src/panel.c           a panel: path bar, list, marks, sorting
 src/preview.c         the preview pane, and the previewers of images and text
+src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move and delete, on any pair of providers
 src/vfs.c             the registry of providers, sorting, formatting

@@ -86,10 +86,24 @@ on_done (GObject *source, GAsyncResult *result, gpointer user_data)
   g_signal_handler_disconnect (job->parent, job->parent_closing);
   if (!g_task_propagate_boolean (G_TASK (result), &error))
     {
+      gchar *text = g_strdup_printf ("%s — Compressing %s: %s",
+          g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
+              ? "Cancelled" : "Error", job->archive, error->message);
+
+      host->log_activity (job->parent, text);
+      g_free (text);
       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
         host->show_message (job->parent, "Could not compress",
                             error->message);
       g_error_free (error);
+    }
+  else
+    {
+      gchar *text = g_strdup_printf ("Compressed %u items to %s",
+                                     g_strv_length (job->names), job->archive);
+
+      host->log_activity (job->parent, text);
+      g_free (text);
     }
   host->refresh_panels ();
   if (job->close_parent)

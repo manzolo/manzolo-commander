@@ -7,7 +7,7 @@
 
 GtkWidget *mc_window_new (GtkApplication *app);
 
-/* Applies the current settings (hidden files and previews). */
+/* Applies the current view settings (hidden files, previews and activity). */
 void mc_window_apply_settings (GtkWidget *window);
 
 /* Lists both panels again. */
@@ -15,6 +15,9 @@ void mc_window_refresh (GtkWidget *window);
 
 /* The left (0) or the right (1) panel, a McPanel* (see panel.h). */
 gpointer mc_window_get_panel (GtkWidget *window, gint side);
+
+/* Records a completed operation or failure, on the main thread. */
+void mc_window_log_activity (GtkWidget *window, const gchar *message);
 
 /* The notice shown now at the bottom of the window, or NULL. */
 const gchar *mc_window_get_notice (GtkWidget *window);

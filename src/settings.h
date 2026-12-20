@@ -10,6 +10,7 @@ typedef struct {
   gboolean show_hidden;
   gboolean dark_theme;
   gboolean preview;       /* the preview pane (F9) */
+  gboolean activity_log;  /* session history strip, off by default */
   gboolean preview_box;   /* the preview below both panels (Shift+F9) */
   gint     preview_box_height;
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */

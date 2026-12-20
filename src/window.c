@@ -6,6 +6,7 @@
 #include <gdk/gdkkeysyms.h>
 #include <string.h>
 
+#include "activity.h"
 #include "bookmarks.h"
 #include "operations.h"
 #include "panel.h"
@@ -43,6 +44,14 @@ typedef struct {
   GtkWidget *notice_label;
   guint      notice_timer;
 
+  McActivity *activity;
+  GtkWidget  *activity_box;
+  GtkWidget  *activity_button;
+  GtkWidget  *activity_latest;
+  GtkWidget  *activity_revealer;
+  GtkTextBuffer *activity_buffer;
+  guint       activity_timer;
+
   GtkWidget  *toolbar;
   GHashTable *why_not;        /* action name → why it is off now */
 } McWindow;
@@ -76,6 +85,148 @@ reload_both (McWindow *w)
 {
   mc_panel_reload (w->panels[0]);
   mc_panel_reload (w->panels[1]);
+}
+
+/* ---- activity ----------------------------------------------------------- */
+
+static gboolean
+clear_activity_latest (gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  w->activity_timer = 0;
+  gtk_label_set_text (GTK_LABEL (w->activity_latest), "");
+  return G_SOURCE_REMOVE;
+}
+
+static void
+stop_activity_timer (McWindow *w)
+{
+  if (w->activity_timer != 0)
+    g_source_remove (w->activity_timer);
+  w->activity_timer = 0;
+}
+
+static void
+refresh_activity (McWindow *w)
+{
+  GString *text = g_string_new (NULL);
+  guint    i;
+
+  for (i = 0; i < mc_activity_count (w->activity); i++)
+    {
+      if (i > 0)
+        g_string_append_c (text, '\n');
+      g_string_append (text, mc_activity_get (w->activity, i));
+    }
+  gtk_text_buffer_set_text (w->activity_buffer, text->str, -1);
+  g_string_free (text, TRUE);
+}
+
+void
+mc_window_log_activity (GtkWidget *window, const gchar *message)
+{
+  McWindow *w = get_data (window);
+
+  if (w == NULL || gtk_widget_in_destruction (window))
+    return;
+  mc_activity_add (w->activity, message);
+  /* Keeping history while hidden costs no layout or painting work. */
+  if (!gtk_widget_get_visible (w->activity_box))
+    return;
+  refresh_activity (w);
+  gtk_label_set_text (GTK_LABEL (w->activity_latest),
+                      mc_activity_get (w->activity,
+                                       mc_activity_count (w->activity) - 1));
+  stop_activity_timer (w);
+  w->activity_timer = g_timeout_add_seconds (5, clear_activity_latest, w);
+}
+
+static void G_GNUC_PRINTF (2, 3)
+log_activity (McWindow *w, const gchar *format, ...)
+{
+  va_list args;
+  gchar  *text;
+
+  va_start (args, format);
+  text = g_strdup_vprintf (format, args);
+  va_end (args);
+  mc_window_log_activity (w->window, text);
+  g_free (text);
+}
+
+static void
+on_activity_toggled (GtkToggleButton *button, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  gtk_revealer_set_reveal_child (GTK_REVEALER (w->activity_revealer),
+                                 gtk_toggle_button_get_active (button));
+}
+
+static GtkWidget *
+build_activity (McWindow *w)
+{
+  GtkWidget *header = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *scroller = gtk_scrolled_window_new (NULL, NULL);
+  GtkWidget *view = gtk_text_view_new ();
+
+  w->activity = mc_activity_new ();
+  w->activity_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
+  gtk_widget_set_name (w->activity_box, "activity-log");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->activity_box),
+                               "mc-activity");
+  w->activity_button = gtk_toggle_button_new_with_label ("Activity Log");
+  gtk_widget_set_tooltip_text (w->activity_button, "Show or hide recent activity");
+  gtk_widget_set_can_focus (w->activity_button, FALSE);
+  w->activity_latest = gtk_label_new ("");
+  gtk_widget_set_name (w->activity_latest, "activity-latest");
+  gtk_label_set_xalign (GTK_LABEL (w->activity_latest), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (w->activity_latest), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start (GTK_BOX (header), w->activity_button, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (header), w->activity_latest, TRUE, TRUE, 0);
+  w->activity_revealer = gtk_revealer_new ();
+  gtk_revealer_set_transition_type (GTK_REVEALER (w->activity_revealer),
+                                    GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+  gtk_revealer_set_transition_duration (GTK_REVEALER (w->activity_revealer), 180);
+  gtk_text_view_set_editable (GTK_TEXT_VIEW (view), FALSE);
+  gtk_text_view_set_cursor_visible (GTK_TEXT_VIEW (view), FALSE);
+  w->activity_buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
+                                  GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+  gtk_widget_set_size_request (scroller, -1, 120);
+  gtk_style_context_add_class (gtk_widget_get_style_context (scroller), "mc-inset");
+  gtk_container_add (GTK_CONTAINER (scroller), view);
+  gtk_container_add (GTK_CONTAINER (w->activity_revealer), scroller);
+  gtk_box_pack_start (GTK_BOX (w->activity_box), header, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (w->activity_box), w->activity_revealer,
+                      FALSE, FALSE, 0);
+  gtk_widget_show_all (w->activity_box);
+  gtk_widget_set_no_show_all (w->activity_box, TRUE);
+  gtk_widget_hide (w->activity_box);
+  g_signal_connect (w->activity_button, "toggled",
+                    G_CALLBACK (on_activity_toggled), w);
+  g_signal_connect_swapped (w->activity_box, "destroy",
+                            G_CALLBACK (stop_activity_timer), w);
+  return w->activity_box;
+}
+
+static void
+apply_activity_setting (McWindow *w)
+{
+  gboolean on = settings_get ()->activity_log;
+
+  if (on == gtk_widget_get_visible (w->activity_box))
+    return;
+  if (on)
+    refresh_activity (w);
+  else
+    {
+      stop_activity_timer (w);
+      clear_activity_latest (w);
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w->activity_button), FALSE);
+    }
+  gtk_widget_set_visible (w->activity_box, on);
 }
 
 /* ---- notices ------------------------------------------------------------ */
@@ -113,6 +264,8 @@ notify (McWindow *w, GtkMessageType type, const gchar *format, ...)
   va_start (args, format);
   text = g_strdup_vprintf (format, args);
   va_end (args);
+  if (type == GTK_MESSAGE_ERROR)
+    log_activity (w, "Error — %s", text);
   gtk_label_set_text (GTK_LABEL (w->notice_label), text);
   gtk_info_bar_set_message_type (GTK_INFO_BAR (w->notice_bar), type);
   gtk_revealer_set_reveal_child (GTK_REVEALER (w->notice), TRUE);
@@ -350,12 +503,46 @@ job_free (Job *job)
   g_free (job);
 }
 
+/* Only joined jobs reach here: counts and errors can no longer change. */
+static void
+log_job_result (Job *job)
+{
+  const gchar *verb = job->kind == JOB_COPY ? "Copied"
+                      : job->kind == JOB_MOVE ? "Moved" : "Deleted";
+  const McEntry *first = g_ptr_array_index (job->items, 0);
+  gchar *uri = job->dst_dir != NULL
+      ? (job->new_name != NULL
+          ? mc_vfs_for_uri (job->dst_dir)->get_child (job->dst_dir, job->new_name)
+          : g_strdup (job->dst_dir))
+      : mc_vfs_for_uri (first->uri)->get_parent (first->uri);
+  gchar *shown = uri != NULL ? mc_vfs_for_uri (uri)->display_name (uri)
+                              : g_strdup (first->uri);
+  const gchar *where = job->kind == JOB_DELETE ? "from" : "to";
+
+  if (job->error != NULL)
+    log_activity (job->w, "%s — %s %s %s stopped: %s (%u completed, %u skipped)",
+                  g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
+                      ? "Cancelled" : "Error",
+                  job_title (job->kind), where, shown, job->error->message,
+                  job->context.files_done, job->context.files_skipped);
+  else if (job->context.files_skipped > 0)
+    log_activity (job->w, "%s %s %s finished: %u completed, %u skipped",
+                  job_title (job->kind), where, shown,
+                  job->context.files_done, job->context.files_skipped);
+  else
+    log_activity (job->w, "%s %u %s %s %s", verb, job->items->len,
+                  job->items->len == 1 ? "item" : "items", where, shown);
+  g_free (shown);
+  g_free (uri);
+}
+
 static void
 job_finish (Job *job)
 {
   McWindow *w = job->w;
 
   g_thread_join (job->thread);
+  log_job_result (job);
   gtk_widget_destroy (job->dialog);
   w->busy = FALSE;
   reload_both (w);
@@ -762,6 +949,11 @@ create_item (McWindow *w, gboolean folder)
               : mc_op_create_file (location, name, &error);
   if (ok)
     {
+      gchar *shown = mc_vfs_for_uri (location)->display_name (location);
+
+      log_activity (w, "Created %s “%s” in %s", folder ? "folder" : "file",
+                    name, shown);
+      g_free (shown);
       reload_both (w);
       mc_panel_select_name (active_panel (w), name);
     }
@@ -815,6 +1007,10 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
     {
       if (mc_op_rename (item->uri, new_name, &error))
         {
+          gchar *shown = mc_vfs_for_uri (item->uri)->display_name (item->uri);
+
+          log_activity (w, "Renamed %s to “%s”", shown, new_name);
+          g_free (shown);
           reload_both (w);
           mc_panel_select_name (active_panel (w), new_name);
         }
@@ -1193,6 +1389,10 @@ build_preview_split (McWindow *w, GtkWidget *panels)
                                 GTK_SHADOW_NONE);
   gtk_container_add (GTK_CONTAINER (scroller), w->preview_viewport);
   w->preview_frame = gtk_frame_new ("Preview");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->preview_frame),
+                               "mc-inset");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->preview_frame),
+                               "mc-preview-frame");
   gtk_container_add (GTK_CONTAINER (w->preview_frame), scroller);
   gtk_widget_set_size_request (w->preview_frame, -1, 80);
   gtk_widget_show_all (scroller);
@@ -1781,6 +1981,8 @@ mc_window_free (gpointer data)
   mc_preview_free (w->previews[0]);
   mc_preview_free (w->previews[1]);
   mc_preview_free (w->preview_box);
+  stop_activity_timer (w);
+  mc_activity_free (w->activity);
   g_ptr_array_unref (w->bookmarks);
   if (w->notice_timer != 0)
     g_source_remove (w->notice_timer);
@@ -2119,6 +2321,8 @@ mc_window_new (GtkApplication *app)
     w->bookmarks = mc_bookmarks_defaults ();
   g_free (path);
   w->bookmark_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->bookmark_bar),
+                               "mc-bookmarks");
   scroller = gtk_scrolled_window_new (NULL, NULL);
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
                                   GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
@@ -2133,6 +2337,7 @@ mc_window_new (GtkApplication *app)
   gtk_box_pack_start (GTK_BOX (box), scroller, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_preview_split (w, paned),
                       TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), build_activity (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_notice (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
@@ -2165,6 +2370,7 @@ mc_window_apply_settings (GtkWidget *window)
 
   if (w == NULL)
     return;
+  apply_activity_setting (w);
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
   if (w->sides[0] != NULL)

@@ -1069,6 +1069,178 @@ test_preview_box (void)
 }
 
 static gboolean
+is_named (GtkWidget *widget, gconstpointer name)
+{
+  return g_strcmp0 (gtk_widget_get_name (widget), name) == 0;
+}
+
+static GtkWidget *
+activity_strip (void)
+{
+  return find_widget (window (), is_named, "activity-log");
+}
+
+static gboolean
+has_mapped_widget (GtkWidget *widget, gconstpointer unused)
+{
+  return gtk_widget_get_mapped (widget);
+}
+
+static void
+set_activity (gboolean on)
+{
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "activity-log",
+                                      g_variant_new_boolean (on));
+}
+
+static void
+check_activity_order (void)
+{
+  gchar *text = text_in_widget (activity_strip ());
+  const gchar *copied = text != NULL ? strstr (text, "Copied ") : NULL;
+  const gchar *deleted = text != NULL ? strstr (text, "Deleted ") : NULL;
+
+  CHECK (copied != NULL && deleted != NULL && copied < deleted);
+  CHECK (text != NULL && strstr (text, "skipped") != NULL);
+  g_free (text);
+}
+
+static void
+check_activity_contains (const gchar *message)
+{
+  gchar *text = text_in_widget (activity_strip ());
+
+  CHECK (text != NULL && strstr (text, message) != NULL);
+  g_free (text);
+}
+
+static void
+test_look_and_activity (void)
+{
+  GtkWidget *strip = activity_strip ();
+  GtkWidget *button = find_widget (strip, is_button_labelled, "Activity Log");
+  GtkWidget *revealer = find_widget (strip, is_type,
+                                     GSIZE_TO_POINTER (GTK_TYPE_REVEALER));
+  GtkWidget *latest = find_widget (strip, is_named, "activity-latest");
+  gint panel_height;
+  guint i;
+
+  CHECK (button != NULL && revealer != NULL);
+  if (button == NULL || revealer == NULL)
+    return;
+  check_activity_order ();
+  check_activity_contains ("Error — Cannot copy");
+
+  /* Successful synchronous operations and their actual failure path. */
+  mc_panel_grab_focus (panel (1));
+  to_type = "activity-folder";
+  g_timeout_add (100, answer_typing, NULL);
+  win_action ("make-directory");
+  CHECK (exists ("destra/activity-folder"));
+  check_activity_contains ("Created folder “activity-folder”");
+  to_type = "activity-renamed";
+  g_timeout_add (100, answer_typing, NULL);
+  win_action ("rename");
+  CHECK (exists ("destra/activity-renamed"));
+  check_activity_contains ("Renamed ");
+  g_timeout_add (100, answer_typing, NULL);
+  win_action ("make-directory");
+  check_activity_contains ("Error — Cannot create the folder");
+  to_type = "activity-note.txt";
+  g_timeout_add (100, answer_typing, NULL);
+  win_action ("new-file");
+  CHECK (exists ("destra/activity-note.txt"));
+  check_activity_contains ("Created file “activity-note.txt”");
+  to_type = NULL;
+  CHECK (latest != NULL && strstr (gtk_label_get_text (GTK_LABEL (latest)),
+                                  "Created file") != NULL);
+  wait_ms (6100);
+  CHECK (g_strcmp0 (gtk_label_get_text (GTK_LABEL (latest)), "") == 0);
+  check_activity_contains ("Created file “activity-note.txt”");
+
+  /* A worker refusal must be recorded only after the operation stops. */
+  mc_panel_select_name (panel (1), "documenti");
+  to_type = path_of ("destra/documenti/inside");
+  g_timeout_add (100, answer_typing, NULL);
+  answer_later (500, GTK_RESPONSE_CLOSE);
+  win_action ("copy");
+  wait_ms (800);
+  CHECK (!mc_window_is_busy (window ()));
+  CHECK (!exists ("destra/documenti/inside"));
+  check_activity_contains ("Error — Copying");
+  g_clear_pointer (&to_type, g_free);
+
+  /* OFF hides every descendant, even after an unrelated show_all(). */
+  set_activity (FALSE);
+  gtk_widget_show_all (gtk_bin_get_child (GTK_BIN (window ())));
+  wait_ms (250);
+  CHECK (find_widget (strip, has_mapped_widget, NULL) == NULL);
+  panel_height = gtk_widget_get_allocated_height (list_of (1));
+  set_activity (TRUE);
+  wait_ms (250);
+  CHECK (gtk_widget_get_mapped (button));
+  CHECK (!gtk_revealer_get_reveal_child (GTK_REVEALER (revealer)));
+  CHECK (gtk_widget_get_allocated_height (list_of (1)) < panel_height);
+  check_activity_order ();
+  gtk_button_clicked (GTK_BUTTON (button));
+  wait_ms (250);
+  CHECK (gtk_revealer_get_child_revealed (GTK_REVEALER (revealer)));
+  CHECK (gtk_widget_get_mapped (find_widget (strip, is_type,
+                           GSIZE_TO_POINTER (GTK_TYPE_TEXT_VIEW))));
+  gtk_button_clicked (GTK_BUTTON (button));
+  wait_ms (250);
+  CHECK (!gtk_revealer_get_child_revealed (GTK_REVEALER (revealer)));
+  set_activity (FALSE);
+
+  /* The same relief in both themes and with either icon choice. */
+  gtk_info_bar_response (
+      GTK_INFO_BAR (find_widget (window (), is_type,
+                                 GSIZE_TO_POINTER (GTK_TYPE_INFO_BAR))),
+      GTK_RESPONSE_CLOSE);
+  {
+    gchar *uri = uri_of ("destra/documenti");
+
+    mc_panel_set_location (panel (0), uri);
+    g_free (uri);
+  }
+  mc_panel_select_name (panel (1), "alfa.txt");
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (250);
+  {
+    GtkWidget *frame = gtk_widget_get_ancestor (preview_box_pane (), GTK_TYPE_FRAME);
+    GtkWidget *split = gtk_widget_get_parent (frame);
+
+    gtk_paned_set_position (GTK_PANED (split),
+                            gtk_widget_get_allocated_height (split) - 200);
+  }
+  for (i = 0; i < 2; i++)
+    {
+      guint icons;
+
+      g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                          g_variant_new_boolean (i == 1));
+      for (icons = 0; icons < 2; icons++)
+        {
+          g_action_group_change_action_state (G_ACTION_GROUP (app),
+              "manzolo-icons", g_variant_new_boolean (icons == 1));
+          wait_ms (250);
+          CHECK (toolbar_icons_found ());
+          CHECK (list_is_light () == (i == 0));
+          if (icons == i)
+            take_snapshot (i == 0 ? "20-look-light.png" : "21-look-dark.png");
+        }
+    }
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
+                                      g_variant_new_boolean (FALSE));
+  set_activity (TRUE);
+  gtk_button_clicked (GTK_BUTTON (button));
+  wait_ms (250);
+  check_activity_order ();
+  take_snapshot ("22-activity-log.png");
+}
+
+static gboolean
 next_step (gpointer user_data)
 {
   gchar *uri;
@@ -1086,6 +1258,9 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      CHECK (!settings_get ()->activity_log);
+      CHECK (activity_strip () != NULL);
+      CHECK (find_widget (activity_strip (), has_mapped_widget, NULL) == NULL);
       CHECK (preview_box_pane () == NULL);
       CHECK (toolbar_icons_found ());
       /* The desktop's icons; Manzolo is not installed here, so it is not
@@ -1172,6 +1347,7 @@ next_step (gpointer user_data)
       break;
 
     case 3:     /* F5 on a folder: copied with what is inside */
+      set_activity (TRUE);
       mc_panel_grab_focus (panel (0));
       mc_panel_select_name (panel (0), "documenti");
       CHECK (selection_length (0) == 1);
@@ -1180,6 +1356,7 @@ next_step (gpointer user_data)
       break;
 
     case 4:
+      check_activity_contains ("Copied 1 item to ");
       CHECK (has_content ("destra/documenti/dentro.txt", "dentro\n"));
       CHECK (has_content ("sinistra/documenti/dentro.txt", "dentro\n"));
       CHECK (mc_panel_get_n_entries (panel (1)) == 1);
@@ -1216,6 +1393,7 @@ next_step (gpointer user_data)
       break;
 
     case 9:
+      check_activity_order ();
       CHECK (!exists ("sinistra/documenti"));
       CHECK (answered_destructive);     /* "Delete" was the red button */
       CHECK (mc_panel_get_n_entries (panel (0)) == 0);
@@ -1637,6 +1815,7 @@ next_step (gpointer user_data)
 
     case 23:    /* Compress…: a folder of its own to work in */
       test_preview_box ();
+      test_look_and_activity ();
       if (mc_plugins_find_action ("compress.compress") == NULL)
         {
           /* Skipped only where it cannot be built: with libarchive there,
@@ -1682,6 +1861,7 @@ next_step (gpointer user_data)
       break;
 
     case 25:    /* there, in the panel; and a name taken is refused */
+      check_activity_contains ("Compressed 2 items to ");
       {
         gchar     *path = path_of ("zip-here/zip-here.tar.gz");
         GtkWidget *dialog, *entry, *combo, *problem;

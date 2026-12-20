@@ -38,6 +38,7 @@ public_inc = include_directories('include')
 # Everything but main() is a library, so that the tests can link it.
 core = static_library('commander-core',
   'src/app.c',
+  'src/activity.c',
   'src/bookmarks.c',
   'src/operations.c',
   'src/panel.c',
@@ -77,7 +78,7 @@ test_env = environment()
 test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
 test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
 
-foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks']
+foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

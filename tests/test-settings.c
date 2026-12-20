@@ -40,6 +40,7 @@ test_defaults (void)
   g_assert_false (s.show_hidden);
   g_assert_false (s.dark_theme);
   g_assert_false (s.preview);
+  g_assert_false (s.activity_log);
   g_assert_false (s.preview_box);
   g_assert_cmpint (s.preview_box_height, ==, 200);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
@@ -61,6 +62,7 @@ test_round_trip (void)
   saved.show_hidden = TRUE;
   saved.dark_theme = TRUE;
   saved.preview = TRUE;
+  saved.activity_log = TRUE;
   saved.preview_box = TRUE;
   saved.preview_box_height = 240;
   saved.manzolo_icons = TRUE;
@@ -77,6 +79,7 @@ test_round_trip (void)
   g_assert_true (loaded.show_hidden);
   g_assert_true (loaded.dark_theme);
   g_assert_true (loaded.preview);
+  g_assert_true (loaded.activity_log);
   g_assert_true (loaded.preview_box);
   g_assert_cmpint (loaded.preview_box_height, ==, 240);
   g_assert_true (loaded.manzolo_icons);
@@ -98,6 +101,7 @@ test_missing_file_keeps_defaults (void)
 
   settings_set_defaults (&s);
   settings_load_from (&s, "/nonexistent/manzolo-commander/settings.ini");
+  g_assert_false (s.activity_log);
   g_assert_false (s.preview_box);
   g_assert_cmpint (s.preview_box_height, ==, 200);
   g_assert_cmpint (s.width, ==, 1100);
@@ -119,6 +123,7 @@ test_bad_values (void)
                                       "[view]\n"
                                       "show-hidden=forse\n"
                                       "dark-theme=true\n"
+                                      "activity-log=perhaps\n"
                                       "preview-box=perhaps\n"
                                       "preview-box-height=small\n"
                                       "[window]\n"
@@ -132,6 +137,7 @@ test_bad_values (void)
   settings_load_from (&s, path);
   g_assert_false (s.show_hidden);       /* unreadable: the default */
   g_assert_true (s.dark_theme);         /* the good key is still read */
+  g_assert_false (s.activity_log);
   g_assert_false (s.preview_box);
   g_assert_cmpint (s.preview_box_height, ==, 200);
   g_assert_cmpint (s.width, ==, 500);   /* too small: the minimum */

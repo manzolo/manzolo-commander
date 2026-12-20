@@ -998,6 +998,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_container_add (GTK_CONTAINER (scroller), p->view);
 
   p->status = gtk_label_new ("");
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->status),
+                               "mc-inset");
   gtk_label_set_xalign (GTK_LABEL (p->status), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (p->status), PANGO_ELLIPSIZE_END);
   g_object_set (p->status, "margin-start", 10, "margin-end", 10,
