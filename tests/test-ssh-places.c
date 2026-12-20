@@ -208,6 +208,39 @@ test_failures_and_prompt (void)
   g_assert_nonnull (strstr (error->message, "SSH_ASKPASS"));
   g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
   g_clear_error (&error);
+  /* The server's key: not known yet, or changed. */
+  write_program ("sshfs", "echo 'Host key verification failed.' >&2\nexit 1\n");
+  g_assert_null (ssh_place_mount (&place, NULL, &error));
+  g_assert_nonnull (strstr (error->message, "is not known yet"));
+  g_assert_nonnull (strstr (error->message, "ssh -p 2222 alice@example.test"));
+  g_clear_error (&error);
+  write_program ("sshfs", "echo '@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @' >&2\n"
+                          "echo 'Host key verification failed.' >&2\nexit 1\n");
+  g_assert_null (ssh_place_mount (&place, NULL, &error));
+  g_assert_nonnull (strstr (error->message, "ssh-keygen -R \"[example.test]:2222\""));
+  g_clear_error (&error);
+
+  /* A helper, but no display to show it on: not tried. */
+  write_program ("ssh-askpass", "exit 0\n");
+  write_program ("sshfs", "echo \"$4\" >> \"$MC_SSH_LOG\"\nexit 1\n");
+  g_remove (log_path);
+  {
+    gchar *display = g_strdup (g_getenv ("DISPLAY"));
+    gchar *wayland = g_strdup (g_getenv ("WAYLAND_DISPLAY"));
+
+    g_unsetenv ("DISPLAY");
+    g_unsetenv ("WAYLAND_DISPLAY");
+    g_assert_null (ssh_place_mount (&place, NULL, &error));
+    g_clear_error (&error);
+    g_assert_true (g_file_get_contents (log_path, &text, NULL, NULL));
+    g_assert_cmpstr (text, ==, "BatchMode=yes\n");
+    g_free (text);
+    g_setenv ("DISPLAY", display != NULL ? display : ":99", TRUE);
+    if (wayland != NULL)
+      g_setenv ("WAYLAND_DISPLAY", wayland, TRUE);
+    g_free (display);
+    g_free (wayland);
+  }
   write_program ("ssh-askpass", "exit 0\n");
   write_program ("sshfs",
       "printf '%s\\n' \"$@\" >> \"$MC_SSH_LOG\"\n"

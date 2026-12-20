@@ -178,7 +178,10 @@ deleted, renamed or compressed, and what failed.
   SSH askpass helper handles any password. For sshfs password prompts, install
   an askpass helper and set `SSH_ASKPASS` to its executable, or provide
   `ssh-askpass` in `PATH`. Connections stay mounted when the dialog or app closes;
-  use Disconnect to unmount them. Removing a saved connection does not unmount it
+  use Disconnect to unmount them. Removing a saved connection does not unmount it.
+  A server seen for the first time asks to accept its key (GVfs's dialog);
+  with sshfs and no askpass helper the message says to do it once from a
+  terminal, and a key that changed is told apart from a wrong login
 - Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
   is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
   or `dav://host/` in the path bar. The password, if one is needed, is asked
@@ -403,6 +406,11 @@ Seven groups, none of which needs a display (Compress needs libarchive):
 - `test-preview`: telling text from the first bytes of a file
 - `test-dirsize`: a known tree with a loop, a link to a folder and a folder
   that cannot be read
+- `ssh-places`: saved connections, the sshfs commands and their arguments,
+  wrong logins, unknown and changed server keys, cancellation, a mount
+  folder that is not safe to use; fake `sshfs` and `fusermount3`, no network
+- `ssh-places-dialog` (on its own Broadway display): the real *Go › SSH
+  Places…* dialog, save, connect, both panels out on Disconnect
 - `media-player` (on its own Broadway display): the player of
   `media-preview` on a song and a video that GStreamer makes for the test,
   a file that is not media and one that is not there

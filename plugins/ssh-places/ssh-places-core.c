@@ -435,6 +435,44 @@ unmount_path (const gchar *path, GCancellable *cancel, GError **error)
   return ok;
 }
 
+static gboolean
+has_display (void)
+{
+  const gchar *x = g_getenv ("DISPLAY");
+  const gchar *wayland = g_getenv ("WAYLAND_DISPLAY");
+
+  return (x != NULL && *x != '\0') || (wayland != NULL && *wayland != '\0');
+}
+
+/* ssh's own words about the server's key say nothing to most people: the
+ * first time a server is seen, and when its key changed. */
+static void
+explain_host_key (GError **error, const SshPlace *p)
+{
+  gchar *known = p->port == 22 ? g_strdup (p->host)
+                               : g_strdup_printf ("[%s]:%u", p->host, p->port);
+  gchar *text = NULL;
+
+  if (strstr ((*error)->message, "IDENTIFICATION HAS CHANGED") != NULL)
+    text = g_strdup_printf (
+        "The key of %s is not the one it had before: the server may have been "
+        "reinstalled, or someone may be in between. Check with its "
+        "administrator, then remove the old key with: ssh-keygen -R \"%s\"",
+        p->host, known);
+  else if (strstr ((*error)->message, "Host key verification failed") != NULL)
+    text = g_strdup_printf (
+        "%s is not known yet, and its key must be accepted once. From a "
+        "terminal: ssh -p %u %s@%s, answer yes, then Connect again.",
+        p->host, p->port, p->user, p->host);
+  if (text != NULL)
+    {
+      g_clear_error (error);
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, text);
+      g_free (text);
+    }
+  g_free (known);
+}
+
 gchar *
 ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
 {
@@ -484,6 +522,10 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
       const gchar *configured = g_getenv ("SSH_ASKPASS");
 
       helper = g_find_program_in_path (configured != NULL && *configured ? configured : "ssh-askpass");
+      /* The helper is a window: without a display it only fails, and the
+       * server then counts one more wrong login. */
+      if (helper != NULL && !has_display ())
+        g_clear_pointer (&helper, g_free);
       if (helper != NULL)
         {
           g_clear_error (&local);
@@ -494,6 +536,8 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
         g_prefix_error (&local, "Keys and the SSH agent did not connect. For a password or host confirmation, install an SSH askpass helper and set SSH_ASKPASS. ");
     }
   g_free (fsname);
+  if (!ok && local != NULL)
+    explain_host_key (&local, p);
   if (ok)
     uri = g_filename_to_uri (path, NULL, error);
   else
