@@ -255,7 +255,18 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
     }
   if (entry == NULL)
     {
-      set_content (p, NULL);
+      /* On "..": what the pane is for, quietly. */
+      GtkWidget *hint = gtk_label_new ("Move the cursor onto a file to "
+                                       "preview it");
+
+      gtk_style_context_add_class (gtk_widget_get_style_context (hint),
+                                   "dim-label");
+      gtk_label_set_line_wrap (GTK_LABEL (hint), TRUE);
+      gtk_label_set_justify (GTK_LABEL (hint), GTK_JUSTIFY_CENTER);
+      gtk_widget_set_valign (hint, GTK_ALIGN_CENTER);
+      gtk_widget_set_vexpand (hint, TRUE);
+      g_object_set (hint, "margin", 24, NULL);
+      set_content (p, hint);
       return;
     }
 

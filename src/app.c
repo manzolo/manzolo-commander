@@ -17,15 +17,22 @@
 #endif
 
 static const gchar STYLE[] =
-    /* The path bar of the active panel stands out. */
-    ".mc-panel .mc-path { opacity: 0.6; }"
-    ".mc-panel.mc-active .mc-path { opacity: 1; font-weight: bold; }"
-    /* And so does its cursor: the other panel's is only a shade. */
+    /* The path bar of the active panel stands out: bold, underlined in
+     * the theme's accent. The other one stays readable, only plainer. */
+    ".mc-panel.mc-active .mc-path {"
+    "  font-weight: bold;"
+    "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
+    /* And so does its cursor: the other panel's is a shade, with the
+     * text in full colour. */
     ".mc-panel:not(.mc-active) treeview.view:selected {"
-    "  background-color: alpha(@theme_selected_bg_color, 0.25);"
+    "  background-color: alpha(@theme_selected_bg_color, 0.3);"
     "  color: @theme_fg_color; }"
     ".mc-error { color: @error_color; }"
-    ".mc-keybar button { padding: 3px 4px; border-radius: 0; }";
+    /* The function keys: flat, the key itself in bold. */
+    ".mc-keybar { padding: 2px 4px; }"
+    ".mc-keybar button { padding: 4px 6px; border-radius: 4px; }"
+    ".mc-toolbar { padding: 2px 4px; }"
+    ".mc-toolbar toolbutton > button { padding: 4px 6px; }";
 
 static GtkApplication *the_app;
 
@@ -416,6 +423,12 @@ on_startup (GApplication *app, gpointer user_data)
   g_object_set (gtk_settings_get_default (), "gtk-menu-bar-accel", "", NULL);
 
   gtk_window_set_default_icon_name (APP_ID);
+  /* The icons no standard theme has, last: installed, or in the sources
+   * when the program runs from its build folder. */
+  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
+                                     ICONS_DIR);
+  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
+                                     SOURCE_ICONS_DIR);
   apply_dark_theme ();
   setup_menubar (GTK_APPLICATION (app));
   setup_shortcuts (GTK_APPLICATION (app));

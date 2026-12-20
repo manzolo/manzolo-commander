@@ -25,6 +25,7 @@ static gint            failures;
 static guint           step;
 static const gchar    *pending_snapshot;
 static gchar          *captured;      /* the text of the last message box */
+static gboolean        answered_destructive;  /* ...and its answer was red */
 static gboolean        quit_while_compressing;
 
 #define CHECK(cond) \
@@ -305,6 +306,16 @@ answer (gpointer response)
       g_free (captured);
       g_object_get (dialog, "secondary-text", &captured, NULL);
     }
+  {
+    /* The look of the answer given: red if it destroys something. */
+    GtkWidget *button = gtk_dialog_get_widget_for_response (
+        GTK_DIALOG (dialog), GPOINTER_TO_INT (response));
+
+    answered_destructive =
+        button != NULL &&
+        gtk_style_context_has_class (gtk_widget_get_style_context (button),
+                                     GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
+  }
   gtk_dialog_response (GTK_DIALOG (dialog), GPOINTER_TO_INT (response));
   return G_SOURCE_REMOVE;
 }
@@ -525,6 +536,24 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      /* Icons no standard theme has come with the program: never the
+       * "missing" sign, with or without the Manzolo theme. */
+      {
+        static const gchar *const own[] = {
+          "edit-move", "edit-rename", "view-preview", "folder-code",
+          "folder-games", "folder-cloud", "folder-root", "emblem-favorite"
+        };
+        guint k;
+
+        for (k = 0; k < G_N_ELEMENTS (own); k++)
+          {
+            GtkIconInfo *info = gtk_icon_theme_lookup_icon (
+                gtk_icon_theme_get_default (), own[k], 24, 0);
+
+            CHECK (info != NULL);
+            g_clear_object (&info);
+          }
+      }
       /* English, GTK's words too; Italian for the programs it starts. */
       {
         gchar **env = mc_app_child_environ ();
@@ -615,6 +644,7 @@ next_step (gpointer user_data)
 
     case 9:
       CHECK (!exists ("sinistra/documenti"));
+      CHECK (answered_destructive);     /* "Delete" was the red button */
       CHECK (mc_panel_get_n_entries (panel (0)) == 0);
       /* F8 again, but changing one's mind. */
       mc_panel_grab_focus (panel (1));

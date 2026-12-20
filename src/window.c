@@ -160,6 +160,11 @@ ask_text (McWindow *w, const gchar *title, const gchar *message,
   gchar     *text = NULL;
 
   gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+  gtk_style_context_add_class (
+      gtk_widget_get_style_context (
+          gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog),
+                                              GTK_RESPONSE_OK)),
+      GTK_STYLE_CLASS_SUGGESTED_ACTION);
   gtk_label_set_xalign (GTK_LABEL (label), 0.0);
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   gtk_entry_set_text (GTK_ENTRY (entry), initial != NULL ? initial : "");
@@ -181,6 +186,34 @@ ask_text (McWindow *w, const gchar *title, const gchar *message,
   return text;
 }
 
+/* The look of an answer: one that destroys something is red, the one
+ * proposed (the default, unless it destroys) in the accent colour. */
+static void
+style_answer (GtkWidget *button, gboolean is_default)
+{
+  static const gchar *const destructive[] = {
+    "Delete", "Overwrite", "Discard", "Close without", "Don't Save",
+    "Do not save", "Replace", NULL
+  };
+  gchar       *plain = g_strdup (gtk_button_get_label (GTK_BUTTON (button)));
+  const gchar *const *word;
+  gboolean     destroys = FALSE;
+  gchar       *underscore;
+
+  /* "_Delete" reads "Delete". */
+  while ((underscore = strchr (plain, '_')) != NULL)
+    memmove (underscore, underscore + 1, strlen (underscore));
+  for (word = destructive; *word != NULL && !destroys; word++)
+    destroys = g_str_has_prefix (plain, *word);
+  if (destroys)
+    gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                                 GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
+  else if (is_default && !g_str_equal (plain, "Cancel"))
+    gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                                 GTK_STYLE_CLASS_SUGGESTED_ACTION);
+  g_free (plain);
+}
+
 /* A question with named answers: (label, response) pairs, NULL at the end.
  * The last one is the default. Returns the response chosen. */
 static gint
@@ -191,6 +224,7 @@ ask_choice (McWindow *w, const gchar *question, const gchar *detail, ...)
       GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", question);
   const gchar *label;
   gint         response = GTK_RESPONSE_CANCEL;
+  GtkWidget   *button = NULL;
   va_list      args;
 
   if (detail != NULL)
@@ -200,9 +234,13 @@ ask_choice (McWindow *w, const gchar *question, const gchar *detail, ...)
   while ((label = va_arg (args, const gchar *)) != NULL)
     {
       response = va_arg (args, gint);
-      gtk_dialog_add_button (GTK_DIALOG (dialog), label, response);
+      if (button != NULL)
+        style_answer (button, FALSE);
+      button = gtk_dialog_add_button (GTK_DIALOG (dialog), label, response);
     }
   va_end (args);
+  if (button != NULL)
+    style_answer (button, TRUE);
   gtk_dialog_set_default_response (GTK_DIALOG (dialog), response);
 
   response = gtk_dialog_run (GTK_DIALOG (dialog));
@@ -1664,6 +1702,8 @@ build_toolbar (McWindow *w)
   gsize      i;
 
   gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
+  gtk_style_context_add_class (gtk_widget_get_style_context (toolbar),
+                               "mc-toolbar");
   gtk_toolbar_set_icon_size (GTK_TOOLBAR (toolbar),
                              GTK_ICON_SIZE_LARGE_TOOLBAR);
   for (i = 0; i < G_N_ELEMENTS (items); i++)
@@ -1849,7 +1889,21 @@ build_key_bar (void)
   gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
   for (i = 0; i < G_N_ELEMENTS (keys); i++)
     {
-      GtkWidget *button = gtk_button_new_with_label (keys[i].label);
+      GtkWidget   *button = gtk_button_new ();
+      GtkWidget   *label = gtk_label_new (NULL);
+      const gchar *space = strchr (keys[i].label, ' ');
+      gchar       *key = g_markup_escape_text (keys[i].label,
+                                               space - keys[i].label);
+      gchar       *markup = g_markup_printf_escaped ("%s", space + 1);
+      gchar       *both = g_strdup_printf ("<b>%s</b> %s", key, markup);
+
+      /* "F5" in bold, "Copy" plain: the key is what the eye looks for. */
+      gtk_label_set_markup (GTK_LABEL (label), both);
+      gtk_container_add (GTK_CONTAINER (button), label);
+      gtk_widget_set_tooltip_text (button, keys[i].label);
+      g_free (both);
+      g_free (markup);
+      g_free (key);
 
       gtk_actionable_set_action_name (GTK_ACTIONABLE (button), keys[i].action);
       gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);

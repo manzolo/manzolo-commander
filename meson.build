@@ -17,8 +17,12 @@ gmodule = dependency('gmodule-2.0')
 
 plugin_dir = get_option('prefix') / get_option('libdir') / 'manzolo-commander' / 'plugins'
 
+icons_dir = get_option('prefix') / get_option('datadir') / 'manzolo-commander' / 'icons'
+
 add_project_arguments(
   '-DAPP_ID="@0@"'.format(app_id),
+  '-DICONS_DIR="@0@"'.format(icons_dir),
+  '-DSOURCE_ICONS_DIR="@0@"'.format(meson.current_source_dir() / 'data' / 'icons'),
   '-DAPP_VERSION="@0@"'.format(meson.project_version()),
   '-DPLUGIN_DIR="@0@"'.format(plugin_dir),
   # GTK callbacks rarely use all of their arguments.
@@ -105,4 +109,17 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
     (poppler.found() ? [pdf_preview_plugin] : []),
   timeout: 600,
   is_parallel: false,
+)
+
+# Icons the standard themes lack: the program's own, looked at last.
+install_data(
+  'data' / 'icons' / 'edit-move.svg',
+  'data' / 'icons' / 'edit-rename.svg',
+  'data' / 'icons' / 'emblem-favorite.svg',
+  'data' / 'icons' / 'folder-cloud.svg',
+  'data' / 'icons' / 'folder-code.svg',
+  'data' / 'icons' / 'folder-games.svg',
+  'data' / 'icons' / 'folder-root.svg',
+  'data' / 'icons' / 'view-preview.svg',
+  install_dir: icons_dir,
 )

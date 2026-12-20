@@ -1,0 +1,4 @@
+Icons the standard themes (Adwaita, hicolor) do not have, copied from
+manzolo-icons. The program looks here last: the desktop's theme, or the
+Manzolo theme where it is installed, comes first. Without them a system
+with neither shows the "missing image" sign in their place.

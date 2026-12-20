@@ -918,7 +918,8 @@ add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
   GtkCellRenderer   *renderer = gtk_cell_renderer_text_new ();
   GtkTreeViewColumn *view_column;
 
-  g_object_set (renderer, "xalign", xalign, NULL);
+  /* A little room between the columns, the same in each. */
+  g_object_set (renderer, "xalign", xalign, "xpad", 6, NULL);
   view_column = gtk_tree_view_column_new_with_attributes (
       title, renderer, "text", column, "weight", COL_WEIGHT, NULL);
   gtk_tree_view_column_set_alignment (view_column, xalign);
@@ -970,6 +971,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   column = gtk_tree_view_column_new ();
   gtk_tree_view_column_set_title (column, "Name");
   renderer = gtk_cell_renderer_pixbuf_new ();
+  g_object_set (renderer, "xpad", 4, NULL);
+  gtk_tree_view_column_set_spacing (column, 4);
   gtk_tree_view_column_pack_start (column, renderer, FALSE);
   gtk_tree_view_column_add_attribute (column, renderer, "gicon", COL_ICON);
   renderer = gtk_cell_renderer_text_new ();
@@ -997,8 +1000,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->status = gtk_label_new ("");
   gtk_label_set_xalign (GTK_LABEL (p->status), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (p->status), PANGO_ELLIPSIZE_END);
-  g_object_set (p->status, "margin-start", 6, "margin-end", 6,
-                "margin-top", 2, "margin-bottom", 2, NULL);
+  g_object_set (p->status, "margin-start", 10, "margin-end", 10,
+                "margin-top", 4, "margin-bottom", 4, NULL);
 
   p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
