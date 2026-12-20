@@ -3,6 +3,7 @@
 #ifndef MANZOLO_COMMANDER_PANEL_H
 #define MANZOLO_COMMANDER_PANEL_H
 
+#include "dirsize.h"
 #include "vfs.h"
 
 typedef struct _McPanel McPanel;
@@ -41,6 +42,23 @@ const gchar *mc_panel_get_location (McPanel *panel);
 
 /* Lists the folder again, keeping the cursor on the same name. */
 void mc_panel_reload (McPanel *panel);
+
+/* Reads the folder again and, only if something in it changed, shows it
+ * anew, keeping the cursor, the marks and the scroll where they were.
+ * For a refresh nobody asked for: FALSE if nothing changed or the folder
+ * could not be read (it is then left as it was). */
+gboolean mc_panel_refresh (McPanel *panel);
+
+/* Counts in the background what the marked folders hold or, with none
+ * marked, the folder under the cursor; links to folders are left out.
+ * The Size column says "…" meanwhile, then the size; the total of the
+ * marked rows includes it. How many folders it started counting. */
+guint mc_panel_measure_folders (McPanel *panel);
+
+/* What mc_panel_measure_folders() found for the folder of this name in
+ * the folder shown; FALSE if not measured (yet). */
+gboolean mc_panel_get_folder_size (McPanel *panel, const gchar *name,
+                                   McDirSize *size);
 void mc_panel_go_up  (McPanel *panel);
 
 /* The folders the panel has been in, as a browser does: Back returns to

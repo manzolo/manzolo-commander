@@ -1243,6 +1243,385 @@ test_look_and_activity (void)
   take_snapshot ("22-activity-log.png");
 }
 
+/* ---- folder sizes, properties, the refresh on coming back -------------- */
+
+/* The text of a column (2: Size) in the row of this name on `side`. */
+static gchar *
+row_text (gint side, const gchar *name, gint column)
+{
+  GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (list_of (side)));
+  GtkTreeIter   iter;
+  gchar        *text = NULL;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        gchar *row_name = NULL;
+
+        gtk_tree_model_get (model, &iter, 1, &row_name, -1);
+        if (g_strcmp0 (row_name, name) == 0)
+          gtk_tree_model_get (model, &iter, column, &text, -1);
+        g_free (row_name);
+      }
+    while (text == NULL && gtk_tree_model_iter_next (model, &iter));
+  return text;
+}
+
+static gboolean
+size_cell_says (gint side, const gchar *name, const gchar *expected)
+{
+  gchar   *text = row_text (side, name, 2);
+  gboolean same = g_strcmp0 (text, expected) == 0;
+
+  g_free (text);
+  return same;
+}
+
+/* Waits up to 5 s for the Size cell of `name` on the left to say this. */
+static gboolean
+wait_for_size (const gchar *name, guint64 bytes)
+{
+  gchar   *expected = g_format_size (bytes);
+  gboolean ok = FALSE;
+  gint     i;
+
+  for (i = 0; i < 100 && !ok; i++)
+    {
+      ok = size_cell_says (0, name, expected);
+      if (!ok)
+        wait_ms (50);
+    }
+  g_free (expected);
+  return ok;
+}
+
+/* The Properties window that is open, and the value of one of its rows. */
+static GtkWidget *
+properties_window (void)
+{
+  GList     *toplevels = gtk_window_list_toplevels ();
+  GtkWidget *found = NULL;
+  GList     *l;
+
+  for (l = toplevels; l != NULL; l = l->next)
+    if (GTK_IS_DIALOG (l->data) && gtk_widget_get_visible (l->data) &&
+        gtk_window_get_title (l->data) != NULL &&
+        g_str_has_prefix (gtk_window_get_title (l->data), "Properties of"))
+      found = l->data;
+  g_list_free (toplevels);
+  return found;
+}
+
+static const gchar *
+property (GtkWidget *dialog, const gchar *key)
+{
+  gchar     *name = g_strdup_printf ("property-%s", key);
+  GtkWidget *label = find_widget (dialog, is_named, name);
+
+  g_free (name);
+  return label != NULL ? gtk_label_get_text (GTK_LABEL (label)) : NULL;
+}
+
+static gboolean
+wait_for_property (GtkWidget *dialog, const gchar *key, const gchar *value)
+{
+  gint i;
+
+  for (i = 0; i < 100; i++)
+    {
+      if (g_strcmp0 (property (dialog, key), value) == 0)
+        return TRUE;
+      wait_ms (50);
+    }
+  return FALSE;
+}
+
+/* What the window gets when the desktop takes the focus away, or gives
+ * it back. */
+static void
+send_window_focus (gboolean in)
+{
+  GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
+
+  event->focus_change.window =
+      g_object_ref (gtk_widget_get_window (window ()));
+  event->focus_change.send_event = TRUE;
+  event->focus_change.in = in;
+  gtk_widget_send_focus_change (window (), event);
+  gdk_event_free (event);
+}
+
+static gchar *
+status_text (gint side)
+{
+  GtkWidget *label = find_widget (mc_panel_get_widget (panel (side)),
+                                  is_label_containing, "item");
+
+  if (label == NULL)
+    label = find_widget (mc_panel_get_widget (panel (side)),
+                         is_label_containing, "marked");
+  return label != NULL ? g_strdup (gtk_label_get_text (GTK_LABEL (label)))
+                       : NULL;
+}
+
+/* Another folder and back: the panel forgets what it measured. */
+static void
+forget_measures (void)
+{
+  gchar *uri = g_strdup (mc_panel_get_location (panel (0)));
+
+  mc_panel_go_up (panel (0));
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+}
+
+/* measure/ holds tree/a (100 bytes), tree/sub/b (50), tree2/c (3) and
+ * plain.txt (7). */
+static void
+test_folder_tools (void)
+{
+  gchar       *uri = uri_of ("measure");
+  gchar       *path, *expected, *status;
+  GtkWidget   *dialog;
+  struct stat  st;
+
+  g_mkdir_with_parents (path_of ("measure/tree/sub"), 0755);
+  g_mkdir_with_parents (path_of ("measure/tree2"), 0755);
+  write_file ("measure/tree/a", "0123456789012345678901234567890123456789"
+                                "0123456789012345678901234567890123456789"
+                                "01234567890123456789");
+  write_file ("measure/tree/sub/b",
+              "01234567890123456789012345678901234567890123456789");
+  write_file ("measure/tree2/c", "abc");
+  write_file ("measure/plain.txt", "content");
+  mc_panel_set_location (panel (0), uri);
+  mc_panel_grab_focus (panel (0));
+
+  /* Ctrl+Space's action on the folder under the cursor: "…", then the
+   * size; nothing in the column before. */
+  mc_panel_select_name (panel (0), "tree");
+  CHECK (has_accel ("win.folder-size", "<Primary>space"));
+  CHECK (size_cell_says (0, "tree", ""));
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
+                                  NULL);
+  CHECK (wait_for_size ("tree", 150));
+  CHECK (size_cell_says (0, "tree2", ""));
+
+  /* Ctrl+R keeps what was measured; the marked total counts it. */
+  mc_panel_reload (panel (0));
+  CHECK (wait_for_size ("tree", 150));
+  mc_panel_select_all (panel (0));
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
+                                  NULL);
+  CHECK (wait_for_size ("tree2", 3));
+  CHECK (wait_for_size ("tree", 150));
+  status = status_text (0);
+  CHECK (g_strcmp0 (status, "3 of 3 marked — 160 bytes") == 0);
+  if (g_strcmp0 (status, "3 of 3 marked — 160 bytes") != 0)
+    g_printerr ("status: %s\n", status);
+  g_free (status);
+
+  /* Marks win over the cursor: only the marked folder is measured, not
+   * the one under the cursor. */
+  forget_measures ();
+  mc_panel_select_name (panel (0), "tree2");
+  press_key (0, GDK_KEY_Insert);
+  mc_panel_select_name (panel (0), "tree");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
+                                  NULL);
+  CHECK (wait_for_size ("tree2", 3));
+  wait_ms (300);
+  CHECK (size_cell_says (0, "tree", ""));
+
+  /* On a file, with nothing marked: it says there is nothing to do. */
+  mc_panel_reload (panel (0));
+  mc_panel_select_name (panel (0), "plain.txt");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
+                                  NULL);
+  CHECK (notice_says ("No folder to measure"));
+
+  /* Properties of a file: its exact size, its times, its permissions. */
+  CHECK (has_accel ("win.properties", "<Alt>Return"));
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  CHECK (dialog != NULL);
+  path = path_of ("measure/plain.txt");
+  CHECK (g_stat (path, &st) == 0);
+  g_free (path);
+  if (dialog != NULL)
+    {
+      GDateTime *when = g_date_time_new_from_unix_local (st.st_mtime);
+      gchar     *mtime = g_date_time_format (when, "%Y-%m-%d %H:%M:%S");
+      gchar      letters[10];
+      gchar     *mode;
+      gint       b;
+
+      for (b = 0; b < 9; b++)
+        letters[b] = (st.st_mode & (1u << (8 - b))) ? "rwxrwxrwx"[b] : '-';
+      letters[9] = '\0';
+      mode = g_strdup_printf ("%s (%03o)", letters, st.st_mode & 07777);
+
+      CHECK (g_str_equal (gtk_window_get_title (GTK_WINDOW (dialog)),
+                          "Properties of “plain.txt”"));
+      CHECK (g_strcmp0 (property (dialog, "name"), "plain.txt") == 0);
+      CHECK (g_strcmp0 (property (dialog, "size"), "7 bytes") == 0);
+      CHECK (g_strcmp0 (property (dialog, "modified"), mtime) == 0);
+      CHECK (g_strcmp0 (property (dialog, "permissions"), mode) == 0);
+      CHECK (g_strcmp0 (property (dialog, "owner"), g_get_user_name ()) == 0);
+      /* A window of a sensible size: wrapped values once made it 2000
+       * pixels tall. */
+      {
+        gint least, natural;
+
+        gtk_widget_get_preferred_height (dialog, &least, &natural);
+        CHECK (natural < 700);
+        if (natural >= 700)
+          g_printerr ("properties: %d pixels tall\n", natural);
+      }
+      gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+      g_date_time_unref (when);
+      g_free (mtime);
+      g_free (mode);
+    }
+  CHECK (properties_window () == NULL);
+
+  /* Of a folder not measured: counted in the window. Of one measured:
+   * what the panel found, at once. */
+  mc_panel_select_name (panel (0), "tree2");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  CHECK (dialog != NULL && g_strcmp0 (property (dialog, "kind"),
+                                      "Folder") == 0);
+  expected = g_strdup ("3 bytes — 1 file, 0 folders");
+  CHECK (dialog != NULL && wait_for_property (dialog, "size", expected));
+  g_free (expected);
+  if (dialog != NULL)
+    gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+  mc_panel_select_name (panel (0), "tree");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
+                                  NULL);
+  CHECK (wait_for_size ("tree", 150));
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  CHECK (dialog != NULL &&
+         g_strcmp0 (property (dialog, "size"),
+                    "150 bytes — 2 files, 1 folder") == 0);
+  if (dialog != NULL)
+    gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+
+  /* Closed while still counting: nothing breaks (fatal criticals). */
+  mc_panel_select_name (panel (0), "tree2");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  if (dialog != NULL)
+    gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+  wait_ms (300);
+
+  /* On "..": the folder shown. */
+  mc_panel_reload (panel (0));
+  {
+    GtkTreeView *view = GTK_TREE_VIEW (list_of (0));
+    GtkTreePath *first = gtk_tree_path_new_first ();
+
+    gtk_tree_view_set_cursor (view, first, NULL, FALSE);
+    gtk_tree_path_free (first);
+  }
+  CHECK (mc_panel_get_cursor_entry (panel (0)) == NULL);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "properties",
+                                  NULL);
+  dialog = properties_window ();
+  CHECK (dialog != NULL &&
+         g_str_equal (gtk_window_get_title (GTK_WINDOW (dialog)),
+                      "Properties of “measure”"));
+  CHECK (dialog != NULL &&
+         wait_for_property (dialog, "size", "160 bytes — 4 files, 3 folders"));
+  if (dialog != NULL)
+    gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+
+  /* Another folder forgets the sizes of this one. */
+  mc_panel_select_name (panel (0), "tree");
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
+                                  NULL);
+  CHECK (wait_for_size ("tree", 150));
+  mc_panel_go_up (panel (0));
+  mc_panel_set_location (panel (0), uri);
+  CHECK (size_cell_says (0, "tree", ""));
+
+  /* Back to the window after another program changed the folder: the
+   * new file shows, the mark and the cursor stay where they were. */
+  mc_panel_select_name (panel (0), "plain.txt");
+  press_key (0, GDK_KEY_Insert);
+  mc_panel_select_name (panel (0), "plain.txt");
+  CHECK (!mc_panel_refresh (panel (0)));      /* nothing changed */
+  write_file ("measure/new.txt", "new");
+  send_window_focus (FALSE);
+  send_window_focus (TRUE);
+  wait_ms (100);
+  {
+    gchar *size = row_text (0, "new.txt", 2);
+
+    CHECK (g_strcmp0 (size, "3 bytes") == 0);
+    g_free (size);
+  }
+  status = status_text (0);
+  CHECK (g_strcmp0 (status, "1 of 4 marked — 7 bytes") == 0);
+  if (g_strcmp0 (status, "1 of 4 marked — 7 bytes") != 0)
+    g_printerr ("status: %s\n", status);
+  g_free (status);
+  CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+         g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
+                      "plain.txt"));
+
+  /* A long folder: where it was scrolled to stays. */
+  {
+    GtkAdjustment *scroll;
+    gdouble        before;
+    gint           k;
+    gchar         *many = uri_of ("many");
+
+    g_mkdir_with_parents (path_of ("many"), 0755);
+    for (k = 0; k < 200; k++)
+      {
+        gchar *name = g_strdup_printf ("many/f%03d", k);
+
+        write_file (name, "x");
+        g_free (name);
+      }
+    mc_panel_set_location (panel (0), many);
+    mc_panel_select_name (panel (0), "f150");
+    wait_ms (200);
+    /* The cursor's row at the top: a refresh that only kept the cursor in
+     * sight would bring it to the bottom. */
+    {
+      GtkTreePath *at = NULL;
+
+      gtk_tree_view_get_cursor (GTK_TREE_VIEW (list_of (0)), &at, NULL);
+      gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (list_of (0)), at, NULL,
+                                    TRUE, 0.0, 0.0);
+      gtk_tree_path_free (at);
+    }
+    wait_ms (200);
+    scroll = gtk_scrollable_get_vadjustment (
+        GTK_SCROLLABLE (list_of (0)));
+    before = gtk_adjustment_get_value (scroll);
+    CHECK (before > 0);
+    write_file ("many/zzz", "z");
+    CHECK (mc_panel_refresh (panel (0)));
+    wait_ms (200);
+    CHECK (gtk_adjustment_get_value (scroll) == before);
+    if (gtk_adjustment_get_value (scroll) != before)
+      g_printerr ("scroll %f -> %f\n", before,
+                  gtk_adjustment_get_value (scroll));
+    CHECK (g_str_equal (mc_panel_get_cursor_entry (panel (0))->name, "f150"));
+    g_free (many);
+  }
+  g_free (uri);
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -1905,7 +2284,11 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 26:    /* Quit while compressing: the work stops, nothing is left
+    case 26:    /* folder sizes, Properties, the refresh on coming back */
+      test_folder_tools ();
+      break;
+
+    case 27:    /* Quit while compressing: the work stops, nothing is left
                  * of it, and then the program ends (main() looks) */
       {
         gchar  *uri = uri_of ("slow");

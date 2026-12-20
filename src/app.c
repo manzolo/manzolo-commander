@@ -361,6 +361,9 @@ setup_menubar (GtkApplication *app)
     { "New _Folder…", "win.make-directory" },
     { "New F_ile…", "win.new-file" },
     { NULL },
+    { "Folder _Size", "win.folder-size" },
+    { "P_roperties", "win.properties" },
+    { NULL },
     { "_Quit", "app.quit" },
   };
   static const MenuItem go_items[] = {
@@ -434,6 +437,8 @@ setup_shortcuts (GtkApplication *app)
     { "win.go-back", { "<Alt>Left" } },
     { "win.go-forward", { "<Alt>Right" } },
     { "win.go-home", { "<Alt>Home" } },
+    { "win.properties", { "<Alt>Return", "<Alt>KP_Enter" } },
+    { "win.folder-size", { "<Primary>space" } },
   };
   gsize i;
 

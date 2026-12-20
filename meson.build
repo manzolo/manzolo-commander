@@ -40,10 +40,12 @@ core = static_library('commander-core',
   'src/app.c',
   'src/activity.c',
   'src/bookmarks.c',
+  'src/dirsize.c',
   'src/operations.c',
   'src/panel.c',
   'src/plugin.c',
   'src/preview.c',
+  'src/properties.c',
   'src/settings.c',
   'src/vfs.c',
   'src/vfs-gio.c',
@@ -78,7 +80,8 @@ test_env = environment()
 test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
 test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
 
-foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity']
+foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity',
+             'dirsize', 'properties']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

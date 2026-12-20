@@ -12,6 +12,7 @@
 #include "panel.h"
 #include "plugin.h"
 #include "preview.h"
+#include "properties.h"
 #include "settings.h"
 #include "vfs.h"
 
@@ -1279,6 +1280,53 @@ on_select_all (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   mc_panel_select_all (active_panel (user_data));
 }
 
+/* Alt+Enter: the item under the cursor or, on "..", the folder shown. */
+static void
+on_properties (GSimpleAction *action, GVariant *parameter,
+               gpointer user_data)
+{
+  McWindow      *w = user_data;
+  McPanel       *panel = active_panel (w);
+  const McEntry *at = mc_panel_get_cursor_entry (panel);
+  const gchar   *here = mc_panel_get_location (panel);
+  McEntry       *folder = NULL;
+  McDirSize      size;
+  gboolean       measured = FALSE;
+
+  if (at == NULL && here != NULL)
+    {
+      GError *error = NULL;
+
+      folder = mc_vfs_for_uri (here)->stat (here, NULL, &error);
+      if (folder == NULL)
+        {
+          show_error (w, "No properties to show",
+                      error != NULL ? error->message : NULL);
+          g_clear_error (&error);
+          return;
+        }
+      at = folder;
+    }
+  if (at == NULL)
+    return;
+  if (folder == NULL)
+    measured = mc_panel_get_folder_size (panel, at->name, &size);
+  mc_properties_show (GTK_WINDOW (w->window), at, measured ? &size : NULL);
+  mc_entry_free (folder);
+}
+
+/* Ctrl+Space: what the folders hold, in the Size column. */
+static void
+on_folder_size (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  if (mc_panel_measure_folders (active_panel (w)) == 0)
+    notify (w, GTK_MESSAGE_INFO, "%s",
+            "No folder to measure: put the cursor on one, or mark some");
+}
+
 /* ---- plugin actions ----------------------------------------------------- */
 
 /* Hands a plugin's action the selection of the active panel: to run it
@@ -1617,6 +1665,26 @@ on_fullscreen_changed (GSimpleAction *action, GVariant *state,
     gtk_window_unfullscreen (window);
 }
 
+/* Back to the window: what other programs changed in the folders shown
+ * appears. Local folders only: a network folder could keep the window
+ * waiting; Ctrl+R reads those. */
+static void
+on_active_changed (GObject *window, GParamSpec *pspec, gpointer user_data)
+{
+  McWindow *w = user_data;
+  gint      i;
+
+  if (!gtk_window_is_active (GTK_WINDOW (window)) || w->busy)
+    return;
+  for (i = 0; i < 2; i++)
+    {
+      const gchar *location = mc_panel_get_location (w->panels[i]);
+
+      if (location != NULL && g_str_has_prefix (location, "file://"))
+        mc_panel_refresh (w->panels[i]);
+    }
+}
+
 /* The check in the menu says what the window is, also when the desktop
  * changed it. */
 static gboolean
@@ -1664,6 +1732,8 @@ static const GActionEntry window_actions[] = {
   { "swap", on_swap },
   { "same-folder", on_same_folder },
   { "select-all", on_select_all },
+  { "properties", on_properties },
+  { "folder-size", on_folder_size },
   { "plugin-action", on_plugin_action, "s" },
 };
 
@@ -1928,6 +1998,12 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
   section = g_menu_new ();
   g_menu_append (section, "New Folder…", "win.make-directory");
   g_menu_append (section, "New File…", "win.new-file");
+  g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
+  g_object_unref (section);
+
+  section = g_menu_new ();
+  g_menu_append (section, "Folder Size", "win.folder-size");
+  g_menu_append (section, "Properties", "win.properties");
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -2351,6 +2427,8 @@ mc_window_new (GtkApplication *app)
                     G_CALLBACK (on_window_state), NULL);
   g_signal_connect (w->window, "delete-event", G_CALLBACK (on_delete_event),
                     w);
+  g_signal_connect (w->window, "notify::is-active",
+                    G_CALLBACK (on_active_changed), w);
 
   mc_window_apply_settings (w->window);
   open_initial (w->panels[0], settings->left);

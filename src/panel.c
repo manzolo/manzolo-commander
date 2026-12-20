@@ -5,6 +5,7 @@
  * marked while the cursor moves on. Commands act on the marked rows or,
  * with none marked, on the row under the cursor.
  */
+#include "dirsize.h"
 #include "panel.h"
 
 #include <gdk/gdkkeysyms.h>
@@ -43,7 +44,17 @@ struct _McPanel {
   GPtrArray    *back;           /* HistoryStep*, the last one most recent */
   GPtrArray    *forward;        /* HistoryStep*, the last one next */
   gboolean      travelling;     /* a move through them: not a new step */
+
+  /* What Ctrl+Space measured in this folder: name -> FolderSize*. Kept
+   * while the folder stays the same, reloads included. */
+  GHashTable   *folder_sizes;
+  GCancellable *sizes_cancellable;   /* replaced when the folder changes */
 };
+
+typedef struct {
+  gboolean  done;       /* FALSE while it is being counted */
+  McDirSize size;
+} FolderSize;
 
 /* A folder left, and the row the cursor was on there. */
 typedef struct {
@@ -108,13 +119,39 @@ format_date (gint64 mtime)
   return text;
 }
 
+/* A folder shows nothing in the Size column until it is measured. */
+static gchar *
+size_text (McPanel *p, const McEntry *entry)
+{
+  FolderSize *measured;
+
+  if (!entry->is_dir)
+    return g_format_size (entry->size);
+  measured = g_hash_table_lookup (p->folder_sizes, entry->name);
+  if (measured == NULL)
+    return g_strdup ("");
+  return measured->done ? g_format_size (measured->size.bytes)
+                        : g_strdup ("…");
+}
+
+/* What a marked row adds to the total: a folder only once measured. */
+static guint64
+counted_size (McPanel *p, const McEntry *entry)
+{
+  FolderSize *measured;
+
+  if (!entry->is_dir)
+    return entry->size;
+  measured = g_hash_table_lookup (p->folder_sizes, entry->name);
+  return measured != NULL && measured->done ? measured->size.bytes : 0;
+}
+
 static void
 append_row (McPanel *p, McEntry *entry)
 {
   GtkTreeIter iter;
   gchar      *name = g_filename_display_name (entry->name);
-  gchar      *size = entry->is_dir ? g_strdup ("")
-                                   : g_format_size (entry->size);
+  gchar      *size = size_text (p, entry);
   gchar      *date = format_date (entry->mtime);
   gchar      *mode = mc_entry_format_mode (entry);
 
@@ -209,7 +246,7 @@ update_status (McPanel *p)
         if (is_marked)
           {
             marked++;
-            marked_size += entry->is_dir ? 0 : entry->size;
+            marked_size += counted_size (p, entry);
           }
       }
     while (gtk_tree_model_iter_next (model, &iter));
@@ -353,6 +390,16 @@ fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
   update_status (p);
 }
 
+/* Another folder: what was measured, or is being, belongs to the old one. */
+static void
+forget_folder_sizes (McPanel *p)
+{
+  g_cancellable_cancel (p->sizes_cancellable);
+  g_object_unref (p->sizes_cancellable);
+  p->sizes_cancellable = g_cancellable_new ();
+  g_hash_table_remove_all (p->folder_sizes);
+}
+
 static gboolean
 load (McPanel *p, const gchar *uri, const gchar *select_uri,
       const gchar *select_name, GError **error)
@@ -381,6 +428,8 @@ load (McPanel *p, const gchar *uri, const gchar *select_uri,
   g_clear_pointer (&p->entries, g_ptr_array_unref);
   p->entries = entries;
 
+  if (g_strcmp0 (p->uri, uri) != 0)
+    forget_folder_sizes (p);
   if (p->uri != uri)
     {
       g_free (p->uri);
@@ -516,6 +565,216 @@ mc_panel_reload (McPanel *p)
       g_error_free (error);
     }
   g_free (name);
+}
+
+/* The same entries, in the same order, with the same details? */
+static gboolean
+same_listing (GPtrArray *a, GPtrArray *b)
+{
+  guint i;
+
+  if (a->len != b->len)
+    return FALSE;
+  for (i = 0; i < a->len; i++)
+    {
+      const McEntry *x = g_ptr_array_index (a, i);
+      const McEntry *y = g_ptr_array_index (b, i);
+
+      if (g_strcmp0 (x->name, y->name) != 0 || x->size != y->size ||
+          x->mtime != y->mtime || x->mode != y->mode ||
+          x->is_dir != y->is_dir || x->is_symlink != y->is_symlink ||
+          x->is_hidden != y->is_hidden)
+        return FALSE;
+    }
+  return TRUE;
+}
+
+gboolean
+mc_panel_refresh (McPanel *p)
+{
+  GtkTreeModel  *model = GTK_TREE_MODEL (p->store);
+  GtkAdjustment *scroll;
+  GtkTreeIter    iter;
+  GHashTable    *marked;
+  GPtrArray     *entries;
+  gchar         *name = NULL;
+  gdouble        offset;
+
+  if (p->uri == NULL)
+    return FALSE;
+  entries = mc_vfs_for_uri (p->uri)->list (p->uri, NULL, NULL);
+  if (entries == NULL)
+    return FALSE;   /* gone or unreadable: Ctrl+R says why */
+  g_ptr_array_sort_with_data (entries, compare_entries, p);
+  if (same_listing (p->entries, entries))
+    {
+      g_ptr_array_unref (entries);
+      return FALSE;
+    }
+
+  marked = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      if (is_marked (p, &iter))
+        g_hash_table_add (marked, g_strdup (entry_at (p, &iter)->name));
+    while (gtk_tree_model_iter_next (model, &iter));
+  if (cursor_iter (p, &iter) && entry_at (p, &iter) != NULL)
+    name = g_strdup (entry_at (p, &iter)->name);
+  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
+  offset = gtk_adjustment_get_value (scroll);
+
+  gtk_list_store_clear (p->store);
+  g_ptr_array_unref (p->entries);
+  p->entries = entries;
+  fill (p, NULL, name);
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        McEntry *entry = entry_at (p, &iter);
+
+        if (entry != NULL && g_hash_table_contains (marked, entry->name))
+          set_marked (p, &iter, TRUE);
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+  update_status (p);
+  gtk_adjustment_set_value (scroll, offset);
+
+  g_hash_table_unref (marked);
+  g_free (name);
+  return TRUE;
+}
+
+/* ---- the size of folders ------------------------------------------------ */
+
+typedef struct {
+  McPanel *panel;
+  gchar   *name;
+} SizeRequest;
+
+static void
+show_folder_size (McPanel *p, const gchar *name)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        McEntry *entry = entry_at (p, &iter);
+
+        if (entry != NULL && g_str_equal (entry->name, name))
+          {
+            gchar *size = size_text (p, entry);
+
+            gtk_list_store_set (p->store, &iter, COL_SIZE, size, -1);
+            g_free (size);
+            break;
+          }
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+  update_status (p);
+}
+
+static void
+on_size_counted (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  SizeRequest *request = user_data;
+  McDirSize    size;
+  GError      *error = NULL;
+  gboolean     ok = mc_dir_size_finish (result, &size, &error);
+
+  /* Cancelled: the folder changed or the panel is gone. Touch nothing. */
+  if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+      McPanel    *p = request->panel;
+      FolderSize *measured = g_hash_table_lookup (p->folder_sizes,
+                                                  request->name);
+
+      if (ok && measured != NULL)
+        {
+          measured->size = size;
+          measured->done = TRUE;
+        }
+      else
+        g_hash_table_remove (p->folder_sizes, request->name);
+      show_folder_size (p, request->name);
+      if (!ok)
+        set_error (p, error->message);
+    }
+  g_clear_error (&error);
+  g_free (request->name);
+  g_free (request);
+}
+
+static void
+measure (McPanel *p, const McEntry *entry)
+{
+  SizeRequest *request = g_new0 (SizeRequest, 1);
+
+  g_hash_table_insert (p->folder_sizes, g_strdup (entry->name),
+                       g_new0 (FolderSize, 1));
+  show_folder_size (p, entry->name);
+  request->panel = p;
+  request->name = g_strdup (entry->name);
+  mc_dir_size_async (entry->uri, p->sizes_cancellable, on_size_counted,
+                     request);
+}
+
+guint
+mc_panel_measure_folders (McPanel *p)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+  GPtrArray    *chosen = g_ptr_array_new ();
+  gboolean      any_marked = FALSE;
+  guint         i, n;
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      if (is_marked (p, &iter))
+        {
+          McEntry *entry = entry_at (p, &iter);
+
+          any_marked = TRUE;
+          if (entry->is_dir && !entry->is_symlink)
+            g_ptr_array_add (chosen, entry);
+        }
+    while (gtk_tree_model_iter_next (model, &iter));
+  if (!any_marked && cursor_iter (p, &iter))
+    {
+      McEntry *entry = entry_at (p, &iter);
+
+      if (entry != NULL && entry->is_dir && !entry->is_symlink)
+        g_ptr_array_add (chosen, entry);
+    }
+
+  /* One already being counted is left to finish. */
+  for (i = 0, n = 0; i < chosen->len; i++)
+    {
+      McEntry    *entry = g_ptr_array_index (chosen, i);
+      FolderSize *measured = g_hash_table_lookup (p->folder_sizes,
+                                                  entry->name);
+
+      if (measured == NULL || measured->done)
+        {
+          measure (p, entry);
+          n++;
+        }
+    }
+  g_ptr_array_unref (chosen);
+  return n;
+}
+
+gboolean
+mc_panel_get_folder_size (McPanel *p, const gchar *name, McDirSize *size)
+{
+  FolderSize *measured = g_hash_table_lookup (p->folder_sizes, name);
+
+  if (measured == NULL || !measured->done)
+    return FALSE;
+  *size = measured->size;
+  return TRUE;
 }
 
 void
@@ -948,6 +1207,9 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   if (callbacks != NULL)
     p->callbacks = *callbacks;
   p->cancellable = g_cancellable_new ();
+  p->sizes_cancellable = g_cancellable_new ();
+  p->folder_sizes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                           g_free);
   p->back = g_ptr_array_new_with_free_func (history_step_free);
   p->forward = g_ptr_array_new_with_free_func (history_step_free);
   p->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
@@ -1045,6 +1307,9 @@ mc_panel_free (McPanel *p)
     return;
 
   g_cancellable_cancel (p->cancellable);
+  g_cancellable_cancel (p->sizes_cancellable);
+  g_object_unref (p->sizes_cancellable);
+  g_hash_table_unref (p->folder_sizes);
   g_ptr_array_unref (p->back);
   g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);

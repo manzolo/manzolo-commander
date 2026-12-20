@@ -94,6 +94,22 @@ deleted, renamed or compressed, and what failed.
 - A cursor and marks, as in Midnight Commander: Insert marks rows, commands
   act on the marked rows or on the one under the cursor
 - Sorting by name, size or date (click the column headers), folders first
+- Folder sizes (Ctrl+Space, *File › Folder Size*), as in Midnight
+  Commander: what the marked folders hold or, with none marked, the folder
+  under the cursor, counted in the background. The Size column says "…",
+  then the size, and the total of the marked rows includes it. Links are
+  counted as links, never followed; folders that cannot be read are left
+  out and said so. Kept while the panel stays in that folder
+- Properties (Alt+Enter, *File › Properties*, the right button): name,
+  kind, location, exact size, when it was modified, last read, created
+  (where the file system records it) and when its details changed,
+  permissions as letters and as the number chmod takes, owner and group,
+  and where a link points. A folder's contents are counted in the window;
+  on ".." it shows the folder itself
+- Back to the window, the local folders shown are read again: what other
+  programs added, changed or removed appears, with the cursor, the marks
+  and the scroll where they were. Nothing moves if nothing changed.
+  Network folders wait for Ctrl+R, not to keep the window waiting
 - Back and Forward for each panel, as in a browser (Alt+Left, Alt+Right,
   the arrows of the bar, the side buttons of a mouse): back where it was,
   on the row it left, bookmarks included
