@@ -30,6 +30,8 @@ settings_set_defaults (Settings *s)
   s->preview_box = FALSE;
   s->preview_box_height = 200;
   s->manzolo_icons = FALSE;
+  s->bookmark_bar = TRUE;
+  s->drive_bar = TRUE;
   s->width = 1100;
   s->height = 650;
   s->left = NULL;
@@ -120,6 +122,9 @@ settings_load_from (Settings *s, const gchar *path)
                                             s->preview_box_height, 80, 10000);
       s->manzolo_icons = read_boolean (kf, GROUP_VIEW, "manzolo-icons",
                                        s->manzolo_icons);
+      s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
+                                      s->bookmark_bar);
+      s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
       s->width = read_integer (kf, GROUP_WINDOW, "width", s->width,
                                500, 10000);
       s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
@@ -146,6 +151,8 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_integer (kf, GROUP_VIEW, "preview-box-height",
                           s->preview_box_height);
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
   g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
   if (s->left != NULL)

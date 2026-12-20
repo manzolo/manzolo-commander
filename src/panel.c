@@ -55,6 +55,10 @@ struct _McPanel {
   GFileMonitor *monitor;
   guint         refresh_timer;
   GCancellable *refresh_cancellable;   /* mc_panel_refresh_in_background() */
+
+  /* The renderers of size, date and rights, drawn in a quieter colour. */
+  GtkCellRenderer *quiet[3];
+  guint            n_quiet;
 };
 
 typedef struct {
@@ -1438,16 +1442,53 @@ on_column_clicked (GtkTreeViewColumn *column, gpointer user_data)
 
 /* ---- construction ------------------------------------------------------- */
 
+/* The theme's text colour, a little faded, for the secondary columns: set
+ * again when the theme changes (light, dark). A selected row keeps the
+ * colour of the selection for all its cells. */
+static void
+on_view_style_updated (GtkWidget *view, gpointer user_data)
+{
+  McPanel         *p = user_data;
+  GtkStyleContext *style = gtk_widget_get_style_context (view);
+  GdkRGBA          fg;
+  guint            i;
+
+  gtk_style_context_get_color (style, GTK_STATE_FLAG_NORMAL, &fg);
+  fg.alpha *= 0.66;
+  for (i = 0; i < p->n_quiet; i++)
+    g_object_set (p->quiet[i], "foreground-rgba", &fg, NULL);
+}
+
+static void
+quiet_unless_selected (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
+                       GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
+{
+  McPanel *p = data;
+
+  g_object_set (renderer, "foreground-set",
+                !gtk_tree_selection_iter_is_selected (
+                    gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)),
+                    iter), NULL);
+}
+
 static GtkTreeViewColumn *
 add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
 {
   GtkCellRenderer   *renderer = gtk_cell_renderer_text_new ();
   GtkTreeViewColumn *view_column;
 
-  /* A little room between the columns, the same in each. */
-  g_object_set (renderer, "xalign", xalign, "xpad", 6, NULL);
+  /* A little room between the columns, the same in each; size, date and
+   * rights a step smaller and quieter than the name, which is what one
+   * reads. Their colour follows the theme (see on_view_style_updated). */
+  g_object_set (renderer, "xalign", xalign, "xpad", 6, "ypad", 3,
+                "scale", 0.92, NULL);
+  if (column == COL_MODE)
+    g_object_set (renderer, "family", "monospace", "scale", 0.88, NULL);
+  p->quiet[p->n_quiet++] = renderer;
   view_column = gtk_tree_view_column_new_with_attributes (
       title, renderer, "text", column, "weight", COL_WEIGHT, NULL);
+  gtk_tree_view_column_set_cell_data_func (view_column, renderer,
+                                           quiet_unless_selected, p, NULL);
   gtk_tree_view_column_set_alignment (view_column, xalign);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), view_column);
   return view_column;
@@ -1505,11 +1546,12 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_tree_view_column_pack_start (column, renderer, FALSE);
   gtk_tree_view_column_add_attribute (column, renderer, "gicon", COL_ICON);
   renderer = gtk_cell_renderer_text_new ();
-  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, "ypad", 3, NULL);
   gtk_tree_view_column_pack_start (column, renderer, TRUE);
   gtk_tree_view_column_set_attributes (column, renderer, "text", COL_NAME,
                                        "weight", COL_WEIGHT, NULL);
   gtk_tree_view_column_set_expand (column, TRUE);
+  gtk_tree_view_column_set_min_width (column, 150);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
   make_sortable (p, column, MC_SORT_NAME);
 
@@ -1528,11 +1570,9 @@ mc_panel_new (const McPanelCallbacks *callbacks)
 
   p->status = gtk_label_new ("");
   gtk_style_context_add_class (gtk_widget_get_style_context (p->status),
-                               "mc-inset");
+                               "mc-status");
   gtk_label_set_xalign (GTK_LABEL (p->status), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (p->status), PANGO_ELLIPSIZE_END);
-  g_object_set (p->status, "margin-start", 10, "margin-end", 10,
-                "margin-top", 4, "margin-bottom", 4, NULL);
 
   p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
@@ -1563,6 +1603,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
     g_signal_connect (p->view, "drag-data-delete",
                       G_CALLBACK (on_drag_data_delete), p);
   }
+  g_signal_connect (p->view, "style-updated",
+                    G_CALLBACK (on_view_style_updated), p);
   g_signal_connect (p->view, "row-activated",
                     G_CALLBACK (on_row_activated), p);
   g_signal_connect (p->view, "key-press-event",

@@ -20,54 +20,66 @@
 /* Depth belongs to the containers, never individual file rows. Theme colours
  * keep the same quiet relief in light and dark, with either icon set. */
 static const gchar STYLE[] =
-    ".mc-panel { margin: 6px; padding: 3px; border-radius: 7px;"
-    "  background-color: @theme_bg_color;"
-    "  border: 1px solid alpha(@theme_fg_color, 0.18);"
-    "  box-shadow: 0 2px 3px alpha(black, 0.14),"
-    "              inset 0 1px alpha(white, 0.12); }"
-    ".mc-panel.mc-active {"
-    "  border-color: alpha(@theme_selected_bg_color, 0.8);"
-    "  box-shadow: 0 2px 5px alpha(black, 0.18),"
-    "              0 0 3px alpha(@theme_selected_bg_color, 0.3),"
-    "              inset 0 1px alpha(white, 0.18); }"
-    ".mc-path { border-radius: 4px; margin-bottom: 3px;"
-    "  background-image: linear-gradient(to bottom,"
-    "    mix(@theme_bg_color, @theme_base_color, 0.7), @theme_bg_color);"
-    "  box-shadow: inset 0 1px alpha(white, 0.12),"
-    "              0 1px 2px alpha(black, 0.10); }"
-    ".mc-panel.mc-active .mc-path { font-weight: bold;"
-    "  border-color: alpha(@theme_selected_bg_color, 0.6); }"
-    ".mc-panel treeview header button {"
-    "  background-image: linear-gradient(to bottom,"
-    "    mix(@theme_bg_color, @theme_base_color, 0.35), @theme_bg_color);"
-    "  box-shadow: inset 0 1px alpha(white, 0.12),"
-    "              inset 0 -1px alpha(@theme_fg_color, 0.12); }"
+    /* A panel is a card: flat, rounded, the accent colour around the
+     * active one. */
+    ".mc-panel { margin: 6px; padding: 0; border-radius: 10px;"
+    "  background-color: @theme_base_color;"
+    "  border: 1px solid alpha(@theme_fg_color, 0.13);"
+    "  box-shadow: 0 1px 3px alpha(black, 0.08); }"
+    ".mc-panel.mc-active { border-color: @theme_selected_bg_color;"
+    "  box-shadow: 0 0 0 1px @theme_selected_bg_color,"
+    "              0 2px 8px alpha(black, 0.12); }"
+    /* the path: a soft pill, framed only while typing */
+    ".mc-path { margin: 7px 7px 3px; padding: 5px 10px; border-radius: 8px;"
+    "  background-image: none; background-color: alpha(@theme_fg_color, 0.055);"
+    "  border: 1px solid transparent; box-shadow: none; }"
+    ".mc-path:focus { background-color: @theme_base_color;"
+    "  border-color: @theme_selected_bg_color; }"
+    ".mc-panel.mc-active .mc-path { font-weight: bold; }"
+    /* column titles: quiet, a line under them */
+    ".mc-panel treeview header button { background-image: none;"
+    "  background-color: transparent; box-shadow: none; border: none;"
+    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.09);"
+    "  padding: 3px 6px; color: alpha(@theme_fg_color, 0.55);"
+    "  font-size: 0.88em; }"
+    ".mc-panel treeview header button:hover {"
+    "  color: @theme_fg_color; background-color: alpha(@theme_fg_color, 0.04); }"
     ".mc-panel:not(.mc-active) treeview.view:selected {"
-    "  background-color: alpha(@theme_selected_bg_color, 0.3);"
+    "  background-color: alpha(@theme_selected_bg_color, 0.16);"
     "  color: @theme_fg_color; }"
-    ".mc-inset { padding: 5px 8px; border-radius: 4px;"
-    "  background-color: mix(@theme_bg_color, @theme_base_color, 0.5);"
-    "  border: 1px solid alpha(@theme_fg_color, 0.14);"
-    "  box-shadow: inset 0 2px 3px alpha(black, 0.16),"
-    "              0 1px alpha(white, 0.10); }"
-    ".mc-preview-frame { margin: 3px 6px 6px; padding: 6px; }"
+    /* the line under the list: plain text, not a field */
+    ".mc-status { padding: 5px 12px 6px; font-size: 0.9em;"
+    "  color: alpha(@theme_fg_color, 0.62);"
+    "  border-top: 1px solid alpha(@theme_fg_color, 0.08); }"
+    ".mc-inset { padding: 5px 8px; border-radius: 8px;"
+    "  background-color: alpha(@theme_fg_color, 0.04);"
+    "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
+    ".mc-preview-frame { margin: 3px 6px 6px; padding: 6px; border-radius: 10px;"
+    "  background-color: @theme_base_color;"
+    "  border: 1px solid alpha(@theme_fg_color, 0.13); }"
     ".mc-preview-frame > border { border: none; }"
+    /* bookmarks and disks: pills */
     ".mc-bookmarks { padding: 3px 6px; }"
-    ".mc-bookmarks button, .mc-keybar button {"
-    "  background-image: linear-gradient(to bottom,"
-    "    mix(@theme_bg_color, @theme_base_color, 0.5), @theme_bg_color);"
-    "  border: 1px solid alpha(@theme_fg_color, 0.2);"
-    "  box-shadow: inset 0 1px alpha(white, 0.16),"
-    "              0 2px 1px alpha(black, 0.16);"
-    "  border-radius: 5px; }"
-    ".mc-bookmarks button { padding: 3px 9px; margin: 0 4px 2px 0; }"
+    ".mc-bookmarks button { padding: 3px 11px 3px 8px; margin: 0 4px 2px 0;"
+    "  border-radius: 14px; background-image: none;"
+    "  background-color: alpha(@theme_fg_color, 0.055);"
+    "  border: 1px solid transparent; box-shadow: none; }"
+    ".mc-bookmarks button:hover {"
+    "  background-color: alpha(@theme_selected_bg_color, 0.16);"
+    "  border-color: alpha(@theme_selected_bg_color, 0.45); }"
+    ".mc-bookmarks button:active {"
+    "  background-color: alpha(@theme_selected_bg_color, 0.28); }"
+    "#drive-bar button { background-color: alpha(@theme_selected_bg_color, 0.09); }"
+    /* the function keys: flat keys */
     ".mc-keybar { padding: 5px 4px 7px; }"
-    ".mc-keybar button { padding: 5px 6px; margin: 0 3px; }"
-    ".mc-bookmarks button:hover, .mc-keybar button:hover {"
-    "  border-color: alpha(@theme_selected_bg_color, 0.7); }"
-    ".mc-bookmarks button:active, .mc-keybar button:active {"
-    "  box-shadow: inset 0 2px 3px alpha(black, 0.2); }"
-    ".mc-keybar button:disabled { opacity: 0.55; box-shadow: none; }"
+    ".mc-keybar button { padding: 5px 6px; margin: 0 3px; border-radius: 7px;"
+    "  background-image: none; background-color: alpha(@theme_fg_color, 0.05);"
+    "  border: 1px solid alpha(@theme_fg_color, 0.10); box-shadow: none; }"
+    ".mc-keybar button:hover {"
+    "  border-color: alpha(@theme_selected_bg_color, 0.6); }"
+    ".mc-keybar button:active {"
+    "  background-color: alpha(@theme_selected_bg_color, 0.2); }"
+    ".mc-keybar button:disabled { opacity: 0.5; }"
     ".mc-activity { margin: 0 6px 3px; }"
     ".mc-activity button { padding: 2px 8px; }"
     ".mc-activity textview { padding: 6px; }"
@@ -225,6 +237,10 @@ toggle_setting (const gchar *action_name)
     return &s->preview_box;
   if (g_str_equal (action_name, "manzolo-icons"))
     return &s->manzolo_icons;
+  if (g_str_equal (action_name, "bookmark-bar"))
+    return &s->bookmark_bar;
+  if (g_str_equal (action_name, "drive-bar"))
+    return &s->drive_bar;
   return NULL;
 }
 
@@ -312,6 +328,8 @@ static const GActionEntry app_actions[] = {
   { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "preview-box", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
+  { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
+  { "drive-bar", NULL, NULL, "true", on_toggle_changed },
 };
 
 /* ---- menu bar and shortcuts --------------------------------------------- */
@@ -388,6 +406,8 @@ setup_menubar (GtkApplication *app)
     { "_Preview", "app.preview" },
     { "Activity _Log", "app.activity-log" },
     { "Preview _Box", "app.preview-box" },
+    { "Book_marks Bar", "app.bookmark-bar" },
+    { "Dis_ks Bar", "app.drive-bar" },
     { "_Dark Theme", "app.dark-theme" },
     { "_Manzolo Icons", "app.manzolo-icons" },
     { NULL },
@@ -474,7 +494,8 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
                                           "preview", "preview-box", "activity-log",
-                                          "manzolo-icons" };
+                                          "manzolo-icons", "bookmark-bar",
+                                          "drive-bar" };
   GtkCssProvider *css = gtk_css_provider_new ();
   gchar          *path = settings_default_path ();
   gsize           i;

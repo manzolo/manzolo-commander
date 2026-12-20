@@ -58,6 +58,15 @@ printf '%s\n' '[MIME Cache]' \
   >"$config/.local/share/applications/mimeinfo.cache"
 printf '%s\n' '[Default Applications]' 'text/plain=mc-test-viewer.desktop' \
   >"$config/mimeapps.list"
+# A real video of 2 s for the player of the media-preview plugin, where
+# GStreamer's tools are there to make it.
+if command -v gst-launch-1.0 >/dev/null 2>&1 &&
+   gst-launch-1.0 -q videotestsrc num-buffers=30 ! \
+     video/x-raw,width=320,height=180,framerate=15/1 ! vp8enc ! webmmux ! \
+     filesink location="$config/clip.webm" >/dev/null 2>&1; then
+  MC_TEST_MEDIA=$config/clip.webm
+  export MC_TEST_MEDIA
+fi
 sleep 1
 
 # A GTK critical is a bug: it stops the run.

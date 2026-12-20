@@ -14,6 +14,8 @@ typedef struct {
   gboolean preview_box;   /* the preview below both panels (Shift+F9) */
   gint     preview_box_height;
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
+  gboolean bookmark_bar;  /* the bookmarks under the toolbar */
+  gboolean drive_bar;     /* the disks, at the right of the bookmarks */
   gint     width;         /* window size, pixels */
   gint     height;
   gchar   *left;          /* the folder of each panel, as a URI; may be NULL */

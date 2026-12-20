@@ -95,3 +95,31 @@ if libarchive.found()
     ),
   )
 endif
+
+# Songs and videos with a small player, where GStreamer is there to build
+# against (its GTK sink is looked for when the program runs).
+gstreamer = dependency('gstreamer-1.0', required: false)
+if gstreamer.found()
+  media_player_core = static_library('media-player',
+    'media-preview/media-player.c',
+    dependencies: [gtk, gstreamer],
+    pic: true,
+  )
+  media_preview_plugin = shared_module('media-preview',
+    'media-preview/media-preview.c',
+    include_directories: public_inc,
+    link_with: media_player_core,
+    dependencies: [gtk, gstreamer],
+    name_prefix: '',
+    install: true,
+    install_dir: plugin_dir,
+  )
+  test('media-player', find_program('..' / 'tests' / 'media-player.sh'),
+    args: executable('test-media-player', '..' / 'tests' / 'test-media-player.c',
+      include_directories: include_directories('media-preview'),
+      link_with: media_player_core,
+      dependencies: [gtk, gstreamer],
+    ),
+    timeout: 120,
+  )
+endif

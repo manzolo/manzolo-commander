@@ -45,6 +45,9 @@ typedef struct {
   GPtrArray      *drives;     /* McDrive*, as the bar shows them */
   GtkWidget      *drive_bar;
   GVolumeMonitor *monitor;
+  GtkWidget      *bars;           /* the row of both, hidden with both off */
+  GtkWidget      *bookmark_scroller;
+  GtkWidget      *drive_scroller;
 
   /* A short notice at the bottom, gone by itself after a few seconds. */
   GtkWidget *notice;          /* GtkRevealer */
@@ -1903,6 +1906,7 @@ on_marks_changed (McPanel *panel, gpointer user_data)
 
 static void rebuild_bookmark_bar (McWindow *w);
 static void rebuild_drive_bar (McWindow *w);
+static void apply_bars_setting (McWindow *w);
 static void on_drive_eject (GSimpleAction *a, GVariant *p, gpointer d);
 static void on_drive_unmount (GSimpleAction *a, GVariant *p, gpointer d);
 static void on_mount_removed (GVolumeMonitor *monitor, GMount *mount,
@@ -3041,6 +3045,8 @@ rebuild_drive_bar (McWindow *w)
       g_free (uri);
     }
   gtk_widget_show_all (w->drive_bar);
+  if (w->bars != NULL)
+    apply_bars_setting (w);
 }
 
 void
@@ -3050,6 +3056,65 @@ mc_window_refresh_drives (GtkWidget *window)
 
   if (w != NULL)
     rebuild_drive_bar (w);
+}
+
+/* A bar that does not fit scrolls sideways: with the wheel (up and down
+ * turned into left and right) or the thin bar that shows on hover. */
+static gboolean
+on_bar_scroll (GtkWidget *scroller, GdkEventScroll *event, gpointer unused)
+{
+  GtkAdjustment *h = gtk_scrolled_window_get_hadjustment (
+      GTK_SCROLLED_WINDOW (scroller));
+  gdouble        step = 60.0, delta = 0.0;
+  gdouble        dx, dy;
+
+  switch (event->direction)
+    {
+    case GDK_SCROLL_UP:
+    case GDK_SCROLL_LEFT:
+      delta = -step;
+      break;
+    case GDK_SCROLL_DOWN:
+    case GDK_SCROLL_RIGHT:
+      delta = step;
+      break;
+    case GDK_SCROLL_SMOOTH:
+      gdk_event_get_scroll_deltas ((GdkEvent *) event, &dx, &dy);
+      delta = (ABS (dx) > ABS (dy) ? dx : dy) * step;
+      break;
+    default:
+      return FALSE;
+    }
+  gtk_adjustment_set_value (h, gtk_adjustment_get_value (h) + delta);
+  return TRUE;
+}
+
+static GtkWidget *
+bar_scroller (GtkWidget *bar)
+{
+  GtkWidget *scroller = gtk_scrolled_window_new (NULL, NULL);
+
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
+                                  GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+  gtk_scrolled_window_set_overlay_scrolling (GTK_SCROLLED_WINDOW (scroller),
+                                             TRUE);
+  gtk_widget_add_events (scroller, GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+  g_signal_connect (scroller, "scroll-event", G_CALLBACK (on_bar_scroll), NULL);
+  gtk_container_add (GTK_CONTAINER (scroller), bar);
+  return scroller;
+}
+
+/* View > Bookmarks Bar and Disks Bar. */
+static void
+apply_bars_setting (McWindow *w)
+{
+  Settings *s = settings_get ();
+
+  gtk_widget_set_visible (w->bookmark_scroller, s->bookmark_bar);
+  gtk_widget_set_visible (w->drive_scroller,
+                          s->drive_bar && w->drives != NULL && w->drives->len > 0);
+  gtk_widget_set_visible (w->bars, gtk_widget_get_visible (w->bookmark_scroller) ||
+                                   gtk_widget_get_visible (w->drive_scroller));
 }
 
 static void
@@ -3198,20 +3263,26 @@ mc_window_new (GtkApplication *app)
   w->bookmark_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->bookmark_bar),
                                "mc-bookmarks");
-  scroller = gtk_scrolled_window_new (NULL, NULL);
-  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
-                                  GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
-  {
-    GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-
-    w->drive_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_style_context_add_class (gtk_widget_get_style_context (w->drive_bar),
-                                 "mc-bookmarks");
-    gtk_widget_set_name (w->drive_bar, "drive-bar");
-    gtk_box_pack_start (GTK_BOX (row), w->bookmark_bar, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (row), w->drive_bar, FALSE, FALSE, 0);
-    gtk_container_add (GTK_CONTAINER (scroller), row);
-  }
+  /* Two bars on one row, each scrolling by itself (the wheel, or a thin
+   * bar that shows on hover): the bookmarks take what is left, the disks
+   * stay at the right, always in sight. */
+  w->drive_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->drive_bar),
+                               "mc-bookmarks");
+  gtk_widget_set_name (w->drive_bar, "drive-bar");
+  w->bookmark_scroller = bar_scroller (w->bookmark_bar);
+  w->drive_scroller = bar_scroller (w->drive_bar);
+  gtk_scrolled_window_set_propagate_natural_width (
+      GTK_SCROLLED_WINDOW (w->drive_scroller), TRUE);
+  gtk_scrolled_window_set_max_content_width (
+      GTK_SCROLLED_WINDOW (w->drive_scroller), 420);
+  gtk_widget_set_name (w->bookmark_scroller, "bookmark-scroller");
+  gtk_widget_set_name (w->drive_scroller, "drive-scroller");
+  w->bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_name (w->bars, "bars");
+  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_scroller, TRUE, TRUE, 0);
+  gtk_box_pack_end (GTK_BOX (w->bars), w->drive_scroller, FALSE, FALSE, 0);
+  scroller = w->bars;
   rebuild_bookmark_bar (w);
   w->monitor = g_volume_monitor_get ();
   g_signal_connect_swapped (w->monitor, "volume-added",
@@ -3258,6 +3329,7 @@ mc_window_new (GtkApplication *app)
   open_initial (w->panels[1], settings->right);
 
   gtk_widget_show_all (box);
+  apply_bars_setting (w);       /* show_all has shown them all */
   mc_panel_grab_focus (w->panels[0]);
   on_panel_focused (w->panels[0], w);
   update_commands (w);
@@ -3272,6 +3344,7 @@ mc_window_apply_settings (GtkWidget *window)
   if (w == NULL)
     return;
   apply_activity_setting (w);
+  apply_bars_setting (w);
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
   if (w->sides[0] != NULL)

@@ -27,6 +27,7 @@ static void test_drives (void);
 static void test_auto_refresh (void);
 static void test_drag_and_drop (void);
 static void test_copy_progress (void);
+static void test_bars (void);
 static const gchar    *out_dir;
 static gchar          *root;
 static gint            failures;
@@ -817,15 +818,15 @@ write_fake_thumbnailers (void)
   CHECK (gdk_pixbuf_save (pixbuf, picture, "png", NULL, NULL));
   g_object_unref (pixbuf);
   text = g_strdup_printf ("[Thumbnailer Entry]\nTryExec=cp\n"
-                          "Exec=cp '%s' %%o\nMimeType=video/mp4;\n",
+                          "Exec=cp '%s' %%o\nMimeType=application/x-mobipocket-ebook;\n",
                           picture);
-  write_thumbnailer ("fake-video.thumbnailer", text);
+  write_thumbnailer ("fake-book.thumbnailer", text);
   g_free (text);
   write_thumbnailer ("fake-broken.thumbnailer",
-              "[Thumbnailer Entry]\nExec=false %o\nMimeType=video/webm;\n");
+              "[Thumbnailer Entry]\nExec=false %o\nMimeType=font/ttf;\n");
   write_thumbnailer ("fake-slow.thumbnailer",
               "[Thumbnailer Entry]\nExec=sleep 30\n"
-              "MimeType=video/x-matroska;\n");
+              "MimeType=application/x-blender;\n");
   g_free (picture);
 }
 
@@ -857,6 +858,14 @@ preview_image (gconstpointer unused)
                               GTK_IMAGE_PIXBUF
              ? image
              : NULL;
+}
+
+static gboolean is_named (GtkWidget *widget, gconstpointer name);
+
+static GtkWidget *
+preview_named (gconstpointer name)
+{
+  return find_widget (preview_pane (1), is_named, name);
 }
 
 static GtkWidget *
@@ -914,17 +923,18 @@ test_rich_previews (void)
   guint      whole, parts;
 
   CHECK (has_plugin_named ("thumbnail-preview"));
-  write_file ("destra/film.mp4", "not really a film");
-  write_file ("destra/rotto.webm", "not really a film");
-  write_file ("destra/lento.mkv", "not really a film");
+  write_file ("destra/libro.mobi", "not really a book");
+  write_file ("destra/rotto.ttf", "not really a font");
+  write_file ("destra/lento.blend", "not really a scene");
   path = path_of ("destra/pacco.zip");
   CHECK (g_file_set_contents (path, zip, sizeof zip - 1, NULL));
   g_free (path);
   mc_panel_reload (panel (0));
   wait_ms (300);
 
-  /* A video: the picture its thumbnailer draws, and what it is. */
-  mc_panel_select_name (panel (0), "film.mp4");
+  /* An e-book: the picture its thumbnailer draws, and what it is. (Songs
+   * and videos go to the media-preview plugin, tested on its own.) */
+  mc_panel_select_name (panel (0), "libro.mobi");
   image = wait_for (preview_image, NULL);
   CHECK (image != NULL);
   if (image != NULL)
@@ -938,7 +948,7 @@ test_rich_previews (void)
       CHECK (gdk_pixbuf_get_pixels (pixbuf)[2] == 0xe0);
     }
   CHECK (preview_label (" · ") != NULL);
-  take_snapshot ("6b-preview-video.png");
+  take_snapshot ("6b-preview-thumbnail.png");
   count_kept (&whole, &parts);
   CHECK (whole == 1 && parts == 0);
 
@@ -949,18 +959,18 @@ test_rich_previews (void)
   g_free (path);
   mc_panel_select_name (panel (0), "alfa.txt");
   wait_ms (300);
-  mc_panel_select_name (panel (0), "film.mp4");
+  mc_panel_select_name (panel (0), "libro.mobi");
   wait_ms (300);
   CHECK (preview_image (NULL) != NULL);
   CHECK (find_widget (preview_pane (1), is_type,
                       GSIZE_TO_POINTER (GTK_TYPE_SPINNER)) == NULL);
 
   /* A thumbnailer that fails says so. */
-  mc_panel_select_name (panel (0), "rotto.webm");
+  mc_panel_select_name (panel (0), "rotto.ttf");
   CHECK (wait_for (preview_label, "No picture could be made") != NULL);
 
   /* One that takes long: a spinner meanwhile; moving on forgets it. */
-  mc_panel_select_name (panel (0), "lento.mkv");
+  mc_panel_select_name (panel (0), "lento.blend");
   wait_ms (400);
   CHECK (find_widget (preview_pane (1), is_type,
                       GSIZE_TO_POINTER (GTK_TYPE_SPINNER)) != NULL);
@@ -981,6 +991,31 @@ test_rich_previews (void)
     }
   else
     CHECK (g_getenv ("MC_EXPECT_COMPRESS") == NULL);
+  /* A real video: the player of the media-preview plugin, paused. */
+  if (has_plugin_named ("media-preview") && g_getenv ("MC_TEST_MEDIA") != NULL)
+    {
+      gchar *clip = path_of ("destra/clip.webm");
+      gchar *data = NULL;
+      gsize  length = 0;
+
+      CHECK (g_file_get_contents (g_getenv ("MC_TEST_MEDIA"), &data, &length,
+                                  NULL));
+      CHECK (g_file_set_contents (clip, data, length, NULL));
+      g_free (data);
+      g_free (clip);
+      mc_panel_reload (panel (0));
+      wait_ms (300);
+      mc_panel_select_name (panel (0), "clip.webm");
+      CHECK (wait_for (preview_named, "media-player") != NULL);
+      CHECK (preview_named ("media-play") != NULL);
+      CHECK (wait_for (preview_label, " / 0:02") != NULL);   /* its length */
+      take_snapshot ("6d-preview-media.png");
+      mc_panel_select_name (panel (0), "alfa.txt");          /* and away */
+      wait_ms (400);
+      CHECK (preview_named ("media-player") == NULL);
+    }
+  else
+    CHECK (g_getenv ("MC_EXPECT_MEDIA") == NULL);
   /* The slow one was stopped: nothing half drawn is left. */
   wait_ms (300);
   count_kept (&whole, &parts);
@@ -2749,6 +2784,55 @@ fake_drives (void)
   return mc_drives_collect (fake_volumes, NULL);
 }
 
+/* View > Bookmarks Bar and Disks Bar, and a bar that does not fit
+ * scrolling sideways with the wheel. */
+static gboolean
+shown (const gchar *name)
+{
+  GtkWidget *widget = find_widget (window (), is_named, name);
+
+  return widget != NULL && gtk_widget_get_visible (widget);
+}
+
+static void
+test_bars (void)
+{
+  GActionGroup  *app = G_ACTION_GROUP (g_application_get_default ());
+  GtkWidget     *scroller = find_widget (window (), is_named, "bookmark-scroller");
+  GtkAdjustment *h;
+  GdkEvent      *event;
+
+  CHECK (shown ("bookmark-scroller") && shown ("drive-scroller"));
+  g_action_group_change_action_state (app, "bookmark-bar",
+                                      g_variant_new_boolean (FALSE));
+  CHECK (!shown ("bookmark-scroller") && shown ("drive-scroller"));
+  CHECK (!settings_get ()->bookmark_bar);
+  g_action_group_change_action_state (app, "drive-bar",
+                                      g_variant_new_boolean (FALSE));
+  CHECK (!shown ("drive-scroller") && !shown ("bars"));
+  g_action_group_change_action_state (app, "bookmark-bar",
+                                      g_variant_new_boolean (TRUE));
+  g_action_group_change_action_state (app, "drive-bar",
+                                      g_variant_new_boolean (TRUE));
+  CHECK (shown ("bookmark-scroller") && shown ("drive-scroller") && shown ("bars"));
+
+  /* the wheel, down: the bar goes right */
+  CHECK (scroller != NULL);
+  if (scroller == NULL)
+    return;
+  h = gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (scroller));
+  gtk_adjustment_configure (h, 0, 0, 1000, 10, 100, 200);
+  event = gdk_event_new (GDK_SCROLL);
+  event->scroll.window = g_object_ref (gtk_widget_get_window (scroller));
+  event->scroll.direction = GDK_SCROLL_DOWN;
+  gtk_widget_event (scroller, event);
+  CHECK (gtk_adjustment_get_value (h) > 0);
+  event->scroll.direction = GDK_SCROLL_UP;
+  gtk_widget_event (scroller, event);
+  CHECK (gtk_adjustment_get_value (h) == 0);
+  gdk_event_free (event);
+}
+
 static void
 test_drives (void)
 {
@@ -2771,6 +2855,8 @@ test_drives (void)
   if (stick != NULL)
     gtk_button_clicked (GTK_BUTTON (stick));
   CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), uri) == 0);
+
+  test_bars ();
 
   /* Eject, from the stick's menu: a panel inside it goes home first */
   mc_panel_set_location (panel (0), inside);

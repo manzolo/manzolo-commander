@@ -144,7 +144,8 @@ static guint
 optional_plugins (void)
 {
   return (has_pdf_preview () ? 1 : 0) + (has_plugin ("compress") ? 1 : 0) +
-         (has_plugin ("archive-preview") ? 1 : 0) + 1; /* thumbnails */
+         (has_plugin ("archive-preview") ? 1 : 0) +
+         (has_plugin ("media-preview") ? 1 : 0) + 1; /* thumbnails */
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and

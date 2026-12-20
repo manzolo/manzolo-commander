@@ -72,8 +72,12 @@ deleted, renamed or compressed, and what failed.
   the first page of a PDF by the `pdf-preview` plugin; what an archive
   holds (zip, tar.gz and the other tars, 7z, rar, iso, deb...: how many
   files and folders, their size unpacked, the first 200 names) by
-  `archive-preview`; videos, audio covers, fonts, e-books and comics by
-  `thumbnail-preview`, which runs the thumbnailers the system has (the
+  `archive-preview`; songs and videos in a small player by `media-preview`
+  (GStreamer: paused on the first frame until Play, with a bar to move
+  through it, the time, the volume, and a song's title and cover; only
+  where `gstreamer1.0-gtk3` is installed, which the package recommends;
+  mp3 and H.264 need `gstreamer1.0-libav` too); fonts, e-books, comics, and
+  videos where there is no player, by `thumbnail-preview`, which runs the thumbnailers the system has (the
   freedesktop convention file managers use; a picture the desktop already
   made is shown at once, the others are drawn in the background and kept
   in `~/.cache/manzolo-commander/thumbnails`). Archives and pictures are
@@ -100,7 +104,9 @@ deleted, renamed or compressed, and what failed.
   location, a disk without a wastebasket) is offered for deletion for good
 - USB sticks, discs and network places after the bookmarks: a click opens
   one (mounting it first, asking for a password if it has one), the right
-  button ejects or unmounts it; a panel inside it goes home first
+  button ejects or unmounts it; a panel inside it goes home first. Each bar
+  scrolls sideways with the wheel when it does not fit, and *View ›
+  Bookmarks Bar* and *Disks Bar* hide them
 - The panels follow the folder: a file that another program adds, changes
   or removes shows by itself, and a folder that is deleted leaves the panel
   on the nearest one above. Coming back to the window reads both panels
@@ -301,7 +307,9 @@ plugin (the SHA-256 of the selected files).
   [`plugins/archive-preview/`](plugins/archive-preview/archive-preview.c) and
   [`plugins/thumbnail-preview/`](plugins/thumbnail-preview/thumbnail-preview.c)
   show how a slow preview fills its widget later, from a thread or another
-  program, and stops when the widget goes.
+  program, and stops when the widget goes;
+  [`plugins/media-preview/`](plugins/media-preview/media-player.c) a widget
+  that lives (a GStreamer pipeline, stopped when the widget is destroyed).
 
 - A `McAction`: an entry of the context menu, with an optional `applies` that
   decides for which selections it is shown. External viewers and editors are
@@ -367,6 +375,9 @@ Seven groups, none of which needs a display (Compress needs libarchive):
 - `test-preview`: telling text from the first bytes of a file
 - `test-dirsize`: a known tree with a loop, a link to a folder and a folder
   that cannot be read
+- `media-player` (on its own Broadway display): the player of
+  `media-preview` on a song and a video that GStreamer makes for the test,
+  a file that is not media and one that is not there
 - `test-properties`: the rows of the Properties window for known times,
   permissions and links
 - `test-filemanager1`: the FileManager1 methods on a private bus, an empty

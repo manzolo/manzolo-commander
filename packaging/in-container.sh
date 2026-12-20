@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev \
-  libpoppler-glib-dev libarchive-dev dpkg-dev >/dev/null
+  libpoppler-glib-dev libarchive-dev libgstreamer1.0-dev dpkg-dev >/dev/null
 
 # A copy to work on: the source is mounted read-only.
 mkdir /work
@@ -53,7 +53,8 @@ Architecture: $arch
 Maintainer: Manzolo <manzolo@libero.it>
 Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
 Depends: $depends
-Recommends: gvfs-backends, gvfs-fuse, manzolo-notepad
+Recommends: gvfs-backends, gvfs-fuse, manzolo-notepad, gstreamer1.0-gtk3,
+ gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Section: utils
 Priority: optional
 Description: light two-panel file manager, extensible with plugins
