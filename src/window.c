@@ -1307,8 +1307,51 @@ on_add_bookmark (GSimpleAction *action, GVariant *parameter,
   rebuild_bookmark_bar (w);
 }
 
+/* ---- the whole screen (F11) ---------------------------------------------- */
+
+static void
+on_fullscreen_changed (GSimpleAction *action, GVariant *state,
+                       gpointer user_data)
+{
+  GtkWindow *window = GTK_WINDOW (((McWindow *) user_data)->window);
+
+  /* The state follows the window (on_window_state): asked, not set. */
+  if (g_variant_get_boolean (state))
+    gtk_window_fullscreen (window);
+  else
+    gtk_window_unfullscreen (window);
+}
+
+/* The check in the menu says what the window is, also when the desktop
+ * changed it. */
+static gboolean
+on_window_state (GtkWidget *widget, GdkEventWindowState *event,
+                 gpointer user_data)
+{
+  GAction *action = g_action_map_lookup_action (G_ACTION_MAP (widget),
+                                                "fullscreen");
+
+  if (action != NULL &&
+      (event->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) != 0)
+    g_simple_action_set_state (
+        G_SIMPLE_ACTION (action),
+        g_variant_new_boolean (
+            (event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0));
+  return FALSE;
+}
+
+static gboolean
+is_fullscreen (GtkWidget *window)
+{
+  GdkWindow *gdk = gtk_widget_get_window (window);
+
+  return gdk != NULL &&
+         (gdk_window_get_state (gdk) & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+}
+
 static const GActionEntry window_actions[] = {
   { "add-bookmark", on_add_bookmark },
+  { "fullscreen", NULL, NULL, "false", on_fullscreen_changed },
   { "view", on_view },
   { "edit", on_edit },
   { "copy", on_copy },
@@ -1630,6 +1673,8 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
 
 /* ---- the window --------------------------------------------------------- */
 
+static gboolean is_fullscreen (GtkWidget *window);
+
 static void
 mc_window_free (gpointer data)
 {
@@ -1657,7 +1702,9 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   if (w->busy)
     return TRUE;
 
-  if (!gtk_window_is_maximized (GTK_WINDOW (w->window)))
+  /* The size to come back to: not the screen's. */
+  if (!gtk_window_is_maximized (GTK_WINDOW (w->window)) &&
+      !is_fullscreen (w->window))
     gtk_window_get_size (GTK_WINDOW (w->window), &settings->width,
                          &settings->height);
   g_free (settings->left);
@@ -1996,6 +2043,8 @@ mc_window_new (GtkApplication *app)
 
   g_action_map_add_action_entries (G_ACTION_MAP (w->window), window_actions,
                                    G_N_ELEMENTS (window_actions), w);
+  g_signal_connect (w->window, "window-state-event",
+                    G_CALLBACK (on_window_state), NULL);
   g_signal_connect (w->window, "delete-event", G_CALLBACK (on_delete_event),
                     w);
 

@@ -337,6 +337,8 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "Select _All", "win.select-all" },
     { "_Refresh", "win.refresh" },
+    { NULL },
+    { "F_ull Screen", "win.fullscreen" },
   };
   static const MenuItem help_items[] = {
     { "Loaded _Plugins", "app.plugins" },
@@ -373,6 +375,7 @@ setup_shortcuts (GtkApplication *app)
     { "app.quit", { "F10", "<Primary>q" } },
     { "app.show-hidden", { "<Primary>h" } },
     { "app.preview", { "F9" } },
+    { "win.fullscreen", { "F11" } },
     { "win.add-bookmark", { "<Primary>d" } },
     { "win.refresh", { "<Primary>r" } },
     { "win.focus-path", { "<Primary>l" } },

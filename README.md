@@ -84,6 +84,7 @@ system work and are tested. What is not there yet is listed under
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
 | F9 | Preview |
+| F11 | Full screen, and back |
 | Ctrl+D | Bookmark this folder |
 | Ctrl+R | Refresh |
 | Ctrl+L | Type a path |
