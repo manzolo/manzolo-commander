@@ -26,6 +26,11 @@ typedef struct {
   /* Rows were marked or unmarked (Insert, Ctrl+A, a click...): what the
    * commands work on changed, though the cursor did not move. */
   void (*marks_changed) (McPanel *panel, gpointer user_data);
+  /* Files were dropped on the panel (from the other one, or from another
+   * program): `uris` to copy, or with `move` to move, into `dest_uri`, the
+   * panel's folder or the folder they were dropped on. */
+  void (*dropped) (McPanel *panel, const gchar *const *uris,
+                   const gchar *dest_uri, gboolean move, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 
@@ -48,6 +53,11 @@ void mc_panel_reload (McPanel *panel);
  * For a refresh nobody asked for: FALSE if nothing changed or the folder
  * could not be read (it is then left as it was). */
 gboolean mc_panel_refresh (McPanel *panel);
+
+/* The same, the folder read in a worker thread: the window does not wait
+ * for a slow disk or a network place. What is shown changes when it is
+ * read, if the panel is still there. */
+void mc_panel_refresh_in_background (McPanel *panel);
 
 /* Counts in the background what the marked folders hold or, with none
  * marked, the folder under the cursor; links to folders are left out.
@@ -85,6 +95,14 @@ guint mc_panel_get_n_entries (McPanel *panel);
 void mc_panel_select_name (McPanel *panel, const gchar *name);
 
 void mc_panel_select_all (McPanel *panel);
+
+/* Drag and drop, without the mouse (the tests; the handlers use them too).
+ * What a drag from the panel carries: the locations of the selection, as a
+ * NULL-terminated list to free with g_strfreev(). And a drop: on the row
+ * called `on_name` if it is a folder, otherwise on the panel's folder. */
+gchar **mc_panel_get_drag_uris (McPanel *panel);
+void    mc_panel_drop_uris     (McPanel *panel, const gchar *const *uris,
+                                const gchar *on_name, gboolean move);
 
 void mc_panel_grab_focus (McPanel *panel);
 void mc_panel_focus_path (McPanel *panel);

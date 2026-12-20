@@ -17,8 +17,16 @@
 #include "preview.h"
 #include "settings.h"
 #include "window.h"
+#include "operations.h"
+#include "drives.h"
+#include "fake-drives.h"
 
 static GtkApplication *app;
+static void test_open_from_outside (void);
+static void test_drives (void);
+static void test_auto_refresh (void);
+static void test_drag_and_drop (void);
+static void test_copy_progress (void);
 static const gchar    *out_dir;
 static gchar          *root;
 static gint            failures;
@@ -26,6 +34,7 @@ static guint           step;
 static const gchar    *pending_snapshot;
 static gchar          *captured;      /* the text of the last message box */
 static gboolean        answered_destructive;  /* ...and its answer was red */
+static gboolean        for_good_was_red;      /* Shift+F8's "Delete for Good" */
 static gboolean        quit_while_compressing;
 
 #define CHECK(cond) \
@@ -1101,7 +1110,8 @@ check_activity_order (void)
 {
   gchar *text = text_in_widget (activity_strip ());
   const gchar *copied = text != NULL ? strstr (text, "Copied ") : NULL;
-  const gchar *deleted = text != NULL ? strstr (text, "Deleted ") : NULL;
+  const gchar *deleted = text != NULL ? strstr (text, "to the wastebasket")
+                                      : NULL;
 
   CHECK (copied != NULL && deleted != NULL && copied < deleted);
   CHECK (text != NULL && strstr (text, "skipped") != NULL);
@@ -2019,25 +2029,54 @@ next_step (gpointer user_data)
       CHECK (mc_panel_get_n_entries (panel (1)) == 4);
       break;
 
-    case 8:     /* F8, confirmed */
+    case 8:     /* F8: to the wastebasket, without a question */
       mc_panel_select_name (panel (0), "documenti");
-      answer_later (300, GTK_RESPONSE_YES);
       win_action ("delete");
+      CHECK (open_dialog () == NULL);
       break;
 
     case 9:
       check_activity_order ();
       CHECK (!exists ("sinistra/documenti"));
-      CHECK (answered_destructive);     /* "Delete" was the red button */
+      {
+        /* in the wastebasket of HOME (the test's own), whole */
+        gchar *kept = g_build_filename (g_get_user_data_dir (), "Trash",
+                                        "files", "documenti", "dentro.txt",
+                                        NULL);
+        gchar *content = NULL;
+
+        CHECK (g_file_get_contents (kept, &content, NULL, NULL) &&
+               g_str_equal (content, "dentro\n"));
+        g_free (content);
+        g_free (kept);
+      }
       CHECK (mc_panel_get_n_entries (panel (0)) == 0);
-      /* F8 again, but changing one's mind. */
+      /* Shift+F8: for good, after a question with a red answer. */
+      write_file ("sinistra/scarto.txt", "x\n");
+      mc_panel_reload (panel (0));
+      mc_panel_select_name (panel (0), "scarto.txt");
+      answer_later (300, GTK_RESPONSE_YES);
+      win_action ("delete-for-good");
+      for_good_was_red = answered_destructive;
+      wait_ms (800);
+      /* Shift+F8 again, but changing one's mind. */
       mc_panel_grab_focus (panel (1));
       mc_panel_select_name (panel (1), "beta.txt");
       answer_later (300, GTK_RESPONSE_CANCEL);
-      win_action ("delete");
+      win_action ("delete-for-good");
       break;
 
     case 10:
+      CHECK (!exists ("sinistra/scarto.txt"));
+      CHECK (for_good_was_red);
+      {
+        gchar *trashed = g_build_filename (g_get_user_data_dir (), "Trash",
+                                           "files", "scarto.txt", NULL);
+
+        CHECK (!g_file_test (trashed, G_FILE_TEST_EXISTS));  /* not there */
+        g_free (trashed);
+      }
+      CHECK (mc_panel_get_n_entries (panel (0)) == 0);
       CHECK (has_content ("destra/beta.txt", "beta\n"));
       /* F7 and a rename. */
       answer_later (300, GTK_RESPONSE_OK);
@@ -2338,6 +2377,58 @@ next_step (gpointer user_data)
                             opened_app != NULL ? opened_app : "nothing");
               CHECK (g_strcmp0 (opened_app, "mc-test-viewer.desktop") == 0);
             }
+          /* Open With: another program for the same file */
+          g_clear_pointer (&opened_app, g_free);
+          mc_panel_grab_focus (panel (1));
+          mc_panel_select_name (panel (1), "nota.txt");
+          g_action_group_activate_action (G_ACTION_GROUP (window ()), "open-with",
+                                          g_variant_new_string ("mc-test-other.desktop"));
+          CHECK (g_strcmp0 (opened_app, "mc-test-other.desktop") == 0);
+          CHECK (opened_uri != NULL && g_str_has_suffix (opened_uri, "/tipi/nota.txt"));
+          /* the right button: Open With lists both programs for text */
+          {
+            GMenuModel *menu = mc_window_get_context_model (window ());
+            GMenuModel *with = NULL;
+            GString    *names = g_string_new (NULL);
+            gint        i, j, k;
+
+            for (i = 0; i < g_menu_model_get_n_items (menu) && with == NULL; i++)
+              {
+                GMenuModel *section = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SECTION);
+
+                for (j = 0; section != NULL && j < g_menu_model_get_n_items (section); j++)
+                  {
+                    gchar *label = NULL;
+
+                    g_menu_model_get_item_attribute (section, j, G_MENU_ATTRIBUTE_LABEL, "s", &label);
+                    if (g_strcmp0 (label, "Open With") == 0)
+                      with = g_menu_model_get_item_link (section, j, G_MENU_LINK_SUBMENU);
+                    g_free (label);
+                  }
+                g_clear_object (&section);
+              }
+            CHECK (with != NULL);
+            for (k = 0; with != NULL && k < g_menu_model_get_n_items (with); k++)
+              {
+                gchar *label = NULL;
+
+                g_menu_model_get_item_attribute (with, k, G_MENU_ATTRIBUTE_LABEL, "s", &label);
+                g_string_append_printf (names, "%s;", label);
+                g_free (label);
+              }
+            g_print ("open with: %s\n", names->str);
+            CHECK (strstr (names->str, "Test Viewer;") != NULL);
+            CHECK (strstr (names->str, "Other Editor;") != NULL);
+            CHECK (g_str_has_suffix (names->str, "Other Application…;"));
+            g_clear_object (&with);
+            g_object_unref (menu);
+            g_string_free (names, TRUE);
+          }
+          /* a program that is not there: nothing started */
+          g_clear_pointer (&opened_app, g_free);
+          g_action_group_activate_action (G_ACTION_GROUP (window ()), "open-with",
+                                          g_variant_new_string ("no-such.desktop"));
+          CHECK (opened_app == NULL);
           mc_panel_set_location (panel (1), destra);
           g_free (link);
           g_free (target);
@@ -2538,6 +2629,11 @@ next_step (gpointer user_data)
     case 26:    /* folder sizes, Properties, the refresh on coming back */
       test_folder_tools ();
       test_checksums ();
+      test_open_from_outside ();
+      test_drives ();
+      test_auto_refresh ();
+      test_drag_and_drop ();
+      test_copy_progress ();
       break;
 
     case 27:    /* Quit while compressing: the work stops, nothing is left
@@ -2576,6 +2672,343 @@ next_step (gpointer user_data)
       return G_SOURCE_REMOVE;
     }
   return G_SOURCE_CONTINUE;
+}
+
+/* What another program asks for ("manzolo-commander FOLDER", a desktop's
+ * "Open with", "Show in Folder"): through GApplication's "open". */
+static void
+open_from_outside (const gchar *const *relative, gint n)
+{
+  GFile *files[2];
+  gint   i;
+
+  for (i = 0; i < n; i++)
+    {
+      gchar *path = path_of (relative[i]);
+
+      files[i] = g_file_new_for_path (path);
+      g_free (path);
+    }
+  g_application_open (G_APPLICATION (app), files, n, "");
+  for (i = 0; i < n; i++)
+    g_object_unref (files[i]);
+}
+
+static void
+test_open_from_outside (void)
+{
+  const gchar *folder[] = { "outside/inner" };
+  const gchar *file[] = { "outside/b.txt" };
+  const gchar *both[] = { "sinistra", "outside/inner" };
+  gchar       *inner = uri_of ("outside/inner");
+  gchar       *outside = uri_of ("outside");
+  gchar       *left = uri_of ("sinistra");
+  const McEntry *at;
+
+  write_file ("outside/inner/a.txt", "a\n");
+  write_file ("outside/b.txt", "b\n");
+
+  /* a folder: opened, in the active panel */
+  mc_panel_grab_focus (panel (1));
+  open_from_outside (folder, 1);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), inner) == 0);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), inner) != 0);
+
+  /* a file: its folder, with the cursor on it */
+  open_from_outside (file, 1);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), outside) == 0);
+  at = mc_panel_get_cursor_entry (panel (1));
+  CHECK (at != NULL && g_str_equal (at->name, "b.txt"));
+
+  /* two folders: one each side */
+  open_from_outside (both, 2);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), left) == 0);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), inner) == 0);
+
+  g_free (inner);
+  g_free (outside);
+  g_free (left);
+}
+
+/* A USB stick, mounted on a folder of the test, and a disk not mounted. */
+static GList *fake_volumes;
+
+static GPtrArray *
+fake_drives (void)
+{
+  if (fake_volumes == NULL)
+    {
+      gchar *root = path_of ("stick");
+
+      fake_volumes = g_list_append (NULL, fake_volume (
+          "STICK", fake_mount ("STICK", root, TRUE), TRUE));
+      fake_volumes = g_list_append (fake_volumes,
+                                    fake_volume ("Backup disk", NULL, FALSE));
+      g_free (root);
+    }
+  return mc_drives_collect (fake_volumes, NULL);
+}
+
+static void
+test_drives (void)
+{
+  GtkWidget *stick, *bar;
+  gchar     *uri = uri_of ("stick");
+  gchar     *inside = uri_of ("stick/photos");
+  gchar     *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+  gchar     *text;
+
+  write_file ("stick/photos/one.jpg", "x");
+  mc_window_set_drives_source (fake_drives);
+  mc_window_refresh_drives (window ());
+  bar = find_widget (window (), is_named, "drive-bar");
+  stick = bar != NULL ? find_widget (bar, is_button_labelled, "STICK") : NULL;
+  CHECK (stick != NULL);
+  CHECK (bar != NULL && find_widget (bar, is_button_labelled, "Backup disk") != NULL);
+
+  /* a click: the active panel shows the stick */
+  mc_panel_grab_focus (panel (1));
+  if (stick != NULL)
+    gtk_button_clicked (GTK_BUTTON (stick));
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), uri) == 0);
+
+  /* Eject, from the stick's menu: a panel inside it goes home first */
+  mc_panel_set_location (panel (0), inside);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "drive-eject",
+                                  g_variant_new_uint32 (0));
+  wait_ms (200);
+  CHECK (fake_asked != NULL && g_str_equal (fake_asked->str, "eject STICK;"));
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), home) == 0);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), home) == 0);
+  text = text_in_widget (activity_strip ());
+  CHECK (text != NULL && strstr (text, "Ejected “STICK”") != NULL);
+  g_free (text);
+
+  /* the disk that is not mounted cannot be ejected or unmounted */
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "drive-unmount",
+                                  g_variant_new_uint32 (1));
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "drive-eject",
+                                  g_variant_new_uint32 (1));
+  wait_ms (100);
+  CHECK (g_str_equal (fake_asked->str, "eject STICK;"));
+
+  mc_window_set_drives_source (NULL);
+  g_free (uri);
+  g_free (inside);
+  g_free (home);
+}
+
+/* Another program changes the folder shown: the panel follows by itself. */
+static void
+test_auto_refresh (void)
+{
+  gchar *watched = uri_of ("watched");
+  gchar *sub = uri_of ("watched/sub");
+  gchar *x = path_of ("watched/sub/x");
+  gchar *subdir = path_of ("watched/sub");
+  guint  before;
+
+  gchar *sub_gone_parent = uri_of ("elsewhere");
+  guint  other_count;
+
+  write_file ("elsewhere/one", "1\n");
+  write_file ("watched/a.txt", "a\n");
+  write_file ("watched/sub/x", "x\n");
+  mc_panel_set_location (panel (0), sub_gone_parent);
+  other_count = mc_panel_get_n_entries (panel (0));
+  mc_panel_set_location (panel (0), watched);
+  mc_panel_set_location (panel (1), sub);
+  before = mc_panel_get_n_entries (panel (0));
+
+  write_file ("watched/b.txt", "b\n");
+  wait_ms (1500);
+  CHECK (mc_panel_get_n_entries (panel (0)) == before + 1);
+
+  /* the folder shown is deleted: the panel goes to the one above */
+  g_remove (x);
+  g_rmdir (subdir);
+  wait_ms (1500);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), watched) == 0);
+  CHECK (mc_panel_get_n_entries (panel (0)) == before);   /* "sub" gone */
+
+  /* read again in a worker thread: the change shows when it is read */
+  write_file ("watched/c.txt", "c\n");
+  mc_panel_refresh_in_background (panel (0));
+  wait_ms (300);
+  CHECK (mc_panel_get_n_entries (panel (0)) == before + 1);
+
+  /* ... but not in a panel that went elsewhere meanwhile */
+  write_file ("watched/d.txt", "d\n");
+  mc_panel_refresh_in_background (panel (0));
+  mc_panel_set_location (panel (0), sub_gone_parent);
+  wait_ms (300);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), sub_gone_parent) == 0);
+  CHECK (mc_panel_get_n_entries (panel (0)) == other_count);
+
+  g_free (watched);
+  g_free (sub);
+  g_free (x);
+  g_free (subdir);
+  g_free (sub_gone_parent);
+}
+
+/* Drag and drop, through what the panel's handlers do with the mouse:
+ * the locations a drag carries, and a drop on a panel or on a folder. */
+static void
+test_drag_and_drop (void)
+{
+  gchar  *here = uri_of ("dnd");
+  gchar  *there = uri_of ("dnd2");
+  gchar **uris;
+  gchar  *moved;
+
+  write_file ("dnd/a.txt", "a\n");
+  write_file ("dnd/sub/.keep", "");
+  write_file ("dnd2/.keep", "");
+  mc_panel_set_location (panel (0), here);
+  mc_panel_set_location (panel (1), there);
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "a.txt");
+
+  uris = mc_panel_get_drag_uris (panel (0));
+  CHECK (g_strv_length (uris) == 1 && g_str_has_suffix (uris[0], "/dnd/a.txt"));
+
+  /* on the other panel: a copy */
+  mc_panel_drop_uris (panel (1), (const gchar *const *) uris, NULL, FALSE);
+  wait_ms (800);
+  CHECK (has_content ("dnd2/a.txt", "a\n"));
+  CHECK (has_content ("dnd/a.txt", "a\n"));
+
+  /* on its own folder: nothing at all, not even a complaint */
+  mc_panel_drop_uris (panel (0), (const gchar *const *) uris, NULL, TRUE);
+  wait_ms (300);
+  CHECK (open_dialog () == NULL);
+  CHECK (!notice_says ("onto itself"));
+  CHECK (has_content ("dnd/a.txt", "a\n"));
+
+  /* on a folder of the list, with Shift: moved into it */
+  mc_panel_drop_uris (panel (0), (const gchar *const *) uris, "sub", TRUE);
+  wait_ms (800);
+  CHECK (has_content ("dnd/sub/a.txt", "a\n"));
+  CHECK (!exists ("dnd/a.txt"));
+  g_strfreev (uris);
+
+  /* already there: the question of F5, answered "Skip" */
+  write_file ("dnd/sub/a.txt", "changed\n");
+  moved = uri_of ("dnd/sub/a.txt");
+  {
+    const gchar *again[] = { moved, NULL };
+
+    answer_later (300, GTK_RESPONSE_NO);
+    mc_panel_drop_uris (panel (1), again, NULL, FALSE);
+    wait_ms (800);
+  }
+  CHECK (has_content ("dnd2/a.txt", "a\n"));
+
+  g_free (moved);
+  g_free (here);
+  g_free (there);
+}
+
+/* A copy that lasts: the bar says how many bytes, and never goes back. */
+static GArray  *seen_fractions;
+static gchar   *seen_text;
+
+static void
+observe_job (gdouble fraction, const gchar *text)
+{
+  g_array_append_val (seen_fractions, fraction);
+  g_free (seen_text);
+  seen_text = g_strdup (text);
+}
+
+/* GIO may copy a local file in one go (copy_file_range, or a clone):
+ * a long wait at the first block, so the bar has ticks to show. */
+static gint slow_blocks;
+
+static void
+slow_block (void)
+{
+  g_usleep (g_atomic_int_add (&slow_blocks, 1) == 0 ? 400000 : 300);
+}
+
+static void
+test_copy_progress (void)
+{
+  const gsize chunk = 4 * 1024 * 1024;
+  gchar      *block = g_malloc0 (chunk);
+  gchar      *src = uri_of ("big");
+  gchar      *dst = uri_of ("big-copy");
+  gchar      *total, *path;
+  guint       i, n;
+
+  write_file ("big-copy/.keep", "");
+  write_file ("big/.keep", "");
+  path = path_of ("big/data.bin");
+  {
+    FILE *f = fopen (path, "wb");
+
+    for (i = 0; i < 64; i++)          /* 256 MiB */
+      fwrite (block, 1, chunk, f);
+    fclose (f);
+  }
+  total = g_format_size ((guint64) chunk * 64);
+
+  seen_fractions = g_array_new (FALSE, FALSE, sizeof (gdouble));
+  mc_window_set_job_observer (observe_job);
+  slow_blocks = 0;
+  mc_op_set_block_hook (slow_block);
+  mc_panel_set_location (panel (0), src);
+  mc_panel_set_location (panel (1), dst);
+  {
+    gchar       *file = uri_of ("big/data.bin");
+    const gchar *one[] = { file, NULL };
+    gchar       *copy = path_of ("big-copy/data.bin");
+    GStatBuf     st;
+
+    mc_panel_drop_uris (panel (1), one, NULL, FALSE);
+    for (n = 0; n < 600; n++)
+      {
+        wait_ms (100);
+        if (g_stat (copy, &st) == 0 && (guint64) st.st_size == (guint64) chunk * 64 &&
+            open_dialog () == NULL)
+          break;
+      }
+    wait_ms (300);
+    g_free (copy);
+    g_free (file);
+  }
+  mc_window_set_job_observer (NULL);
+  mc_op_set_block_hook (NULL);
+
+  n = seen_fractions->len;
+  g_print ("copy progress: %u ticks, last “%s”\n", n,
+           seen_text != NULL ? seen_text : "");
+  CHECK (n >= 3);
+  for (i = 0; i < n; i++)
+    {
+      gdouble f = g_array_index (seen_fractions, gdouble, i);
+
+      CHECK (f > 0.0 && f <= 1.0);
+      if (i > 0)
+        CHECK (f >= g_array_index (seen_fractions, gdouble, i - 1));
+    }
+  CHECK (seen_text != NULL && g_str_has_suffix (seen_text, total));
+
+  g_remove (path);
+  {
+    gchar *copy = path_of ("big-copy/data.bin");
+
+    g_remove (copy);
+    g_free (copy);
+  }
+  g_array_unref (seen_fractions);
+  g_clear_pointer (&seen_text, g_free);
+  g_free (total);
+  g_free (path);
+  g_free (block);
+  g_free (src);
+  g_free (dst);
 }
 
 static void
@@ -2623,7 +3056,7 @@ main (int argc, char **argv)
     g_free (keep);
   }
 
-  app = mc_app_new (G_APPLICATION_NON_UNIQUE);
+  app = mc_app_new (G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN);
   g_signal_connect_after (app, "startup", G_CALLBACK (on_startup_done), NULL);
   /* A desktop with a dark theme: the program is light until its own dark
    * theme is turned on. */

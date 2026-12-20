@@ -8,6 +8,8 @@
 
 #include "activity.h"
 #include "bookmarks.h"
+#include "drives.h"
+#include "dirsize.h"
 #include "operations.h"
 #include "panel.h"
 #include "plugin.h"
@@ -38,6 +40,11 @@ typedef struct {
 
   GPtrArray *bookmarks;       /* McBookmark*, as the bar shows them */
   GtkWidget *bookmark_bar;
+
+  /* USB sticks, discs, network places: after the bookmarks. */
+  GPtrArray      *drives;     /* McDrive*, as the bar shows them */
+  GtkWidget      *drive_bar;
+  GVolumeMonitor *monitor;
 
   /* A short notice at the bottom, gone by itself after a few seconds. */
   GtkWidget *notice;          /* GtkRevealer */
@@ -353,7 +360,7 @@ style_answer (GtkWidget *button, gboolean is_default)
 {
   static const gchar *const destructive[] = {
     "Delete", "Overwrite", "Discard", "Close without", "Don't Save",
-    "Do not save", "Replace", NULL
+    "Do not save", "Replace", "Empty", NULL
   };
   gchar       *plain = g_strdup (gtk_button_get_label (GTK_BUTTON (button)));
   const gchar *const *word;
@@ -410,7 +417,7 @@ ask_choice (McWindow *w, const gchar *question, const gchar *detail, ...)
 
 /* ---- jobs: copy, move and delete in a worker thread ---------------------- */
 
-typedef enum { JOB_COPY, JOB_MOVE, JOB_DELETE } JobKind;
+typedef enum { JOB_COPY, JOB_MOVE, JOB_DELETE, JOB_TRASH, JOB_EMPTY_TRASH } JobKind;
 
 typedef struct {
   McWindow   *w;
@@ -420,6 +427,7 @@ typedef struct {
   gchar      *new_name;       /* a single item under another name, or NULL */
   McOpContext context;
   GError     *error;
+  guint       stopped_at;     /* the item the error came with */
   GThread    *thread;
 
   /* Written by the worker, read by the window: under the lock. */
@@ -431,6 +439,9 @@ typedef struct {
   GtkWidget  *label;
   GtkWidget  *bar;
   guint       ticks;
+  guint64     bytes_total;   /* what a copy or a move has to write, measured
+                              * first in the worker; 0 while unknown */
+  gdouble     shown_fraction;
 } Job;
 
 static const gchar *
@@ -442,6 +453,10 @@ job_title (JobKind kind)
       return "Copying";
     case JOB_MOVE:
       return "Moving";
+    case JOB_TRASH:
+      return "Moving to the wastebasket";
+    case JOB_EMPTY_TRASH:
+      return "Emptying the wastebasket";
     default:
       return "Deleting";
     }
@@ -465,8 +480,31 @@ job_thread (gpointer user_data)
   Job  *job = user_data;
   guint i;
 
+  if (job->kind == JOB_EMPTY_TRASH)
+    mc_op_empty_trash (&job->context, &job->error);
+  /* A copy, or a move that may become one: how much there is to write,
+   * for a bar that says how far it is. */
+  if (job->kind == JOB_COPY || job->kind == JOB_MOVE)
+    {
+      guint64 total = 0;
+
+      for (i = 0; i < job->items->len; i++)
+        {
+          const McEntry *item = g_ptr_array_index (job->items, i);
+          McDirSize      size = { 0 };
+
+          if (!item->is_dir || item->is_symlink)
+            total += item->size;
+          else if (mc_dir_size (item->uri, &size, job->context.cancellable, NULL))
+            total += size.bytes;
+        }
+      g_mutex_lock (&job->lock);
+      job->bytes_total = total;
+      g_mutex_unlock (&job->lock);
+    }
   for (i = 0; i < job->items->len && job->error == NULL; i++)
     {
+      job->stopped_at = i;
       const McEntry *item = g_ptr_array_index (job->items, i);
 
       switch (job->kind)
@@ -481,6 +519,11 @@ job_thread (gpointer user_data)
           break;
         case JOB_DELETE:
           mc_op_delete (item->uri, &job->context, &job->error);
+          break;
+        case JOB_TRASH:
+          mc_op_trash (item->uri, &job->context, &job->error);
+          break;
+        case JOB_EMPTY_TRASH:
           break;
         }
     }
@@ -505,8 +548,43 @@ job_free (Job *job)
 }
 
 /* Only joined jobs reach here: counts and errors can no longer change. */
+static void log_job_result_general (Job *job);
+
 static void
 log_job_result (Job *job)
+{
+  if (job->kind == JOB_EMPTY_TRASH)
+    {
+      if (job->error != NULL)
+        log_activity (job->w, "Error — Emptying the wastebasket stopped: %s "
+                      "(%u deleted)", job->error->message,
+                      job->context.files_done);
+      else
+        log_activity (job->w, "Emptied the wastebasket: %u %s deleted for good",
+                      job->context.files_done,
+                      job->context.files_done == 1 ? "item" : "items");
+      return;
+    }
+  if (job->kind == JOB_TRASH && job->error == NULL)
+    {
+      const McEntry *first = g_ptr_array_index (job->items, 0);
+      gchar *parent = mc_vfs_for_uri (first->uri)->get_parent (first->uri);
+      gchar *shown = parent != NULL
+          ? mc_vfs_for_uri (parent)->display_name (parent)
+          : g_strdup (first->uri);
+
+      log_activity (job->w, "Moved %u %s from %s to the wastebasket",
+                    job->items->len, job->items->len == 1 ? "item" : "items",
+                    shown);
+      g_free (shown);
+      g_free (parent);
+      return;
+    }
+  log_job_result_general (job);
+}
+
+static void
+log_job_result_general (Job *job)
 {
   const gchar *verb = job->kind == JOB_COPY ? "Copied"
                       : job->kind == JOB_MOVE ? "Moved" : "Deleted";
@@ -518,7 +596,8 @@ log_job_result (Job *job)
       : mc_vfs_for_uri (first->uri)->get_parent (first->uri);
   gchar *shown = uri != NULL ? mc_vfs_for_uri (uri)->display_name (uri)
                               : g_strdup (first->uri);
-  const gchar *where = job->kind == JOB_DELETE ? "from" : "to";
+  const gchar *where = job->kind == JOB_DELETE || job->kind == JOB_TRASH
+                          ? "from" : "to";
 
   if (job->error != NULL)
     log_activity (job->w, "%s — %s %s %s stopped: %s (%u completed, %u skipped)",
@@ -537,6 +616,44 @@ log_job_result (Job *job)
   g_free (uri);
 }
 
+static void job_start (McWindow *w, JobKind kind, GPtrArray *items,
+                       const gchar *dst_dir, const gchar *new_name,
+                       gboolean overwrite);
+
+/* Some items could not go to the wastebasket (there is none where they
+ * are): asks whether to delete them, and those after them, for good. */
+static void
+offer_delete_for_good (McWindow *w, Job *job)
+{
+  const McEntry *item = g_ptr_array_index (job->items, job->stopped_at);
+  guint          left = job->items->len - job->stopped_at;
+  gchar         *name = g_filename_display_name (item->name);
+  gchar         *question = left == 1
+      ? g_strdup_printf ("“%s” cannot go to the wastebasket. Delete it for good?",
+                         name)
+      : g_strdup_printf ("“%s” and %u more cannot go to the wastebasket. "
+                         "Delete them for good?", name, left - 1);
+  gchar         *detail = g_strdup_printf ("%s. Deleted for good, they "
+                                           "cannot be brought back.",
+                                           job->error->message);
+
+  if (ask_choice (w, question, detail,
+                  "_Delete for Good", GTK_RESPONSE_YES,
+                  "_Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+    {
+      GPtrArray *rest = g_ptr_array_new_with_free_func (
+          (GDestroyNotify) mc_entry_free);
+      guint      i;
+
+      for (i = job->stopped_at; i < job->items->len; i++)
+        g_ptr_array_add (rest, mc_entry_copy (g_ptr_array_index (job->items, i)));
+      job_start (w, JOB_DELETE, rest, NULL, NULL, FALSE);
+    }
+  g_free (detail);
+  g_free (question);
+  g_free (name);
+}
+
 static void
 job_finish (Job *job)
 {
@@ -549,10 +666,23 @@ job_finish (Job *job)
   reload_both (w);
   update_commands (w);
 
-  if (job->error != NULL &&
+  if (job->kind == JOB_TRASH &&
+      g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
+    offer_delete_for_good (w, job);
+  else if (job->error != NULL &&
       !g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     show_error_dialog (w, "The operation stopped", job->error->message);
   job_free (job);
+}
+
+/* The tests: what the bar shows, at each tick. */
+static void (*job_observer) (gdouble fraction, const gchar *text);
+
+void
+mc_window_set_job_observer (void (*observer) (gdouble fraction,
+                                              const gchar *text))
+{
+  job_observer = observer;
 }
 
 /* Ten times a second: what the worker is doing, and whether it is done. */
@@ -560,13 +690,18 @@ static gboolean
 job_tick (gpointer user_data)
 {
   Job     *job = user_data;
-  gchar   *current;
+  gchar   *current, *amount;
   gboolean finished;
+  guint64  total, done;
+  gdouble  fraction;
 
   g_mutex_lock (&job->lock);
   current = g_strdup (job->current);
   finished = job->finished;
+  total = job->bytes_total;
   g_mutex_unlock (&job->lock);
+  /* Written by the worker without the lock, only ever growing. */
+  done = __atomic_load_n (&job->context.bytes_done, __ATOMIC_RELAXED);
 
   if (finished)
     {
@@ -583,7 +718,24 @@ job_tick (gpointer user_data)
       g_free (shown);
       g_free (current);
     }
-  gtk_progress_bar_pulse (GTK_PROGRESS_BAR (job->bar));
+  amount = mc_op_describe_progress (done, total, &fraction);
+  /* A move inside one disk writes nothing (it is a rename): no bytes, a
+   * bar that pulses. */
+  if (amount != NULL && done > 0)
+    {
+      /* Never backwards: a skipped file is not taken off. */
+      if (fraction < job->shown_fraction)
+        fraction = job->shown_fraction;
+      job->shown_fraction = fraction;
+      gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (job->bar), fraction);
+      gtk_progress_bar_set_text (GTK_PROGRESS_BAR (job->bar), amount);
+      gtk_progress_bar_set_show_text (GTK_PROGRESS_BAR (job->bar), TRUE);
+      if (job_observer != NULL)
+        job_observer (fraction, amount);
+    }
+  else
+    gtk_progress_bar_pulse (GTK_PROGRESS_BAR (job->bar));
+  g_free (amount);
 
   /* Most jobs are over before anyone could read a dialog: show it only
    * for the ones that last. */
@@ -744,6 +896,118 @@ copy_name (const gchar *dir, const gchar *name, gboolean is_dir)
   return candidate;
 }
 
+/* Copies or moves `items` (taken) into `dst_dir`, a single one under
+ * `new_name` if not NULL: refused onto itself, asked once about what is
+ * already there. F5 and F6 come here, and what is dropped on a panel. */
+static void
+start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
+                const gchar *new_name, gboolean move)
+{
+  gboolean overwrite = FALSE;
+  guint    conflicts = 0;
+  guint    i;
+
+  /* Never onto itself: "overwrite" would destroy what is being copied. */
+  for (i = 0; i < items->len; i++)
+      {
+        const McEntry *item = g_ptr_array_index (items, i);
+        gchar         *from = mc_vfs_for_uri (item->uri)->get_parent (item->uri);
+        gboolean       same = g_strcmp0 (from, dst_dir) == 0;
+
+        g_free (from);
+        if (same && g_strcmp0 (new_name != NULL ? new_name : item->name,
+                               item->name) == 0)
+          {
+            gchar *name = g_filename_display_name (item->name);
+            gchar *text = g_strdup_printf (
+                "“%s” would go onto itself: give it another name.", name);
+
+            show_error (w, move ? "Cannot move" : "Cannot copy", text);
+            g_free (text);
+            g_free (name);
+            g_ptr_array_unref (items);
+            return;
+          }
+      }
+
+  /* Asked once, before starting, for everything that is already there. */
+  for (i = 0; i < items->len; i++)
+    {
+      const McEntry *item = g_ptr_array_index (items, i);
+
+      if (mc_op_exists (dst_dir, new_name != NULL ? new_name : item->name))
+        conflicts++;
+    }
+  if (conflicts > 0)
+    {
+      gchar *question = g_strdup_printf (
+          conflicts == 1 ? "%u item is already in the destination"
+                         : "%u items are already in the destination",
+          conflicts);
+      gint   response = ask_choice (
+          w, question,
+          "Folders of the same name are merged. Files of the same name "
+          "can be skipped or overwritten.",
+          "_Cancel", GTK_RESPONSE_CANCEL,
+          "_Overwrite", GTK_RESPONSE_YES,
+          "_Skip", GTK_RESPONSE_NO, NULL);
+
+      g_free (question);
+      if (response != GTK_RESPONSE_YES && response != GTK_RESPONSE_NO)
+        {
+          g_ptr_array_unref (items);
+          return;
+        }
+      overwrite = response == GTK_RESPONSE_YES;
+    }
+
+  job_start (w, move ? JOB_MOVE : JOB_COPY, items, dst_dir, new_name,
+             overwrite);
+}
+
+/* Files dropped on a panel: copied (moved with Shift) there, with the
+ * questions of F5 and F6, but no destination to type. A drop on the folder
+ * they are in does nothing. */
+static void
+on_dropped (McPanel *panel, const gchar *const *uris, const gchar *dest_uri,
+            gboolean move, gpointer user_data)
+{
+  McWindow  *w = user_data;
+  GPtrArray *items = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  guint      i;
+  gboolean   all_here = TRUE;
+
+  if (w->busy)
+    {
+      g_ptr_array_unref (items);
+      return;
+    }
+  for (i = 0; uris[i] != NULL; i++)
+    {
+      const McVfs *vfs = mc_vfs_for_uri (uris[i]);
+      McEntry     *entry = vfs->stat (uris[i], NULL, NULL);
+      gchar       *parent;
+
+      if (entry == NULL)
+        continue;
+      parent = vfs->get_parent (entry->uri);
+      if (g_strcmp0 (parent, dest_uri) != 0 && g_strcmp0 (entry->uri, dest_uri) != 0)
+        all_here = FALSE;
+      g_free (parent);
+      /* A folder is not dropped into itself. */
+      if (g_strcmp0 (entry->uri, dest_uri) == 0)
+        mc_entry_free (entry);
+      else
+        g_ptr_array_add (items, entry);
+    }
+  if (items->len == 0 || all_here)
+    {
+      g_ptr_array_unref (items);
+      return;
+    }
+  start_transfer (w, items, dest_uri, NULL, move);
+}
+
 static void
 transfer (McWindow *w, gboolean move)
 {
@@ -753,9 +1017,6 @@ transfer (McWindow *w, gboolean move)
   gchar         *message, *shown, *typed, *dest_uri, *first_name;
   gchar         *dst_dir = NULL, *new_name = NULL;
   GError        *error = NULL;
-  gboolean       overwrite = FALSE;
-  guint          conflicts = 0;
-  guint          i;
 
   if (items->len == 0 || dst_location == NULL)
     {
@@ -805,64 +1066,7 @@ transfer (McWindow *w, gboolean move)
     }
   g_free (dest_uri);
 
-  /* Never onto itself: "overwrite" would destroy what is being copied. */
-  if (g_strcmp0 (dst_dir, mc_panel_get_location (active_panel (w))) == 0)
-    for (i = 0; i < items->len; i++)
-      {
-        const McEntry *item = g_ptr_array_index (items, i);
-
-        if (g_strcmp0 (new_name != NULL ? new_name : item->name,
-                       item->name) == 0)
-          {
-            gchar *name = g_filename_display_name (item->name);
-            gchar *text = g_strdup_printf (
-                "“%s” would go onto itself: give it another name.", name);
-
-            show_error (w, move ? "Cannot move" : "Cannot copy", text);
-            g_free (text);
-            g_free (name);
-            g_free (dst_dir);
-            g_free (new_name);
-            g_ptr_array_unref (items);
-            return;
-          }
-      }
-
-  /* Asked once, before starting, for everything that is already there. */
-  for (i = 0; i < items->len; i++)
-    {
-      const McEntry *item = g_ptr_array_index (items, i);
-
-      if (mc_op_exists (dst_dir, new_name != NULL ? new_name : item->name))
-        conflicts++;
-    }
-  if (conflicts > 0)
-    {
-      gchar *question = g_strdup_printf (
-          conflicts == 1 ? "%u item is already in the destination"
-                         : "%u items are already in the destination",
-          conflicts);
-      gint   response = ask_choice (
-          w, question,
-          "Folders of the same name are merged. Files of the same name "
-          "can be skipped or overwritten.",
-          "_Cancel", GTK_RESPONSE_CANCEL,
-          "_Overwrite", GTK_RESPONSE_YES,
-          "_Skip", GTK_RESPONSE_NO, NULL);
-
-      g_free (question);
-      if (response != GTK_RESPONSE_YES && response != GTK_RESPONSE_NO)
-        {
-          g_free (dst_dir);
-          g_free (new_name);
-          g_ptr_array_unref (items);
-          return;
-        }
-      overwrite = response == GTK_RESPONSE_YES;
-    }
-
-  job_start (w, move ? JOB_MOVE : JOB_COPY, items, dst_dir, new_name,
-             overwrite);
+  start_transfer (w, items, dst_dir, new_name, move);
   g_free (dst_dir);
   g_free (new_name);
 }
@@ -887,12 +1091,45 @@ on_move (GSimpleAction *action, GVariant *parameter, gpointer user_data)
     transfer (w, TRUE);
 }
 
+/* The question before deleting for good. */
+static void
+delete_for_good (McWindow *w, GPtrArray *items)
+{
+  gchar *question;
+
+  if (items->len == 1)
+    {
+      const McEntry *item = g_ptr_array_index (items, 0);
+      gchar         *name = g_filename_display_name (item->name);
+
+      question = g_strdup_printf (
+          item->is_dir && !item->is_symlink
+              ? "Delete the folder “%s” and everything in it for good?"
+              : "Delete “%s” for good?",
+          name);
+      g_free (name);
+    }
+  else
+    question = g_strdup_printf ("Delete %u items for good?", items->len);
+
+  if (ask_choice (w, question,
+                  "They do not go to the wastebasket: they cannot be "
+                  "brought back.",
+                  "_Delete for Good", GTK_RESPONSE_YES,
+                  "_Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+    job_start (w, JOB_DELETE, items, NULL, NULL, FALSE);
+  else
+    g_ptr_array_unref (items);
+  g_free (question);
+}
+
+/* F8 and Delete: to the wastebasket, without a question (it can be put
+ * back). In the wastebasket itself, delete for good, after asking. */
 static void
 on_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   McWindow  *w = user_data;
   GPtrArray *items;
-  gchar     *question;
 
   if (w->busy)
     return;
@@ -902,30 +1139,107 @@ on_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       g_ptr_array_unref (items);
       return;
     }
-
-  if (items->len == 1)
-    {
-      const McEntry *item = g_ptr_array_index (items, 0);
-      gchar         *name = g_filename_display_name (item->name);
-
-      question = g_strdup_printf (
-          item->is_dir && !item->is_symlink
-              ? "Delete the folder “%s” and everything in it?"
-              : "Delete “%s”?",
-          name);
-      g_free (name);
-    }
+  if (mc_op_in_trash (mc_panel_get_location (active_panel (w))))
+    delete_for_good (w, items);
   else
-    question = g_strdup_printf ("Delete %u items?", items->len);
+    job_start (w, JOB_TRASH, items, NULL, NULL, FALSE);
+}
 
-  if (ask_choice (w, question,
-                  "This is for good: nothing goes to the wastebasket.",
-                  "_Delete", GTK_RESPONSE_YES,
-                  "_Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
-    job_start (w, JOB_DELETE, items, NULL, NULL, FALSE);
-  else
+/* Shift+F8 and Shift+Delete. */
+static void
+on_delete_for_good (GSimpleAction *action, GVariant *parameter,
+                    gpointer user_data)
+{
+  McWindow  *w = user_data;
+  GPtrArray *items;
+
+  if (w->busy)
+    return;
+  items = mc_panel_get_selection (active_panel (w));
+  if (items->len == 0)
     g_ptr_array_unref (items);
-  g_free (question);
+  else
+    delete_for_good (w, items);
+}
+
+/* In the wastebasket: the selected items go back where they were. */
+static void
+on_restore (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow  *w = user_data;
+  GPtrArray *items;
+  GString   *failed = g_string_new (NULL);
+  gchar     *last = NULL;
+  guint      i, done = 0;
+
+  if (w->busy || !mc_op_in_trash (mc_panel_get_location (active_panel (w))))
+    return;
+  items = mc_panel_get_selection (active_panel (w));
+  for (i = 0; i < items->len; i++)
+    {
+      const McEntry *item = g_ptr_array_index (items, i);
+      GError        *error = NULL;
+      gchar         *restored = NULL;
+
+      if (mc_op_restore (item->uri, &restored, &error))
+        {
+          done++;
+          g_free (last);
+          last = restored;
+        }
+      else
+        {
+          gchar *name = g_filename_display_name (item->name);
+
+          g_string_append_printf (failed, "%s%s: %s", failed->len ? "\n" : "",
+                                  name, error->message);
+          log_activity (w, "Error — Restoring “%s” failed: %s", name,
+                        error->message);
+          g_free (name);
+          g_error_free (error);
+        }
+    }
+  if (done > 0)
+    {
+      gchar *shown = g_filename_from_uri (last, NULL, NULL);
+
+      log_activity (w, "Put back %u %s from the wastebasket%s%s", done,
+                    done == 1 ? "item" : "items", done == 1 ? ": " : "",
+                    done == 1 && shown != NULL ? shown : "");
+      g_free (shown);
+    }
+  reload_both (w);
+  if (failed->len > 0)
+    show_error_dialog (w, "Not everything could be put back", failed->str);
+  g_string_free (failed, TRUE);
+  g_free (last);
+  g_ptr_array_unref (items);
+}
+
+static void
+on_empty_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  if (w->busy)
+    return;
+  if (ask_choice (w, "Empty the wastebasket?",
+                  "Everything in it is deleted for good: it cannot be "
+                  "brought back.",
+                  "_Empty", GTK_RESPONSE_YES,
+                  "_Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+    job_start (w, JOB_EMPTY_TRASH,
+               g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free),
+               NULL, NULL, FALSE);
+}
+
+static void
+on_go_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  if (mc_op_trash_browsable ())
+    mc_panel_set_location (active_panel (w), "trash:///");
 }
 
 /* F7 and Shift+F4: something new in the active panel's folder. */
@@ -1126,6 +1440,95 @@ open_with_default (McWindow *w, const McEntry *entry)
     }
   g_object_unref (app);
   g_free (name);
+}
+
+/* Launches `app` on the file at the cursor, and says so. */
+static void
+open_entry_with (McWindow *w, const McEntry *entry, GAppInfo *app)
+{
+  gchar   *name = g_filename_display_name (entry->name);
+  GError  *error = NULL;
+  gboolean ok = launch_hooks.open_with != NULL
+                    ? launch_hooks.open_with (app, entry->uri, &error)
+                    : real_open_with (app, entry->uri, &error);
+
+  if (ok)
+    notify (w, GTK_MESSAGE_INFO, "Opening “%s” with %s", name,
+            g_app_info_get_display_name (app));
+  else
+    {
+      show_error (w, "Cannot open the file", error->message);
+      g_error_free (error);
+    }
+  g_free (name);
+}
+
+/* The programs that say they open this file's type, the default first. */
+static GList *
+programs_for (const McEntry *entry)
+{
+  gchar *type = content_type_of (entry);
+  GList *apps = g_app_info_get_recommended_for_type (type);
+
+  g_free (type);
+  return apps;
+}
+
+/* "Open With" › a program, by its id ("org.gnome.eog.desktop"). */
+static void
+on_open_with (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow      *w = user_data;
+  const McEntry *entry = mc_panel_get_cursor_entry (active_panel (w));
+  const gchar   *id = g_variant_get_string (parameter, NULL);
+  GList         *apps, *l;
+  GAppInfo      *found = NULL;
+
+  if (entry == NULL)
+    return;
+  apps = g_app_info_get_all ();
+  for (l = apps; l != NULL && found == NULL; l = l->next)
+    if (g_strcmp0 (g_app_info_get_id (l->data), id) == 0)
+      found = g_object_ref (l->data);
+  g_list_free_full (apps, g_object_unref);
+  if (found == NULL)
+    {
+      notify (w, GTK_MESSAGE_WARNING, "The program “%s” is not installed", id);
+      return;
+    }
+  open_entry_with (w, entry, found);
+  g_object_unref (found);
+}
+
+/* "Open With" › Other Application…: the desktop's own chooser. */
+static void
+on_open_with_other (GSimpleAction *action, GVariant *parameter,
+                    gpointer user_data)
+{
+  McWindow      *w = user_data;
+  const McEntry *entry = mc_panel_get_cursor_entry (active_panel (w));
+  GFile         *file;
+  GtkWidget     *dialog;
+
+  if (entry == NULL)
+    return;
+  file = g_file_new_for_uri (entry->uri);
+  dialog = gtk_app_chooser_dialog_new (GTK_WINDOW (w->window),
+                                       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+                                       file);
+  g_object_unref (file);
+  gtk_widget_set_name (dialog, "open-with-dialog");
+  if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
+    {
+      GAppInfo *app = gtk_app_chooser_get_app_info (GTK_APP_CHOOSER (dialog));
+
+      if (app != NULL)
+        {
+          open_entry_with (w, entry, app);
+          g_object_unref (app);
+        }
+    }
+  gtk_widget_destroy (dialog);
 }
 
 /* F3, Open: a folder (or an archive a plugin reads) is entered, ".." goes
@@ -1499,6 +1902,11 @@ on_marks_changed (McPanel *panel, gpointer user_data)
 /* ---- bookmarks ---------------------------------------------------------- */
 
 static void rebuild_bookmark_bar (McWindow *w);
+static void rebuild_drive_bar (McWindow *w);
+static void on_drive_eject (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_drive_unmount (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_mount_removed (GVolumeMonitor *monitor, GMount *mount,
+                              gpointer user_data);
 
 static void
 save_bookmarks (McWindow *w)
@@ -1678,10 +2086,10 @@ on_active_changed (GObject *window, GParamSpec *pspec, gpointer user_data)
     return;
   for (i = 0; i < 2; i++)
     {
-      const gchar *location = mc_panel_get_location (w->panels[i]);
-
-      if (location != NULL && g_str_has_prefix (location, "file://"))
-        mc_panel_refresh (w->panels[i]);
+      /* In a worker thread: a network place that is slow to answer does
+       * not hold the window coming back. */
+      if (mc_panel_get_location (w->panels[i]) != NULL)
+        mc_panel_refresh_in_background (w->panels[i]);
     }
 }
 
@@ -1723,6 +2131,14 @@ static const GActionEntry window_actions[] = {
   { "new-file", on_new_file },
   { "rename", on_rename },
   { "delete", on_delete },
+  { "open-with", on_open_with, "s" },
+  { "open-with-other", on_open_with_other },
+  { "drive-eject", on_drive_eject, "u" },
+  { "drive-unmount", on_drive_unmount, "u" },
+  { "delete-for-good", on_delete_for_good },
+  { "restore", on_restore },
+  { "empty-trash", on_empty_trash },
+  { "go-trash", on_go_trash },
   { "refresh", on_refresh },
   { "go-up", on_go_up },
   { "go-home", on_go_home },
@@ -1831,6 +2247,22 @@ update_commands (McWindow *w)
   set_command (w, "move", move_why != NULL ? move_why : transfer_why);
   set_command (w, "rename", item_why);
   set_command (w, "delete", item_why);
+  set_command (w, "delete-for-good", item_why);
+  set_command (w, "restore",
+               item_why != NULL ? item_why
+               : !mc_op_in_trash (here)
+                   ? "Restore puts back what is in the wastebasket: open it "
+                     "first (Go › Wastebasket)"
+                   : NULL);
+  set_command (w, "empty-trash", w->busy ? busy
+               : !mc_op_trash_browsable ()
+                   ? "The wastebasket cannot be opened here (GVfs is not "
+                     "installed)"
+                   : NULL);
+  set_command (w, "go-trash", !mc_op_trash_browsable ()
+                   ? "The wastebasket cannot be opened here (GVfs is not "
+                     "installed)"
+                   : NULL);
   set_command (w, "edit", edit_why);
   set_command (w, "go-back", mc_panel_can_go_back (panel)
                                  ? NULL : "Nothing to go back to");
@@ -1953,8 +2385,10 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
 
     case GDK_KEY_Delete:
     case GDK_KEY_KP_Delete:
-      g_action_group_activate_action (G_ACTION_GROUP (w->window), "delete",
-                                      NULL);
+      g_action_group_activate_action (
+          G_ACTION_GROUP (w->window),
+          (event->state & GDK_SHIFT_MASK) != 0 ? "delete-for-good" : "delete",
+          NULL);
       return TRUE;
 
     default:
@@ -1972,10 +2406,42 @@ drop_context_menu (McWindow *w)
   w->context_menu = NULL;
 }
 
+static GMenu *context_model (McWindow *w, McPanel *panel);
+
 static void
 on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
 {
-  McWindow        *w = user_data;
+  McWindow *w = user_data;
+  GMenu    *menu = context_model (w, panel);
+
+  /* A menu cannot go when it closes, because its item is activated after
+   * that: it goes when the next one is made. */
+  drop_context_menu (w);
+  w->context_menu = gtk_menu_new_from_model (G_MENU_MODEL (menu));
+  g_object_ref_sink (w->context_menu);
+  g_object_unref (menu);
+  gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
+
+  if (event != NULL)
+    gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), event);
+  else
+    gtk_menu_popup_at_widget (GTK_MENU (w->context_menu),
+                              mc_panel_get_widget (panel),
+                              GDK_GRAVITY_CENTER, GDK_GRAVITY_CENTER, NULL);
+}
+
+GMenuModel *
+mc_window_get_context_model (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  return G_MENU_MODEL (context_model (w, active_panel (w)));
+}
+
+/* What the right button offers on the row at the cursor of `panel`. */
+static GMenu *
+context_model (McWindow *w, McPanel *panel)
+{
   const GPtrArray *actions = mc_plugins_get_actions ();
   GMenu           *menu = g_menu_new ();
   GMenu           *section;
@@ -1984,6 +2450,33 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
   section = g_menu_new ();
   g_menu_append (section, "Open", "win.view");
   g_menu_append (section, "Edit", "win.edit");
+  {
+    const McEntry *at = mc_panel_get_cursor_entry (panel);
+
+    if (at != NULL && !at->is_dir)
+      {
+        GMenu *with = g_menu_new ();
+        GList *apps = programs_for (at), *l;
+        guint  n = 0;
+
+        for (l = apps; l != NULL && n < 10; l = l->next, n++)
+          {
+            GMenuItem *item = g_menu_item_new (
+                g_app_info_get_display_name (l->data), NULL);
+
+            g_menu_item_set_action_and_target (item, "win.open-with", "s",
+                                               g_app_info_get_id (l->data));
+            if (g_app_info_get_icon (l->data) != NULL)
+              g_menu_item_set_icon (item, g_app_info_get_icon (l->data));
+            g_menu_append_item (with, item);
+            g_object_unref (item);
+          }
+        g_list_free_full (apps, g_object_unref);
+        g_menu_append (with, "Other Application…", "win.open-with-other");
+        g_menu_append_submenu (section, "Open With", G_MENU_MODEL (with));
+        g_object_unref (with);
+      }
+  }
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -1991,7 +2484,16 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
   g_menu_append (section, "Copy…", "win.copy");
   g_menu_append (section, "Move…", "win.move");
   g_menu_append (section, "Rename…", "win.rename");
-  g_menu_append (section, "Delete…", "win.delete");
+  if (mc_op_in_trash (mc_panel_get_location (panel)))
+    {
+      g_menu_append (section, "Restore", "win.restore");
+      g_menu_append (section, "Delete for Good…", "win.delete-for-good");
+    }
+  else
+    {
+      g_menu_append (section, "Move to Wastebasket", "win.delete");
+      g_menu_append (section, "Delete for Good…", "win.delete-for-good");
+    }
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -2025,21 +2527,7 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
     }
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
-
-  /* A menu cannot go when it closes, because its item is activated after
-   * that: it goes when the next one is made. */
-  drop_context_menu (w);
-  w->context_menu = gtk_menu_new_from_model (G_MENU_MODEL (menu));
-  g_object_ref_sink (w->context_menu);
-  g_object_unref (menu);
-  gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
-
-  if (event != NULL)
-    gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), event);
-  else
-    gtk_menu_popup_at_widget (GTK_MENU (w->context_menu),
-                              mc_panel_get_widget (panel),
-                              GDK_GRAVITY_CENTER, GDK_GRAVITY_CENTER, NULL);
+  return menu;
 }
 
 /* ---- the window --------------------------------------------------------- */
@@ -2060,6 +2548,13 @@ mc_window_free (gpointer data)
   stop_activity_timer (w);
   mc_activity_free (w->activity);
   g_ptr_array_unref (w->bookmarks);
+  if (w->monitor != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (w->monitor, w);
+      g_object_unref (w->monitor);
+    }
+  if (w->drives != NULL)
+    g_ptr_array_unref (w->drives);
   if (w->notice_timer != 0)
     g_source_remove (w->notice_timer);
   g_hash_table_unref (w->why_not);
@@ -2108,7 +2603,7 @@ build_toolbar (McWindow *w)
     { "edit-move", "Move to the other panel (F6)", "win.move" },
     { "folder-new", "New folder (F7)", "win.make-directory" },
     { "edit-rename", "Rename (F2)", "win.rename" },
-    { "edit-delete", "Delete (F8)", "win.delete" },
+    { "edit-delete", "Move to Wastebasket (F8; Shift+F8 deletes for good)", "win.delete" },
     { NULL },
     { "document-open", "Open (F3)", "win.view" },
     { "insert-text", "Edit (F4)", "win.edit" },
@@ -2253,6 +2748,310 @@ on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
   return TRUE;
 }
 
+/* ---- disks and places --------------------------------------------------- */
+
+/* Where the list of drives comes from: GIO's monitor, or the tests'. */
+static GPtrArray *(*drives_source) (void) = mc_drives_list;
+
+void
+mc_window_set_drives_source (GPtrArray *(*source) (void))
+{
+  drives_source = source != NULL ? source : mc_drives_list;
+}
+
+static McDrive *
+drive_of (McWindow *w, GObject *widget)
+{
+  guint i = GPOINTER_TO_UINT (g_object_get_data (widget, "mc-drive"));
+
+  return w->drives != NULL && i < w->drives->len
+             ? g_ptr_array_index (w->drives, i) : NULL;
+}
+
+static void
+go_to_drive (McWindow *w, const McDrive *drive)
+{
+  gchar *uri = mc_drive_get_uri (drive);
+
+  if (uri != NULL)
+    {
+      mc_panel_set_location (active_panel (w), uri);
+      mc_panel_grab_focus (active_panel (w));
+    }
+  g_free (uri);
+}
+
+typedef struct {
+  McWindow *w;
+  gchar    *name;
+} DriveRequest;
+
+static void
+drive_request_free (DriveRequest *r)
+{
+  g_free (r->name);
+  g_free (r);
+}
+
+/* A panel showing what is on a drive that goes away goes home, rather than
+ * showing a folder that is not there. */
+static void
+leave_drive (McWindow *w, const McDrive *drive)
+{
+  gint i;
+
+  for (i = 0; i < 2; i++)
+    if (mc_drive_contains (drive, mc_panel_get_location (w->panels[i])))
+      {
+        gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+
+        mc_panel_set_location (w->panels[i], home);
+        g_free (home);
+      }
+}
+
+static void
+on_mount_removed (GVolumeMonitor *monitor, GMount *mount, gpointer user_data)
+{
+  McWindow *w = user_data;
+  McDrive   gone = { NULL, NULL, NULL, mount };
+
+  leave_drive (w, &gone);
+  rebuild_drive_bar (w);
+}
+
+static void
+on_volume_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  DriveRequest *r = user_data;
+  GError       *error = NULL;
+
+  if (!g_volume_mount_finish (G_VOLUME (source), result, &error))
+    {
+      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+        show_error (r->w, "Cannot open the drive", error->message);
+      g_error_free (error);
+    }
+  else
+    {
+      GMount *mount = g_volume_get_mount (G_VOLUME (source));
+
+      if (mount != NULL)
+        {
+          McDrive drive = { NULL, NULL, NULL, mount };
+
+          log_activity (r->w, "Mounted “%s”", r->name);
+          go_to_drive (r->w, &drive);
+          g_object_unref (mount);
+        }
+      rebuild_drive_bar (r->w);
+    }
+  drive_request_free (r);
+}
+
+static void
+on_drive_clicked (GtkButton *button, gpointer user_data)
+{
+  McWindow *w = user_data;
+  McDrive  *drive = drive_of (w, G_OBJECT (button));
+
+  if (drive == NULL)
+    return;
+  if (drive->mount != NULL)
+    go_to_drive (w, drive);
+  else if (drive->volume != NULL)
+    {
+      DriveRequest *r = g_new0 (DriveRequest, 1);
+
+      r->w = w;
+      r->name = g_strdup (drive->name);
+      g_volume_mount (drive->volume, G_MOUNT_MOUNT_NONE,
+                      gtk_mount_operation_new (GTK_WINDOW (w->window)), NULL,
+                      on_volume_mounted, r);
+    }
+}
+
+static void
+on_drive_gone (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  DriveRequest *r = user_data;
+  GError       *error = NULL;
+  gboolean      ok;
+  const gchar  *verb;
+
+  if (G_IS_MOUNT (source))
+    {
+      ok = g_object_get_data (G_OBJECT (source), "mc-eject") != NULL
+               ? g_mount_eject_with_operation_finish (G_MOUNT (source), result, &error)
+               : g_mount_unmount_with_operation_finish (G_MOUNT (source), result, &error);
+      verb = g_object_get_data (G_OBJECT (source), "mc-eject") != NULL
+                 ? "Ejected" : "Unmounted";
+      g_object_set_data (G_OBJECT (source), "mc-eject", NULL);
+    }
+  else
+    {
+      ok = g_volume_eject_with_operation_finish (G_VOLUME (source), result, &error);
+      verb = "Ejected";
+    }
+  if (ok)
+    log_activity (r->w, "%s “%s”: it can be taken out", verb, r->name);
+  else
+    {
+      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+        {
+          show_error (r->w, "Cannot take the drive away", error->message);
+          log_activity (r->w, "Error — “%s” is still there: %s", r->name,
+                        error->message);
+        }
+      g_error_free (error);
+    }
+  rebuild_drive_bar (r->w);
+  drive_request_free (r);
+}
+
+/* Eject or unmount the drive at `index` of the bar. */
+static void
+take_drive_away (McWindow *w, guint index, gboolean eject)
+{
+  McDrive         *drive;
+  DriveRequest    *r;
+  GMountOperation *op;
+
+  if (w->drives == NULL || index >= w->drives->len)
+    return;
+  drive = g_ptr_array_index (w->drives, index);
+  if (eject ? !mc_drive_can_eject (drive) : !mc_drive_can_unmount (drive))
+    return;
+  r = g_new0 (DriveRequest, 1);
+  r->w = w;
+  r->name = g_strdup (drive->name);
+  op = gtk_mount_operation_new (GTK_WINDOW (w->window));
+  leave_drive (w, drive);
+  if (eject && drive->mount != NULL)
+    {
+      g_object_set_data (G_OBJECT (drive->mount), "mc-eject", GINT_TO_POINTER (1));
+      g_mount_eject_with_operation (drive->mount, G_MOUNT_UNMOUNT_NONE, op,
+                                    NULL, on_drive_gone, r);
+    }
+  else if (eject)
+    g_volume_eject_with_operation (drive->volume, G_MOUNT_UNMOUNT_NONE, op,
+                                   NULL, on_drive_gone, r);
+  else
+    g_mount_unmount_with_operation (drive->mount, G_MOUNT_UNMOUNT_NONE, op,
+                                    NULL, on_drive_gone, r);
+  g_object_unref (op);
+}
+
+static void
+on_drive_eject (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  take_drive_away (user_data, g_variant_get_uint32 (parameter), TRUE);
+}
+
+static void
+on_drive_unmount (GSimpleAction *action, GVariant *parameter,
+                  gpointer user_data)
+{
+  take_drive_away (user_data, g_variant_get_uint32 (parameter), FALSE);
+}
+
+/* The right button on a drive: what can be done with it. */
+static gboolean
+on_drive_button_press (GtkWidget *button, GdkEventButton *event,
+                       gpointer user_data)
+{
+  McWindow  *w = user_data;
+  McDrive   *drive = drive_of (w, G_OBJECT (button));
+  guint      index = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (button),
+                                                          "mc-drive"));
+  GMenu     *menu;
+
+  if (drive == NULL || event->type != GDK_BUTTON_PRESS ||
+      event->button != GDK_BUTTON_SECONDARY)
+    return FALSE;
+  if (!mc_drive_can_eject (drive) && !mc_drive_can_unmount (drive))
+    return TRUE;
+  menu = g_menu_new ();
+  if (mc_drive_can_eject (drive))
+    {
+      GMenuItem *item = g_menu_item_new ("_Eject", NULL);
+
+      g_menu_item_set_action_and_target (item, "win.drive-eject", "u", index);
+      g_menu_append_item (menu, item);
+      g_object_unref (item);
+    }
+  if (mc_drive_can_unmount (drive))
+    {
+      GMenuItem *item = g_menu_item_new ("_Unmount", NULL);
+
+      g_menu_item_set_action_and_target (item, "win.drive-unmount", "u", index);
+      g_menu_append_item (menu, item);
+      g_object_unref (item);
+    }
+  drop_context_menu (w);
+  w->context_menu = gtk_menu_new_from_model (G_MENU_MODEL (menu));
+  g_object_ref_sink (w->context_menu);
+  g_object_unref (menu);
+  gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
+  gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), (GdkEvent *) event);
+  return TRUE;
+}
+
+static void
+rebuild_drive_bar (McWindow *w)
+{
+  GList *children = gtk_container_get_children (GTK_CONTAINER (w->drive_bar));
+  GList *l;
+  guint  i;
+
+  for (l = children; l != NULL; l = l->next)
+    gtk_widget_destroy (l->data);
+  g_list_free (children);
+  if (w->drives != NULL)
+    g_ptr_array_unref (w->drives);
+  w->drives = drives_source ();
+
+  if (w->drives->len > 0)
+    gtk_box_pack_start (GTK_BOX (w->drive_bar),
+                        gtk_separator_new (GTK_ORIENTATION_VERTICAL),
+                        FALSE, FALSE, 6);
+  for (i = 0; i < w->drives->len; i++)
+    {
+      McDrive   *drive = g_ptr_array_index (w->drives, i);
+      GtkWidget *button = gtk_button_new_with_label (drive->name);
+      gchar     *uri = mc_drive_get_uri (drive);
+      gchar     *tip = uri != NULL
+          ? g_strdup_printf ("%s — the right button ejects or unmounts it", uri)
+          : g_strdup ("Not mounted yet: a click mounts and opens it");
+
+      if (drive->icon != NULL)
+        gtk_button_set_image (GTK_BUTTON (button),
+                              gtk_image_new_from_gicon (drive->icon,
+                                                        GTK_ICON_SIZE_SMALL_TOOLBAR));
+      gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
+      gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+      gtk_widget_set_can_focus (button, FALSE);
+      gtk_widget_set_tooltip_text (button, tip);
+      g_object_set_data (G_OBJECT (button), "mc-drive", GUINT_TO_POINTER (i));
+      g_signal_connect (button, "clicked", G_CALLBACK (on_drive_clicked), w);
+      g_signal_connect (button, "button-press-event",
+                        G_CALLBACK (on_drive_button_press), w);
+      gtk_box_pack_start (GTK_BOX (w->drive_bar), button, FALSE, FALSE, 0);
+      g_free (tip);
+      g_free (uri);
+    }
+  gtk_widget_show_all (w->drive_bar);
+}
+
+void
+mc_window_refresh_drives (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  if (w != NULL)
+    rebuild_drive_bar (w);
+}
+
 static void
 rebuild_bookmark_bar (McWindow *w)
 {
@@ -2358,7 +3157,7 @@ mc_window_new (GtkApplication *app)
 {
   static const McPanelCallbacks callbacks_template = {
     on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
-    on_cursor_moved, on_marks_changed, NULL
+    on_cursor_moved, on_marks_changed, on_dropped, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();
@@ -2402,8 +3201,32 @@ mc_window_new (GtkApplication *app)
   scroller = gtk_scrolled_window_new (NULL, NULL);
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
                                   GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
-  gtk_container_add (GTK_CONTAINER (scroller), w->bookmark_bar);
+  {
+    GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+
+    w->drive_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_style_context_add_class (gtk_widget_get_style_context (w->drive_bar),
+                                 "mc-bookmarks");
+    gtk_widget_set_name (w->drive_bar, "drive-bar");
+    gtk_box_pack_start (GTK_BOX (row), w->bookmark_bar, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (row), w->drive_bar, FALSE, FALSE, 0);
+    gtk_container_add (GTK_CONTAINER (scroller), row);
+  }
   rebuild_bookmark_bar (w);
+  w->monitor = g_volume_monitor_get ();
+  g_signal_connect_swapped (w->monitor, "volume-added",
+                            G_CALLBACK (rebuild_drive_bar), w);
+  g_signal_connect_swapped (w->monitor, "volume-removed",
+                            G_CALLBACK (rebuild_drive_bar), w);
+  g_signal_connect_swapped (w->monitor, "volume-changed",
+                            G_CALLBACK (rebuild_drive_bar), w);
+  g_signal_connect_swapped (w->monitor, "mount-added",
+                            G_CALLBACK (rebuild_drive_bar), w);
+  g_signal_connect_swapped (w->monitor, "mount-changed",
+                            G_CALLBACK (rebuild_drive_bar), w);
+  g_signal_connect (w->monitor, "mount-removed",
+                    G_CALLBACK (on_mount_removed), w);
+  rebuild_drive_bar (w);
   gtk_paned_set_position (GTK_PANED (paned), settings->width / 2);
 
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
@@ -2486,6 +3309,44 @@ mc_window_refresh (GtkWidget *window)
 
   if (w != NULL)
     reload_both (w);
+}
+
+void
+mc_window_show_location (GtkWidget *window, gint side, const gchar *uri,
+                         gboolean item, gboolean properties)
+{
+  McWindow *w = get_data (window);
+  McPanel  *panel;
+
+  if (w == NULL || uri == NULL)
+    return;
+  panel = side < 0 ? active_panel (w) : w->panels[side == 1 ? 1 : 0];
+  if (item)
+    {
+      GFile *file = g_file_new_for_uri (uri);
+      GFile *parent = g_file_get_parent (file);
+
+      if (parent != NULL)
+        {
+          gchar *dir = g_file_get_uri (parent);
+          gchar *name = g_file_get_basename (file);
+
+          mc_panel_set_location (panel, dir);
+          mc_panel_select_name (panel, name);
+          g_free (name);
+          g_free (dir);
+          g_object_unref (parent);
+        }
+      else
+        mc_panel_set_location (panel, uri);
+      g_object_unref (file);
+    }
+  else
+    mc_panel_set_location (panel, uri);
+  mc_panel_grab_focus (panel);
+  if (item && properties)
+    g_action_group_activate_action (G_ACTION_GROUP (w->window), "properties",
+                                    NULL);
 }
 
 gpointer

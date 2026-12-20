@@ -16,7 +16,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev libgtk-3-bin libpoppler-glib-dev libarchive-dev \
   dbus bash fonts-dejavu-core shared-mime-info adwaita-icon-theme \
-  librsvg2-common >/dev/null
+  librsvg2-common gvfs gvfs-daemons >/dev/null
 
 # As a user, not as root: root reads even a file nobody may read, and the
 # tests try that.
@@ -27,12 +27,15 @@ tar -C "$src" --exclude=./build --exclude=./dist --exclude=./.git -cf - . |
 chown -R tester /tmp/work
 
 status=0
+# A session bus, as a desktop has (dbus-run-session): GTK asks it for the
+# dialog of a disk that wants a password, and fails without one.
 # A runtime folder, as a desktop session has: without it GTK looks for
 # broadwayd's socket under $HOME, which a test changes.
 mkdir -m 700 /tmp/runtime && chown tester /tmp/runtime
 su tester -c 'export XDG_RUNTIME_DIR=/tmp/runtime &&
+              export MC_TEST_TRASH_SESSION=1 &&
               cd /tmp/work && meson setup build >/dev/null &&
-              meson test -C build --print-errorlogs' || status=$?
+              dbus-run-session -- meson test -C build --print-errorlogs' || status=$?
 if [ -d /out ]; then
   mkdir -p /out/snapshots
   cp -r /tmp/work/build/snapshots/. /out/snapshots/ 2>/dev/null || true

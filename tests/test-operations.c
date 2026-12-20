@@ -1043,6 +1043,9 @@ test_readonly_provider (Fixture *f, gconstpointer data)
   g_assert_false (mc_op_delete (alpha_ro, &ctx, &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
   g_clear_error (&error);
+  g_assert_false (mc_op_trash (alpha_ro, &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
   g_assert_false (mc_op_make_directory (src_ro, "nuova", &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
   g_clear_error (&error);
@@ -1061,13 +1064,269 @@ test_readonly_provider (Fixture *f, gconstpointer data)
   g_free (dst_file);
 }
 
+/* ---- the wastebasket ---------------------------------------------------- */
+
+/* main() points HOME and XDG_DATA_HOME into a folder of its own, on the
+ * same disk as the test tree: the wastebasket used is that one, never the
+ * real one. */
+static gchar *test_home;
+
+static gchar *
+trash_path (const gchar *part, const gchar *name)
+{
+  return g_build_filename (g_get_user_data_dir (), "Trash", part, name, NULL);
+}
+
+static void
+empty_test_trash (void)
+{
+  gchar *trash = g_build_filename (g_get_user_data_dir (), "Trash", NULL);
+
+  g_assert_true (g_str_has_prefix (trash, test_home));
+  remove_tree (trash);
+  g_free (trash);
+}
+
+static void
+test_trash_file_and_folder (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *alpha = uri_of (f, "src/alpha.txt");
+  gchar      *docs = uri_of (f, "src/docs");
+  gchar      *in_trash, *info, *content = NULL;
+
+  empty_test_trash ();
+  g_assert_true (mc_op_trash (alpha, &ctx, &error));
+  g_assert_no_error (error);
+  g_assert_true (mc_op_trash (docs, &ctx, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (ctx.files_done, ==, 2);
+
+  /* gone from where they were, whole in the wastebasket */
+  g_assert_false (exists (f, "src/alpha.txt"));
+  g_assert_false (exists (f, "src/docs"));
+  g_assert_true (exists (f, "src/.hidden"));
+  in_trash = trash_path ("files", "alpha.txt");
+  g_assert_true (g_file_get_contents (in_trash, &content, NULL, NULL));
+  g_assert_cmpstr (content, ==, "alpha\n");
+  g_free (content);
+  g_free (in_trash);
+  in_trash = trash_path ("files", "docs/deep/leaf");
+  g_assert_true (g_file_get_contents (in_trash, &content, NULL, NULL));
+  g_assert_cmpstr (content, ==, "leaf\n");
+  g_free (content);
+  g_free (in_trash);
+
+  /* and the wastebasket knows where they came from */
+  info = trash_path ("info", "alpha.txt.trashinfo");
+  g_assert_true (g_file_get_contents (info, &content, NULL, NULL));
+  g_assert_nonnull (strstr (content, "Path="));
+  g_assert_nonnull (strstr (content, f->root + 1));
+  g_assert_nonnull (strstr (content, "alpha.txt"));
+  g_free (content);
+  g_free (info);
+
+  g_free (alpha);
+  g_free (docs);
+}
+
+static void
+test_trash_refused (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *missing = uri_of (f, "src/nothing-here");
+  gchar      *files = trash_path ("files", NULL);
+
+  empty_test_trash ();
+  g_assert_false (mc_op_trash (missing, &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  g_clear_error (&error);
+  g_assert_false (mc_op_trash ("trash:///alpha.txt", &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  g_clear_error (&error);
+  g_assert_cmpuint (ctx.files_done, ==, 0);
+  g_assert_false (g_file_test (files, G_FILE_TEST_EXISTS));  /* nothing went in */
+  g_assert_true (mc_op_in_trash ("trash:///"));
+  g_assert_false (mc_op_in_trash ("file:///tmp"));
+  g_assert_false (mc_op_in_trash (NULL));
+  g_free (files);
+  g_free (missing);
+}
+
+/* Restore and empty need GVfs's "trash:", which talks to a daemon of the
+ * session: only where MC_TEST_GVFS says the session is the test's own
+ * (tests/gvfs-session.sh, in a container), never the real wastebasket. */
+static gboolean
+gvfs_session (void)
+{
+  if (g_getenv ("MC_TEST_GVFS") == NULL)
+    {
+      g_test_skip ("needs a GVfs session of its own (MC_TEST_GVFS)");
+      return FALSE;
+    }
+  /* Asked for, it must be there: not a quiet skip. */
+  g_assert_true (mc_op_trash_browsable ());
+  g_print ("# the wastebasket through GVfs: tested\n");
+  return TRUE;
+}
+
+/* GVfs learns of a new item in the wastebasket from a file monitor: a
+ * moment later. */
+static void
+wait_in_trash (const gchar *name)
+{
+  gchar *uri = g_strconcat ("trash:///", name, NULL);
+  GFile *file = g_file_new_for_uri (uri);
+  int    i;
+
+  for (i = 0; i < 100 && !g_file_query_exists (file, NULL); i++)
+    {
+      while (g_main_context_iteration (NULL, FALSE))
+        ;
+      g_usleep (50000);
+    }
+  g_assert_true (g_file_query_exists (file, NULL));
+  g_object_unref (file);
+  g_free (uri);
+}
+
+static void
+test_restore_and_empty (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *alpha = uri_of (f, "src/alpha.txt");
+  gchar      *leaf = uri_of (f, "src/docs/deep/leaf");
+  gchar      *inner = uri_of (f, "src/docs/inner.txt");
+  gchar      *restored = NULL;
+  gchar      *deep = path_of (f, "src/docs");
+  gchar      *files = trash_path ("files", NULL);
+  GDir       *dir;
+
+  if (!gvfs_session ())
+    goto out;
+  empty_test_trash ();
+  g_assert_true (mc_op_trash (alpha, &ctx, &error));
+  g_assert_true (mc_op_trash (leaf, &ctx, &error));
+  g_assert_true (mc_op_trash (inner, &ctx, &error));
+  g_assert_no_error (error);
+  wait_in_trash ("alpha.txt");
+  wait_in_trash ("leaf");
+  wait_in_trash ("inner.txt");
+
+  /* back where it was */
+  g_assert_true (mc_op_restore ("trash:///alpha.txt", &restored, &error));
+  g_assert_no_error (error);
+  g_assert_cmpstr (restored, ==, alpha);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  /* the folder it was in is gone: made again */
+  remove_tree (deep);
+  g_assert_true (mc_op_restore ("trash:///leaf", NULL, &error));
+  g_assert_no_error (error);
+  assert_content (f, "src/docs/deep/leaf", "leaf\n");
+
+  /* something is there now: refused, and both kept */
+  write_file (f, "src/docs/inner.txt", "new\n");
+  g_assert_false (mc_op_restore ("trash:///inner.txt", NULL, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  assert_content (f, "src/docs/inner.txt", "new\n");
+
+  /* a folder in the wastebasket is deleted whole (its files cannot be
+   * removed one at a time there) */
+  write_file (f, "src/box/in/x", "x\n");
+  {
+    gchar *box = uri_of (f, "src/box");
+
+    g_assert_true (mc_op_trash (box, &ctx, &error));
+    g_assert_no_error (error);
+    g_free (box);
+  }
+  wait_in_trash ("box");
+  ctx.files_done = 0;
+  g_assert_true (mc_op_delete ("trash:///box", &ctx, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (ctx.files_done, ==, 1);
+  {
+    gchar *gone = trash_path ("files", "box");
+
+    g_assert_false (g_file_test (gone, G_FILE_TEST_EXISTS));
+    g_free (gone);
+  }
+
+  /* emptied: the last one goes for good */
+  ctx.files_done = 0;
+  g_assert_true (mc_op_empty_trash (&ctx, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (ctx.files_done, ==, 1);
+  dir = g_dir_open (files, 0, NULL);
+  g_assert_true (dir == NULL || g_dir_read_name (dir) == NULL);
+  if (dir != NULL)
+    g_dir_close (dir);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+out:
+  g_free (files);
+  g_free (deep);
+  g_free (restored);
+  g_free (alpha);
+  g_free (leaf);
+  g_free (inner);
+}
+
 #define ADD(name, func) \
   g_test_add ("/operations/" name, Fixture, NULL, setup, func, teardown)
+
+static void
+test_describe_progress (Fixture *f, gconstpointer data)
+{
+  gdouble fraction = -1;
+  gchar  *text;
+  gchar  *ten = g_format_size (10 * 1000 * 1000);
+  gchar  *forty = g_format_size (40 * 1000 * 1000);
+  gchar  *want = g_strdup_printf ("%s of %s", ten, forty);
+
+  text = mc_op_describe_progress (10 * 1000 * 1000, 40 * 1000 * 1000, &fraction);
+  g_assert_cmpstr (text, ==, want);
+  g_assert_cmpfloat_with_epsilon (fraction, 0.25, 1e-9);
+  g_free (text);
+
+  /* nothing known: no text, nothing done */
+  fraction = -1;
+  g_assert_null (mc_op_describe_progress (5, 0, &fraction));
+  g_assert_cmpfloat (fraction, ==, 0.0);
+
+  /* a file that grew while it was copied: full, never past it */
+  text = mc_op_describe_progress (50, 40, &fraction);
+  g_assert_cmpfloat (fraction, ==, 1.0);
+  g_assert_true (g_str_has_suffix (text, " of 40 bytes"));
+  g_free (text);
+  g_free (ten);
+  g_free (forty);
+  g_free (want);
+}
 
 int
 main (int argc, char **argv)
 {
+  /* Before anything asks GLib where the home is. */
+  /* tests/trash-session.sh gives the home its GVfs uses. */
+  test_home = g_getenv ("MC_TEST_HOME") != NULL
+      ? g_strdup (g_getenv ("MC_TEST_HOME"))
+      : g_dir_make_tmp ("manzolo-commander-home-XXXXXX", NULL);
+  g_assert_nonnull (test_home);
+  {
+    gchar *data_home = g_build_filename (test_home, "data", NULL);
+
+    g_setenv ("HOME", test_home, TRUE);
+    g_setenv ("XDG_DATA_HOME", data_home, TRUE);
+    g_free (data_home);
+  }
   g_test_init (&argc, &argv, NULL);
+  g_assert_cmpstr (g_get_home_dir (), ==, test_home);
 
   ADD ("copy-file", test_copy_file);
   ADD ("copy-tree", test_copy_tree);
@@ -1093,6 +1352,15 @@ main (int argc, char **argv)
   ADD ("copy-into-itself-through-a-link",
        test_copy_into_itself_through_a_link);
   ADD ("readonly-provider", test_readonly_provider);
+  ADD ("trash-file-and-folder", test_trash_file_and_folder);
+  ADD ("trash-refused", test_trash_refused);
+  ADD ("restore-and-empty", test_restore_and_empty);
+  ADD ("describe-progress", test_describe_progress);
 
-  return g_test_run ();
+  {
+    int status = g_test_run ();
+
+    remove_tree (test_home);
+    return status;
+  }
 }

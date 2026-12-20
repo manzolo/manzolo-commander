@@ -49,6 +49,12 @@ struct _McPanel {
    * while the folder stays the same, reloads included. */
   GHashTable   *folder_sizes;
   GCancellable *sizes_cancellable;   /* replaced when the folder changes */
+
+  /* Another program changes the folder: the panel follows, a moment after
+   * the last change (a copy of many files is one refresh, not hundreds). */
+  GFileMonitor *monitor;
+  guint         refresh_timer;
+  GCancellable *refresh_cancellable;   /* mc_panel_refresh_in_background() */
 };
 
 typedef struct {
@@ -400,6 +406,8 @@ forget_folder_sizes (McPanel *p)
   g_hash_table_remove_all (p->folder_sizes);
 }
 
+static void watch (McPanel *p);
+
 static gboolean
 load (McPanel *p, const gchar *uri, const gchar *select_uri,
       const gchar *select_name, GError **error)
@@ -432,8 +440,12 @@ load (McPanel *p, const gchar *uri, const gchar *select_uri,
     forget_folder_sizes (p);
   if (p->uri != uri)
     {
+      gboolean moved = g_strcmp0 (p->uri, uri) != 0;
+
       g_free (p->uri);
       p->uri = g_strdup (uri);
+      if (moved || p->monitor == NULL)
+        watch (p);
     }
   g_clear_pointer (&p->error, g_free);
 
@@ -589,22 +601,212 @@ same_listing (GPtrArray *a, GPtrArray *b)
   return TRUE;
 }
 
-gboolean
-mc_panel_refresh (McPanel *p)
+/* ---- following the folder ------------------------------------------------ */
+
+static void
+stop_watching (McPanel *p)
+{
+  if (p->refresh_timer != 0)
+    g_source_remove (p->refresh_timer);
+  p->refresh_timer = 0;
+  if (p->monitor != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (p->monitor, p);
+      g_file_monitor_cancel (p->monitor);
+      g_clear_object (&p->monitor);
+    }
+}
+
+/* The folder shown is gone (deleted, moved away): the nearest folder above
+ * it that is still there. */
+static void
+climb_out (McPanel *p)
+{
+  const McVfs *vfs = mc_vfs_for_uri (p->uri);
+  gchar       *up = vfs->get_parent (p->uri);
+
+  while (up != NULL)
+    {
+      McEntry *entry = vfs->stat (up, NULL, NULL);
+      gboolean there = entry != NULL && entry->is_dir;
+      gchar   *next;
+
+      mc_entry_free (entry);
+      if (there)
+        {
+          mc_panel_set_location (p, up);
+          break;
+        }
+      next = vfs->get_parent (up);
+      g_free (up);
+      up = next;
+    }
+  g_free (up);
+}
+
+static gboolean
+on_refresh_timer (gpointer user_data)
+{
+  McPanel     *p = user_data;
+  McEntry     *here;
+
+  p->refresh_timer = 0;
+  here = p->uri != NULL ? mc_vfs_for_uri (p->uri)->stat (p->uri, NULL, NULL)
+                        : NULL;
+  if (here == NULL)
+    climb_out (p);
+  else
+    mc_panel_refresh_in_background (p);
+  mc_entry_free (here);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_folder_changed (GFileMonitor *monitor, GFile *file, GFile *other,
+                   GFileMonitorEvent event, gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  if (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT ||
+      event == G_FILE_MONITOR_EVENT_PRE_UNMOUNT)
+    return;
+  if (p->refresh_timer != 0)
+    g_source_remove (p->refresh_timer);
+  p->refresh_timer = g_timeout_add (250, on_refresh_timer, p);
+}
+
+/* Only the built-in provider's folders can be watched (GIO's monitors):
+ * a plugin's location is read again with Ctrl+R, or on coming back. */
+static void
+watch (McPanel *p)
+{
+  GFile *folder;
+
+  stop_watching (p);
+  if (p->uri == NULL || mc_vfs_for_uri (p->uri) != mc_vfs_gio ())
+    return;
+  folder = g_file_new_for_uri (p->uri);
+  p->monitor = g_file_monitor_directory (folder, G_FILE_MONITOR_WATCH_MOVES,
+                                         NULL, NULL);
+  g_object_unref (folder);
+  if (p->monitor != NULL)
+    g_signal_connect (p->monitor, "changed", G_CALLBACK (on_folder_changed), p);
+}
+
+/* ---- drag and drop -------------------------------------------------------- */
+
+gchar **
+mc_panel_get_drag_uris (McPanel *p)
+{
+  GPtrArray *items = mc_panel_get_selection (p);
+  GStrvBuilder *b = g_strv_builder_new ();
+  gchar    **uris;
+  guint      i;
+
+  for (i = 0; i < items->len; i++)
+    g_strv_builder_add (b, ((McEntry *) g_ptr_array_index (items, i))->uri);
+  uris = g_strv_builder_end (b);
+  g_strv_builder_unref (b);
+  g_ptr_array_unref (items);
+  return uris;
+}
+
+void
+mc_panel_drop_uris (McPanel *p, const gchar *const *uris, const gchar *on_name,
+                    gboolean move)
+{
+  gchar *dest = NULL;
+  guint  i;
+
+  if (uris == NULL || uris[0] == NULL || p->uri == NULL ||
+      p->callbacks.dropped == NULL)
+    return;
+  if (on_name != NULL)
+    for (i = 0; i < p->entries->len && dest == NULL; i++)
+      {
+        McEntry *e = g_ptr_array_index (p->entries, i);
+
+        if (e->is_dir && g_str_equal (e->name, on_name))
+          dest = g_strdup (e->uri);
+      }
+  if (dest == NULL)
+    dest = g_strdup (p->uri);
+  p->callbacks.dropped (p, uris, dest, move, p->callbacks.user_data);
+  g_free (dest);
+}
+
+static void
+on_drag_data_get (GtkWidget *view, GdkDragContext *context,
+                  GtkSelectionData *data, guint info, guint time,
+                  gpointer user_data)
+{
+  gchar **uris = mc_panel_get_drag_uris (user_data);
+
+  if (uris[0] != NULL)
+    gtk_selection_data_set_uris (data, uris);
+  g_strfreev (uris);
+}
+
+/* Moved away by whoever took them: the folder's monitor shows it. The rows
+ * are not removed by the list itself. */
+static void
+on_drag_data_delete (GtkWidget *view, GdkDragContext *context,
+                     gpointer user_data)
+{
+  g_signal_stop_emission_by_name (view, "drag-data-delete");
+}
+
+static void
+on_drag_data_received (GtkWidget *view, GdkDragContext *context, gint x,
+                       gint y, GtkSelectionData *data, guint info, guint time,
+                       gpointer user_data)
+{
+  McPanel     *p = user_data;
+  gchar      **uris = gtk_selection_data_get_uris (data);
+  GtkTreePath *path = NULL;
+  gchar       *on_name = NULL;
+  gint         bx, by;
+
+  /* The folder under the pointer, if it is on one. */
+  gtk_tree_view_convert_widget_to_bin_window_coords (GTK_TREE_VIEW (view), x,
+                                                     y, &bx, &by);
+  if (gtk_tree_view_get_path_at_pos (GTK_TREE_VIEW (view), bx, by, &path,
+                                     NULL, NULL, NULL))
+    {
+      GtkTreeIter iter;
+
+      if (gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), &iter, path))
+        {
+          McEntry *e = entry_at (p, &iter);
+
+          if (e != NULL && e->is_dir)
+            on_name = g_strdup (e->name);
+        }
+      gtk_tree_path_free (path);
+    }
+  if (uris != NULL)
+    mc_panel_drop_uris (p, (const gchar *const *) uris, on_name,
+                        gdk_drag_context_get_selected_action (context)
+                            == GDK_ACTION_MOVE);
+  g_strfreev (uris);
+  g_free (on_name);
+  /* The rows of the list are not the files: the list store must not take
+   * the drop as rows of its own. */
+  g_signal_stop_emission_by_name (view, "drag-data-received");
+}
+
+/* Shows `entries` (taken), the folder read again, keeping the cursor, the
+ * marks and the scrolling. FALSE if nothing changed. */
+static gboolean
+apply_listing (McPanel *p, GPtrArray *entries)
 {
   GtkTreeModel  *model = GTK_TREE_MODEL (p->store);
   GtkAdjustment *scroll;
   GtkTreeIter    iter;
   GHashTable    *marked;
-  GPtrArray     *entries;
   gchar         *name = NULL;
   gdouble        offset;
 
-  if (p->uri == NULL)
-    return FALSE;
-  entries = mc_vfs_for_uri (p->uri)->list (p->uri, NULL, NULL);
-  if (entries == NULL)
-    return FALSE;   /* gone or unreadable: Ctrl+R says why */
   g_ptr_array_sort_with_data (entries, compare_entries, p);
   if (same_listing (p->entries, entries))
     {
@@ -643,6 +845,71 @@ mc_panel_refresh (McPanel *p)
   g_hash_table_unref (marked);
   g_free (name);
   return TRUE;
+}
+
+gboolean
+mc_panel_refresh (McPanel *p)
+{
+  GPtrArray *entries;
+
+  if (p->uri == NULL)
+    return FALSE;
+  entries = mc_vfs_for_uri (p->uri)->list (p->uri, NULL, NULL);
+  if (entries == NULL)
+    return FALSE;   /* gone or unreadable: Ctrl+R says why */
+  return apply_listing (p, entries);
+}
+
+/* ---- reading again without waiting ----------------------------------------- */
+
+static void
+list_in_thread_with_uri (GTask *task, gpointer source, gpointer uri,
+                         GCancellable *cancellable)
+{
+  GError    *error = NULL;
+  GPtrArray *entries = mc_vfs_for_uri (uri)->list (uri, cancellable, &error);
+
+  if (entries == NULL)
+    g_task_return_error (task, error);
+  else
+    g_task_return_pointer (task, entries, (GDestroyNotify) g_ptr_array_unref);
+}
+
+static void
+on_listed (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  GTask     *task = G_TASK (result);
+  GPtrArray *entries = g_task_propagate_pointer (task, NULL);
+  McPanel   *p;
+
+  /* Cancelled: the panel is gone, or went elsewhere. Not a word to it. */
+  if (entries == NULL)
+    return;
+  p = user_data;
+  if (g_strcmp0 (p->uri, g_task_get_task_data (task)) == 0)
+    apply_listing (p, entries);
+  else
+    g_ptr_array_unref (entries);
+}
+
+void
+mc_panel_refresh_in_background (McPanel *p)
+{
+  GTask *task;
+
+  if (p->uri == NULL)
+    return;
+  /* One reading at a time: a newer one replaces the one still running. */
+  if (p->refresh_cancellable != NULL)
+    {
+      g_cancellable_cancel (p->refresh_cancellable);
+      g_object_unref (p->refresh_cancellable);
+    }
+  p->refresh_cancellable = g_cancellable_new ();
+  task = g_task_new (NULL, p->refresh_cancellable, on_listed, p);
+  g_task_set_task_data (task, g_strdup (p->uri), g_free);
+  g_task_run_in_thread (task, list_in_thread_with_uri);
+  g_object_unref (task);
 }
 
 /* ---- the size of folders ------------------------------------------------ */
@@ -1279,6 +1546,23 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   g_object_ref (p->view);
   g_object_ref (p->path_entry);
 
+  /* Drag and drop: locations (text/uri-list), as file managers and
+   * browsers give and take them: a copy, or a move with Shift. */
+  {
+    static const GtkTargetEntry uris[] = { { (gchar *) "text/uri-list", 0, 0 } };
+
+    gtk_tree_view_enable_model_drag_source (GTK_TREE_VIEW (p->view),
+                                            GDK_BUTTON1_MASK, uris, 1,
+                                            GDK_ACTION_COPY | GDK_ACTION_MOVE);
+    gtk_drag_dest_set (p->view, GTK_DEST_DEFAULT_ALL, uris, 1,
+                       GDK_ACTION_COPY | GDK_ACTION_MOVE);
+    g_signal_connect (p->view, "drag-data-get",
+                      G_CALLBACK (on_drag_data_get), p);
+    g_signal_connect (p->view, "drag-data-received",
+                      G_CALLBACK (on_drag_data_received), p);
+    g_signal_connect (p->view, "drag-data-delete",
+                      G_CALLBACK (on_drag_data_delete), p);
+  }
   g_signal_connect (p->view, "row-activated",
                     G_CALLBACK (on_row_activated), p);
   g_signal_connect (p->view, "key-press-event",
@@ -1306,6 +1590,12 @@ mc_panel_free (McPanel *p)
   if (p == NULL)
     return;
 
+  stop_watching (p);
+  if (p->refresh_cancellable != NULL)
+    {
+      g_cancellable_cancel (p->refresh_cancellable);
+      g_object_unref (p->refresh_cancellable);
+    }
   g_cancellable_cancel (p->cancellable);
   g_cancellable_cancel (p->sizes_cancellable);
   g_object_unref (p->sizes_cancellable);

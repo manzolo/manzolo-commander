@@ -143,6 +143,8 @@ main (int argc, char **argv)
   g_mkdir (dir, 0700);
   g_free (dir);
   g_setenv ("HOME", root, TRUE);
+  /* GIO without GVfs: no wastebasket to add, whatever this PC has. */
+  g_setenv ("GIO_USE_VFS", "local", TRUE);
   g_setenv ("XDG_CONFIG_HOME", config, TRUE);
   g_free (config);
 

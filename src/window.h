@@ -13,6 +13,28 @@ void mc_window_apply_settings (GtkWidget *window);
 /* Lists both panels again. */
 void mc_window_refresh (GtkWidget *window);
 
+/* Shows a location asked for from outside (the command line, another
+ * program): a folder is opened; with `item`, the folder that holds it is
+ * opened with the cursor on it, and with `properties` its Properties come
+ * up too. `side` is the panel (0 left, 1 right), or -1 for the active one. */
+void mc_window_show_location (GtkWidget *window, gint side, const gchar *uri,
+                              gboolean item, gboolean properties);
+
+/* Where the bar's disks and places come from: GIO's volume monitor, or
+ * (for the tests) a function that returns a GPtrArray of McDrive*.
+ * NULL puts back the monitor. mc_window_refresh_drives() reads it again. */
+void mc_window_set_drives_source (GPtrArray *(*source) (void));
+
+/* What the right button would offer now, on the active panel's cursor (for
+ * the tests). Free with g_object_unref(). */
+GMenuModel *mc_window_get_context_model (GtkWidget *window);
+
+/* For the tests: called at each tick of a copy's progress bar with what it
+ * shows. NULL to stop. */
+void mc_window_set_job_observer (void (*observer) (gdouble fraction,
+                                                  const gchar *text));
+void mc_window_refresh_drives    (GtkWidget *window);
+
 /* The left (0) or the right (1) panel, a McPanel* (see panel.h). */
 gpointer mc_window_get_panel (GtkWidget *window, gint side);
 

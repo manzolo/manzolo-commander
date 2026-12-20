@@ -90,7 +90,32 @@ deleted, renamed or compressed, and what failed.
   icon theme](https://github.com/manzolo/manzolo-icons), the dark variant with a dark interface:
   offered when that theme is installed
 - Copy, move, delete, rename, new folder, new file. Copy, move and delete
-  run in a worker thread, with a dialog to stop them if they take long
+  run in a worker thread, with a dialog to stop them if they take long; a
+  copy shows how many bytes are done ("120 MB of 400 MB")
+- The wastebasket: F8 moves to it, with no question (it can be brought
+  back); Shift+F8 deletes for good, after asking with a red button.
+  *Go › Wastebasket* shows it, with *Restore* and *Empty Wastebasket*
+  (needs GVfs; without it F8 still works, through the freedesktop.org
+  folder under `~/.local/share/Trash`). What cannot go there (a plugin's
+  location, a disk without a wastebasket) is offered for deletion for good
+- USB sticks, discs and network places after the bookmarks: a click opens
+  one (mounting it first, asking for a password if it has one), the right
+  button ejects or unmounts it; a panel inside it goes home first
+- The panels follow the folder: a file that another program adds, changes
+  or removes shows by itself, and a folder that is deleted leaves the panel
+  on the nearest one above. Coming back to the window reads both panels
+  again in a worker thread
+- Drag and drop with other programs, both ways: files dragged to a panel
+  are copied there (moved with Shift), onto a folder row into that folder;
+  rows dragged out carry their locations, as a file manager's do
+- *Open With* in the right button's menu: the programs for the file's
+  type, and *Other Application…*, the desktop's chooser
+- It can be the desktop's file manager: it opens the folders and files it
+  is given (`manzolo-commander FOLDER…`, the `.desktop` file declares
+  `inode/directory`), and while it runs it answers
+  `org.freedesktop.FileManager1` (*ShowFolders*, *ShowItems*,
+  *ShowItemProperties*: "Show in folder" of a browser) if no other file
+  manager has the name
 - Copy and move ask once what to do with what is already there: folders of
   the same name are merged, files are skipped or overwritten. A file that
   was skipped during a move stays where it was
@@ -160,7 +185,8 @@ deleted, renamed or compressed, and what failed.
 | F4 / Shift+F4 | Edit / new file |
 | F5 / F6 | Copy / move to the other panel |
 | F7 | New folder |
-| F8 or Delete | Delete (for good: not to the wastebasket) |
+| F8 or Delete | To the wastebasket (in it: delete for good) |
+| Shift+F8 or Shift+Delete | Delete for good, after asking |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
 | F9 | Preview |
@@ -343,6 +369,14 @@ Seven groups, none of which needs a display (Compress needs libarchive):
   that cannot be read
 - `test-properties`: the rows of the Properties window for known times,
   permissions and links
+- `test-filemanager1`: the FileManager1 methods on a private bus, an empty
+  list refused, and the name left alone when someone else has it
+- `test-drives`: which disks the bar shows, from fake volumes and mounts
+  (the system's root and shadowed mounts left out, a mount with a volume
+  once)
+- `trash-session`: restoring from and emptying the wastebasket through GVfs,
+  in a session of its own; run only where `MC_TEST_TRASH_SESSION=1` (the
+  container of `packaging/ci-test.sh`), skipped elsewhere
 
 `tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the
 real application on a Broadway display (GTK's own, drawn in memory, so
@@ -351,7 +385,10 @@ dialogs, runs the plugin's action, checks the files on disk and saves
 pictures in `build/snapshots/`. It needs `broadwayd` (`libgtk-3-bin` on
 Debian and Ubuntu). It also checks the activity strip hidden and shown,
 completed copy/delete ordering, creation, rename, errors and compression,
-and light/dark styling with both icon choices. The new look snapshots are
+light/dark styling with both icon choices, the wastebasket (F8, Shift+F8),
+folders opened from outside, the disk bar with a fake stick (open, eject),
+a panel following its folder, drag and drop, the bytes of a long copy and
+*Open With*. The new look snapshots are
 `build/snapshots/20-look-light.png`, `build/snapshots/21-look-dark.png` and
 `build/snapshots/22-activity-log.png`. To run alongside another window test:
 
@@ -373,7 +410,9 @@ src/dirsize.c         what a folder holds, counted without following links
 src/properties.c      the Properties window
 src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
-src/operations.c      copy, move and delete, on any pair of providers
+src/operations.c      copy, move, delete and the wastebasket, on any pair of providers
+src/drives.c          the disks of the bar, from GIO's volumes and mounts
+src/filemanager1.c    org.freedesktop.FileManager1 on the session bus
 src/vfs.c             the registry of providers, sorting, formatting
 src/vfs-gio.c         the built-in provider, over GIO
 src/plugin.c          loading plugins
@@ -388,9 +427,10 @@ plugins.
 
 ## State and limits
 
-- **Folders are listed in the main thread.** On a slow network location the
-  window waits for the listing. Copy, move and delete do not have this
-  limit.
+- **Entering a folder lists it in the main thread.** On a slow network
+  location the window waits for that listing. Reading again (coming back to
+  the window, a change seen by the panel) and copy, move and delete run in
+  worker threads.
 - **No plugins for protocols or archives yet.** Network and archives come
   from GVfs, which is not installed everywhere, and archives are read-only:
   there is no creating a zip. The provider interface is there and tested
@@ -401,10 +441,12 @@ plugins.
   needs a provider that can move files: one that cannot is written to
   directly, and there the old file is lost if the copy fails.
 - F3 opens the default program: there is no built-in viewer.
-- No progress in bytes: the dialog names the file being worked on.
-- Delete is permanent. There is no wastebasket and no undo.
-- A panel is not refreshed when another program changes its folder:
-  Ctrl+R does it.
+- A panel follows its folder only on local disks (GIO's monitors): a
+  network place or a plugin's location is read again with Ctrl+R, or on
+  coming back to the window.
+- The bar of a move inside one disk only pulses: it is a rename, with no
+  bytes to count.
+- No undo, beyond the wastebasket.
 - Not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).
 

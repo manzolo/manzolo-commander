@@ -47,6 +47,15 @@ mkdir -p "$config/.local/share/applications"
 printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Test Viewer' \
   'Exec=true %U' 'MimeType=text/plain;' \
   >"$config/.local/share/applications/mc-test-viewer.desktop"
+# ...and another one for text, not the default: Open With offers it.
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Other Editor' \
+  'Exec=true %U' 'MimeType=text/plain;' \
+  >"$config/.local/share/applications/mc-test-other.desktop"
+# GIO lists a folder's programs by type from its index (what
+# update-desktop-database writes), not from the files themselves.
+printf '%s\n' '[MIME Cache]' \
+  'text/plain=mc-test-viewer.desktop;mc-test-other.desktop;' \
+  >"$config/.local/share/applications/mimeinfo.cache"
 printf '%s\n' '[Default Applications]' 'text/plain=mc-test-viewer.desktop' \
   >"$config/mimeapps.list"
 sleep 1
@@ -54,7 +63,11 @@ sleep 1
 # A GTK critical is a bug: it stops the run.
 # An Italian desktop: the program speaks English all the same, and hands
 # Italian back to what it starts.
-G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
+# GIO_USE_VFS=local: GVfs of this PC stays out (its wastebasket above all);
+# a file sent to the wastebasket goes to the one under HOME.
+# GIO_USE_VOLUME_MONITOR=unix: the same for the disks (the bar's are fakes),
+# and GVfs's monitors, installed but not running in a container, stay out.
+GIO_USE_VOLUME_MONITOR=unix GIO_USE_VFS=local G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config LANGUAGE=it LANG=it_IT.UTF-8 \
   HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$build/plugins \
   "$build/gui-snapshot" "$out"

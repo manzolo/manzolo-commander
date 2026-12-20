@@ -42,6 +42,8 @@ core = static_library('commander-core',
   'src/bookmarks.c',
   'src/checksums.c',
   'src/dirsize.c',
+  'src/drives.c',
+  'src/filemanager1.c',
   'src/operations.c',
   'src/panel.c',
   'src/plugin.c',
@@ -83,7 +85,7 @@ test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugin
 
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity',
              'dirsize', 'properties', 'preview',
-             'checksums']
+             'checksums', 'filemanager1', 'drives']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,
@@ -93,6 +95,12 @@ foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activit
       (libarchive.found() ? [compress_plugin] : []),
   )
 endforeach
+
+# The wastebasket through GVfs, in a session of its own (CI only).
+test('trash-session', find_program('tests' / 'trash-session.sh'),
+  args: [meson.current_build_dir()],
+  depends: [example_plugin, broken_plugins],
+)
 
 # Not a test: opens the real window on a display that nobody sees and saves
 # pictures of it. See tests/gui-snapshot.sh.

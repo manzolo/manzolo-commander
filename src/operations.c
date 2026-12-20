@@ -5,6 +5,8 @@
 
 #define COPY_BUFFER_SIZE (64 * 1024)
 
+static void (*block_hook) (void);     /* mc_op_set_block_hook() */
+
 /* ---- helpers ------------------------------------------------------------ */
 
 static gboolean
@@ -129,6 +131,8 @@ pour (const McVfs *src_vfs, const gchar *src_uri,
           break;
         }
       ctx->bytes_done += n;
+      if (block_hook != NULL)
+        block_hook ();
     }
   if (n < 0)
     ok = FALSE;
@@ -188,6 +192,22 @@ copy_stream (const McVfs *src_vfs, const gchar *src_uri,
   return ok;
 }
 
+typedef struct {
+  McOpContext *ctx;
+  guint64      before;     /* bytes_done when this file started */
+} CopyCount;
+
+/* In the copying thread, after each block GIO writes. */
+static void
+on_copy_progress (goffset current, goffset total, gpointer user_data)
+{
+  CopyCount *count = user_data;
+
+  count->ctx->bytes_done = count->before + (guint64) current;
+  if (block_hook != NULL)
+    block_hook ();
+}
+
 /* `overwrite`: a file is at `dst_uri` and the user agreed to replace it.
  * Without it the copy fails if a file is there, which can only be one that
  * appeared after the destination was looked at: never replaced unasked. */
@@ -198,6 +218,26 @@ copy_file (const McEntry *src, const gchar *dst_uri, gboolean overwrite,
   const McVfs *src_vfs = mc_vfs_for_uri (src->uri);
   const McVfs *dst_vfs = mc_vfs_for_uri (dst_uri);
 
+  /* Local files: GIO's own copy (fast, keeps the dates and the rights),
+   * telling how far it is, block by block. */
+  if (src_vfs == mc_vfs_gio () && dst_vfs == src_vfs)
+    {
+      GFile     *from = g_file_new_for_uri (src->uri);
+      GFile     *to = g_file_new_for_uri (dst_uri);
+      CopyCount  count = { ctx, ctx->bytes_done };
+      gboolean   ok = g_file_copy (from, to,
+                                   (overwrite ? G_FILE_COPY_OVERWRITE : 0) |
+                                   G_FILE_COPY_NOFOLLOW_SYMLINKS |
+                                   G_FILE_COPY_ALL_METADATA,
+                                   ctx->cancellable, on_copy_progress, &count,
+                                   error);
+
+      g_object_unref (from);
+      g_object_unref (to);
+      if (ok)
+        ctx->bytes_done = count.before + src->size;
+      return ok;
+    }
   if (src_vfs == dst_vfs && src_vfs->copy_file != NULL)
     {
       if (!src_vfs->copy_file (src->uri, dst_uri, overwrite, ctx->cancellable,
@@ -512,6 +552,31 @@ transfer (const gchar *src_uri, const gchar *dst_dir_uri,
   return ok;
 }
 
+void
+mc_op_set_block_hook (void (*hook) (void))
+{
+  block_hook = hook;
+}
+
+gchar *
+mc_op_describe_progress (guint64 done, guint64 total, gdouble *fraction)
+{
+  gchar *d, *t, *text;
+
+  *fraction = 0.0;
+  if (total == 0)
+    return NULL;
+  if (done > total)
+    done = total;        /* a file that grew while it was copied */
+  *fraction = (gdouble) done / (gdouble) total;
+  d = g_format_size (done);
+  t = g_format_size (total);
+  text = g_strdup_printf ("%s of %s", d, t);
+  g_free (d);
+  g_free (t);
+  return text;
+}
+
 gboolean
 mc_op_copy (const gchar *src_uri, const gchar *dst_dir_uri,
             const gchar *new_name, McOpContext *ctx, GError **error)
@@ -528,12 +593,34 @@ mc_op_move (const gchar *src_uri, const gchar *dst_dir_uri,
                    error);
 }
 
+/* An item of the wastebasket is deleted whole, by the wastebasket: what is
+ * inside it cannot be touched one file at a time. */
+static gboolean
+delete_from_trash (const gchar *uri, McOpContext *ctx, GError **error)
+{
+  GFile   *file = g_file_new_for_uri (uri);
+  gchar   *name = g_file_get_basename (file);
+  gboolean ok;
+
+  report (ctx, name);
+  ok = !is_cancelled (ctx, error) &&
+       g_file_delete (file, ctx->cancellable, error);
+  if (ok)
+    ctx->files_done++;
+  g_free (name);
+  g_object_unref (file);
+  return ok;
+}
+
 gboolean
 mc_op_delete (const gchar *uri, McOpContext *ctx, GError **error)
 {
   const McVfs *vfs = mc_vfs_for_uri (uri);
   McEntry     *entry;
   gboolean     ok;
+
+  if (mc_op_in_trash (uri))
+    return delete_from_trash (uri, ctx, error);
 
   if (vfs->remove == NULL)
     {
@@ -546,6 +633,151 @@ mc_op_delete (const gchar *uri, McOpContext *ctx, GError **error)
     return FALSE;
   ok = delete_entry (entry, ctx, error);
   mc_entry_free (entry);
+  return ok;
+}
+
+/* ---- the wastebasket ---------------------------------------------------- */
+
+gboolean
+mc_op_in_trash (const gchar *uri)
+{
+  return uri != NULL && g_str_has_prefix (uri, "trash:");
+}
+
+gboolean
+mc_op_trash_browsable (void)
+{
+  const gchar *const *schemes =
+      g_vfs_get_supported_uri_schemes (g_vfs_get_default ());
+
+  return schemes != NULL && g_strv_contains (schemes, "trash");
+}
+
+gboolean
+mc_op_trash (const gchar *uri, McOpContext *ctx, GError **error)
+{
+  const McVfs *vfs = mc_vfs_for_uri (uri);
+  GFile       *file;
+  gchar       *name;
+  gboolean     ok;
+
+  if (is_cancelled (ctx, error))
+    return FALSE;
+  if (mc_op_in_trash (uri))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   "It is already in the wastebasket");
+      return FALSE;
+    }
+  /* Only the built-in provider's files are GIO's: a plugin's location has
+   * no wastebasket. */
+  if (vfs != mc_vfs_gio ())
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   "“%s” has no wastebasket", vfs->description);
+      return FALSE;
+    }
+  file = g_file_new_for_uri (uri);
+  name = g_file_get_basename (file);
+  report (ctx, name);
+  ok = g_file_trash (file, ctx->cancellable, error);
+  if (ok)
+    ctx->files_done++;
+  g_free (name);
+  g_object_unref (file);
+  return ok;
+}
+
+gboolean
+mc_op_restore (const gchar *uri, gchar **restored_uri, GError **error)
+{
+  GFile     *file = g_file_new_for_uri (uri);
+  GFile     *target = NULL, *parent = NULL;
+  GFileInfo *info;
+  gboolean   ok = FALSE;
+  GError    *local_error = NULL;
+
+  info = g_file_query_info (file, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH,
+                            G_FILE_QUERY_INFO_NONE, NULL, error);
+  if (info == NULL)
+    goto out;
+  if (!g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   "Where it came from is not known: only what is in the "
+                   "wastebasket can be put back");
+      goto out;
+    }
+  target = g_file_new_for_path (g_file_info_get_attribute_byte_string (
+      info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH));
+  if (g_file_query_exists (target, NULL))
+    {
+      gchar *shown = g_file_get_parse_name (target);
+
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
+                   "“%s” is there again: rename or move it first", shown);
+      g_free (shown);
+      goto out;
+    }
+  parent = g_file_get_parent (target);
+  if (parent != NULL &&
+      !g_file_make_directory_with_parents (parent, NULL, &local_error) &&
+      !g_error_matches (local_error, G_IO_ERROR, G_IO_ERROR_EXISTS))
+    {
+      g_propagate_error (error, local_error);
+      goto out;
+    }
+  g_clear_error (&local_error);
+  ok = g_file_move (file, target,
+                    G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA,
+                    NULL, NULL, NULL, error);
+  if (ok && restored_uri != NULL)
+    *restored_uri = g_file_get_uri (target);
+
+out:
+  g_clear_object (&info);
+  g_clear_object (&parent);
+  g_clear_object (&target);
+  g_object_unref (file);
+  return ok;
+}
+
+gboolean
+mc_op_empty_trash (McOpContext *ctx, GError **error)
+{
+  GFile           *trash = g_file_new_for_uri ("trash:///");
+  GFileEnumerator *children;
+  GFileInfo       *info;
+  gboolean         ok = TRUE;
+
+  children = g_file_enumerate_children (trash, G_FILE_ATTRIBUTE_STANDARD_NAME,
+                                        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+                                        ctx->cancellable, error);
+  if (children == NULL)
+    {
+      g_object_unref (trash);
+      return FALSE;
+    }
+  GError *list_error = NULL;
+
+  while (ok && (info = g_file_enumerator_next_file (children, ctx->cancellable,
+                                                    &list_error)) != NULL)
+    {
+      GFile *child = g_file_get_child (trash, g_file_info_get_name (info));
+      gchar *uri = g_file_get_uri (child);
+
+      ok = delete_from_trash (uri, ctx, error);
+      g_free (uri);
+      g_object_unref (child);
+      g_object_unref (info);
+    }
+  if (list_error != NULL)
+    {
+      ok = FALSE;        /* the list itself failed */
+      g_propagate_error (error, list_error);
+    }
+  g_object_unref (children);
+  g_object_unref (trash);
   return ok;
 }
 

@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "vfs.h"
 #include "window.h"
+#include "filemanager1.h"
 
 #ifndef APP_ID
 #define APP_ID "it.manzolo.Commander"
@@ -356,7 +357,10 @@ setup_menubar (GtkApplication *app)
     { "_Copy…", "win.copy" },
     { "_Move…", "win.move" },
     { "_Rename…", "win.rename" },
-    { "_Delete…", "win.delete" },
+    { "Move to _Wastebasket", "win.delete" },
+    { "Delete for _Good…", "win.delete-for-good" },
+    { "Res_tore from Wastebasket", "win.restore" },
+    { "Empt_y Wastebasket…", "win.empty-trash" },
     { NULL },
     { "New _Folder…", "win.make-directory" },
     { "New F_ile…", "win.new-file" },
@@ -372,6 +376,7 @@ setup_menubar (GtkApplication *app)
     { "_Up", "win.go-up" },
     { "_Home Folder", "win.go-home" },
     { "_Location…", "win.focus-path" },
+    { "_Wastebasket", "win.go-trash" },
     { NULL },
     { "_Swap Panels", "win.swap" },
     { NULL },
@@ -423,6 +428,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.move", { "F6" } },
     { "win.make-directory", { "F7" } },
     { "win.delete", { "F8" } },
+    { "win.delete-for-good", { "<Shift>F8" } },
     { "app.quit", { "F10", "<Primary>q" } },
     { "app.show-hidden", { "<Primary>h" } },
     { "app.preview", { "F9" } },
@@ -458,6 +464,10 @@ refresh_panels (void)
   if (window != NULL)
     mc_window_refresh (window);
 }
+
+static guint filemanager1;    /* the name org.freedesktop.FileManager1 */
+static void show_locations (const gchar *const *uris, gboolean items,
+                            gboolean properties, gpointer user_data);
 
 static void
 on_startup (GApplication *app, gpointer user_data)
@@ -508,9 +518,60 @@ on_startup (GApplication *app, gpointer user_data)
   gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
                                      SOURCE_ICONS_DIR);
   apply_dark_theme ();
+  /* Other programs' "Show in Folder", while no other file manager has it. */
+  filemanager1 = mc_filemanager1_own (show_locations, app);
   setup_menubar (GTK_APPLICATION (app));
   setup_shortcuts (GTK_APPLICATION (app));
 }
+
+/* Locations asked for from outside: one goes to the active panel; with
+ * two or more, the first two to the left and the right panel. A folder is
+ * opened; anything else, unless `items` says so already, is shown in its
+ * folder with the cursor on it. */
+static void
+show_locations (const gchar *const *uris, gboolean items, gboolean properties,
+                gpointer user_data)
+{
+  GtkApplication *app = user_data;
+  GtkWidget      *window = main_window (app);
+  guint           n = g_strv_length ((gchar **) uris);
+  guint           i;
+
+  if (window == NULL)
+    window = mc_window_new (app);
+  for (i = 0; i < n && i < 2; i++)
+    {
+      gboolean item = items;
+
+      if (!item)
+        {
+          GFile *file = g_file_new_for_uri (uris[i]);
+
+          item = g_file_query_file_type (file, G_FILE_QUERY_INFO_NONE, NULL)
+                 != G_FILE_TYPE_DIRECTORY &&
+                 g_file_query_exists (file, NULL);
+          g_object_unref (file);
+        }
+      mc_window_show_location (window, n == 1 ? -1 : (gint) i, uris[i], item,
+                               properties && n == 1);
+    }
+  gtk_window_present (GTK_WINDOW (window));
+}
+
+/* manzolo-commander FOLDER (or FILE), and the desktop's "Open with". */
+static void
+on_open (GApplication *app, GFile **files, gint n_files, const gchar *hint,
+         gpointer user_data)
+{
+  gchar **uris = g_new0 (gchar *, n_files + 1);
+  gint    i;
+
+  for (i = 0; i < n_files; i++)
+    uris[i] = g_file_get_uri (files[i]);
+  show_locations ((const gchar *const *) uris, FALSE, FALSE, app);
+  g_strfreev (uris);
+}
+
 
 /* One window: starting the program again brings it to the front. */
 static void
@@ -530,6 +591,8 @@ on_shutdown (GApplication *app, gpointer user_data)
 
   settings_save_to (settings_get (), path);
   g_free (path);
+  mc_filemanager1_unown (filemanager1);
+  filemanager1 = 0;
   the_app = NULL;
 }
 
@@ -581,6 +644,7 @@ mc_app_new (GApplicationFlags flags)
   g_set_application_name ("Manzolo Commander");
   g_signal_connect (app, "startup", G_CALLBACK (on_startup), NULL);
   g_signal_connect (app, "activate", G_CALLBACK (on_activate), NULL);
+  g_signal_connect (app, "open", G_CALLBACK (on_open), NULL);
   g_signal_connect (app, "shutdown", G_CALLBACK (on_shutdown), NULL);
   return app;
 }

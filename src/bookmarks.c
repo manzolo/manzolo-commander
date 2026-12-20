@@ -76,6 +76,15 @@ mc_bookmarks_defaults (void)
       add_path (bookmarks, name, path, places[i].icon);
       g_free (name);
     }
+  /* The wastebasket, where it can be opened (GVfs). */
+  {
+    const gchar *const *schemes =
+        g_vfs_get_supported_uri_schemes (g_vfs_get_default ());
+
+    if (schemes != NULL && g_strv_contains (schemes, "trash"))
+      g_ptr_array_add (bookmarks,
+                       mc_bookmark_new ("Wastebasket", "trash:///", "user-trash"));
+  }
   return bookmarks;
 }
 
