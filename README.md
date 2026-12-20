@@ -9,6 +9,35 @@ This is version 0.6.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
+## Screenshots
+
+![Two panels, and the preview box showing a picture](docs/screenshots/preview-box.png)
+
+**Two panels and the preview box (Shift+F9).** The classic two panels with
+the function keys at the bottom and bookmarks on top. The preview box,
+below both panels, shows the file under the cursor while both stay usable;
+drag its edge to make it taller.
+
+![The preview of a tar.gz: its files and folders](docs/screenshots/archive-preview.png)
+
+**Inside an archive (F9).** The F9 preview takes the other panel's place.
+For zip, tar.gz and the other tars, 7z, rar, iso, deb: how many files and
+folders, their size unpacked, and the names, without unpacking anything.
+
+![The preview of a video: a frame of it](docs/screenshots/video-preview.png)
+
+**Videos, covers, fonts, e-books.** A picture drawn by the thumbnailers
+the system already has, the same a file manager uses. It is made in the
+background, so the window never waits, and kept for the next time. PDFs
+show their first page, images and text are shown by the program itself.
+
+![The dark theme with the Manzolo icons and the activity log](docs/screenshots/dark-activity-log.png)
+
+**Dark theme, Manzolo icons, Activity Log.** View › Dark Theme, View ›
+Manzolo Icons (when the [icon theme](https://github.com/manzolo/manzolo-icons)
+is installed) and View › Activity Log, which lists what was copied, moved,
+deleted, renamed or compressed, and what failed.
+
 ## What it does
 
 - Two independent panels side by side, each with an editable path bar, a
