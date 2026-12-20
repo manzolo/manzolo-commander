@@ -1535,6 +1535,8 @@ test_place_not_answering (void)
   CHECK (mc_panel_location_may_wait ("slow://ok/"));
   CHECK (mc_panel_location_may_wait ("sftp://host/"));
   CHECK (!mc_panel_location_may_wait (home));
+  CHECK (!mc_panel_location_may_wait ("archive://file%253A%252F%252F%252Ftmp%252Fa.zip/"));
+  CHECK (!mc_panel_location_may_wait ("trash:///"));
 
   /* It answers, late. */
   slow_release (FALSE);
@@ -1580,6 +1582,43 @@ test_place_not_answering (void)
                     "slow://ok/") != 0);
   CHECK (!panel_says (other, "Connecting"));
   gtk_widget_destroy (other);
+  wait_ms (200);
+
+  /* It never answers: the clock runs out, the panel says so and stays. */
+  slow_release (FALSE);
+  g_setenv ("MC_TEST_ANSWER_TIMEOUT_MS", "500", TRUE);
+  other = window_remembering ("slow://ok/", &took);
+  CHECK (took < G_TIME_SPAN_SECOND);
+  wait_ms (1200);
+  CHECK (g_strcmp0 (mc_panel_get_location (mc_window_get_panel (other, 0)),
+                    home) == 0);
+  CHECK (panel_says (other, "No answer in 1 seconds"));
+  CHECK (logged (other, "Could not open slow://ok/ (No answer in 1 seconds)"));
+  gtk_widget_destroy (other);
+
+  /* Going there from the panel: the window does not wait either. */
+  {
+    McPanel *p = panel (1);
+    gchar   *was = g_strdup (mc_panel_get_location (p));
+    gint64   start = g_get_monotonic_time ();
+
+    mc_panel_set_location (p, "slow://ok/");
+    CHECK (g_get_monotonic_time () - start < G_TIME_SPAN_SECOND / 2);
+    CHECK (g_strcmp0 (mc_panel_get_location (p), was) == 0);
+    wait_ms (1200);
+    CHECK (g_strcmp0 (mc_panel_get_location (p), was) == 0);
+    CHECK (find_widget (mc_panel_get_widget (p), is_label_containing,
+                        "No answer in 1 seconds") != NULL);
+    g_unsetenv ("MC_TEST_ANSWER_TIMEOUT_MS");
+    slow_release (TRUE);
+    mc_panel_set_location (p, "slow://ok/");          /* and when it answers */
+    for (k = 0; k < 50 && g_strcmp0 (mc_panel_get_location (p), "slow://ok/") != 0; k++)
+      wait_ms (100);
+    CHECK (g_strcmp0 (mc_panel_get_location (p), "slow://ok/") == 0);
+    mc_panel_set_location (p, was);
+    CHECK (g_strcmp0 (mc_panel_get_location (p), was) == 0);
+    g_free (was);
+  }
   wait_ms (200);
   g_free (home);
 }

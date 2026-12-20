@@ -491,11 +491,112 @@ reset_path_entry (McPanel *p)
   g_free (shown);
 }
 
+/* ---- places that may not answer -------------------------------------------- */
+
+/* How long a place on the network gets to answer, a question to the
+ * person (a password, a server's key) not counted. */
+static guint
+answer_timeout_ms (void)
+{
+  const gchar *test = g_getenv ("MC_TEST_ANSWER_TIMEOUT_MS");
+
+  return test != NULL ? (guint) g_ascii_strtoull (test, NULL, 10) : 15000;
+}
+
+/* One wait for a place: its own cancellable, cancelled by the panel going
+ * away or by the clock running out (then `timed_out`). */
 typedef struct {
-  McPanel *panel;
-  gchar   *uri;
-  gboolean noted;     /* opened in the background: a failure is logged */
-} MountRequest;
+  McPanel         *panel;
+  gchar           *uri;
+  gchar           *select_uri;   /* where the cursor lands, as in load() */
+  guint            opening;      /* the panel's count when it started */
+  gboolean         noted;        /* a folder of last time: failures logged */
+  gboolean         mounted;      /* already connected once: no second try */
+  GCancellable    *cancel;
+  GCancellable    *panel_cancel;
+  gulong           chained;
+  guint            timer;
+  gboolean         timed_out;
+  GMountOperation *operation;
+} Wait;
+
+static void
+cancel_other (GCancellable *cancellable, gpointer other)
+{
+  g_cancellable_cancel (other);
+}
+
+static gboolean
+on_wait_timeout (gpointer data)
+{
+  Wait *w = data;
+
+  w->timer = 0;
+  w->timed_out = TRUE;
+  g_cancellable_cancel (w->cancel);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+wait_clock_start (Wait *w)
+{
+  if (w->timer == 0)
+    w->timer = g_timeout_add (answer_timeout_ms (), on_wait_timeout, w);
+}
+
+static void
+wait_clock_stop (Wait *w)
+{
+  if (w->timer != 0)
+    g_source_remove (w->timer);
+  w->timer = 0;
+}
+
+static Wait *
+wait_new (McPanel *p, const gchar *uri, const gchar *select_uri,
+          gboolean noted)
+{
+  Wait *w = g_new0 (Wait, 1);
+
+  w->panel = p;
+  w->uri = g_strdup (uri);
+  w->select_uri = g_strdup (select_uri);
+  w->noted = noted;
+  w->opening = ++p->opening;
+  w->cancel = g_cancellable_new ();
+  w->panel_cancel = g_object_ref (p->cancellable);
+  w->chained = g_cancellable_connect (p->cancellable, G_CALLBACK (cancel_other),
+                                      g_object_ref (w->cancel), g_object_unref);
+  wait_clock_start (w);
+  return w;
+}
+
+static void
+wait_free (gpointer data)
+{
+  Wait *w = data;
+
+  wait_clock_stop (w);
+  if (w->operation != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (w->operation, w);
+      g_object_unref (w->operation);
+    }
+  g_cancellable_disconnect (w->panel_cancel, w->chained);
+  g_object_unref (w->panel_cancel);
+  g_object_unref (w->cancel);
+  g_free (w->uri);
+  g_free (w->select_uri);
+  g_free (w);
+}
+
+/* The panel is gone, or went elsewhere meanwhile: not a word to it. */
+static gboolean
+wait_still_wanted (Wait *w)
+{
+  return !g_cancellable_is_cancelled (w->panel_cancel) &&
+         w->panel->opening == w->opening;
+}
 
 static void
 note_not_opened (McPanel *p, const gchar *uri, const gchar *why)
@@ -512,109 +613,86 @@ note_not_opened (McPanel *p, const gchar *uri, const gchar *why)
 }
 
 static void
+wait_failed (Wait *w, const GError *error)
+{
+  gchar *why = w->timed_out
+      ? g_strdup_printf ("No answer in %u seconds", (answer_timeout_ms () + 999) / 1000)
+      : g_strdup (error != NULL ? error->message : "cannot reach the location");
+
+  set_error (w->panel, why);
+  reset_path_entry (w->panel);
+  if (w->noted)
+    note_not_opened (w->panel, w->uri, why);
+  g_free (why);
+}
+
+static void open_later (Wait *w);
+
+static void
 on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
 {
-  MountRequest *request = user_data;
-  GError       *error = NULL;
+  Wait   *w = user_data;
+  GError *error = NULL;
 
   g_file_mount_enclosing_volume_finish (G_FILE (source), result, &error);
-
-  /* Cancelled means the panel is gone: do not touch it. */
-  if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+  wait_clock_stop (w);
+  if (!wait_still_wanted (w))
+    ;
+  else if (error == NULL ||
+           g_error_matches (error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED))
     {
-      McPanel *p = request->panel;
-      gboolean mounted = error == NULL ||
-          g_error_matches (error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED);
+      Wait *next = wait_new (w->panel, w->uri, w->select_uri, w->noted);
 
-      g_clear_error (&error);
-      if (!mounted || !load (p, request->uri, NULL, NULL, &error))
-        {
-          const gchar *why = error != NULL ? error->message
-                                           : "Cannot reach the location";
-
-          set_error (p, why);
-          reset_path_entry (p);
-          if (request->noted)
-            note_not_opened (p, request->uri, why);
-        }
+      next->mounted = TRUE;
+      open_later (next);
     }
+  else
+    wait_failed (w, error);
   g_clear_error (&error);
-  g_free (request->uri);
-  g_free (request);
+  wait_free (w);
+}
+
+/* A question to the person stops the clock until it is answered. */
+static void
+on_asking (GMountOperation *operation, gpointer data)
+{
+  wait_clock_stop (data);
+}
+
+static void
+on_answered (GMountOperation *operation, GMountOperationResult result,
+             gpointer data)
+{
+  wait_clock_start (data);
 }
 
 /* A network location that is not connected yet: connect, asking for the
  * password if it takes one, then show it. */
 static void
-mount_and_load (McPanel *p, const gchar *uri, gboolean noted)
+mount_later (Wait *w)
 {
-  GtkWidget       *toplevel = gtk_widget_get_toplevel (p->box);
-  GMountOperation *operation = gtk_mount_operation_new (
-      GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL);
-  MountRequest    *request = g_new0 (MountRequest, 1);
-  GFile           *file = g_file_new_for_uri (uri);
+  GtkWidget *toplevel = gtk_widget_get_toplevel (w->panel->box);
+  GFile     *file = g_file_new_for_uri (w->uri);
 
-  request->panel = p;
-  request->uri = g_strdup (uri);
-  request->noted = noted;
-  set_error (p, "Connecting…");
-  g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, operation,
-                                 p->cancellable, on_mounted, request);
+  w->operation = gtk_mount_operation_new (GTK_IS_WINDOW (toplevel)
+                                              ? GTK_WINDOW (toplevel) : NULL);
+  g_signal_connect (w->operation, "ask-password", G_CALLBACK (on_asking), w);
+  g_signal_connect (w->operation, "ask-question", G_CALLBACK (on_asking), w);
+  g_signal_connect (w->operation, "reply", G_CALLBACK (on_answered), w);
+  set_error (w->panel, "Connecting…");
+  g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, w->operation,
+                                 w->cancel, on_mounted, w);
   g_object_unref (file);
-  g_object_unref (operation);
-}
-
-void
-mc_panel_set_location (McPanel *p, const gchar *uri)
-{
-  GError *error = NULL;
-  gchar  *previous = g_strdup (p->uri);
-  gchar  *target = g_strdup (uri);    /* `uri` may be an entry's, freed
-                                       * while loading */
-
-  /* Coming up from a folder, the cursor lands on the folder just left. */
-  if (!load (p, target, previous, NULL, &error))
-    {
-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
-          mc_vfs_for_uri (target) == mc_vfs_gio ())
-        mount_and_load (p, target, FALSE);
-      else
-        {
-          set_error (p, error->message);
-          reset_path_entry (p);
-        }
-      g_error_free (error);
-    }
-  g_free (target);
-  g_free (previous);
-}
-
-/* ---- opening without waiting ----------------------------------------------- */
-
-typedef struct {
-  McPanel *panel;
-  gchar   *uri;
-  guint    opening;
-} OpenRequest;
-
-static void
-open_request_free (gpointer data)
-{
-  OpenRequest *request = data;
-
-  g_free (request->uri);
-  g_free (request);
 }
 
 static void
 open_in_thread (GTask *task, gpointer source, gpointer data,
                 GCancellable *cancellable)
 {
-  OpenRequest *request = data;
-  GError      *error = NULL;
-  GPtrArray   *entries = mc_vfs_for_uri (request->uri)->list (request->uri,
-                                                              cancellable,
-                                                              &error);
+  Wait      *w = data;
+  GError    *error = NULL;
+  GPtrArray *entries = mc_vfs_for_uri (w->uri)->list (w->uri, cancellable,
+                                                      &error);
 
   if (entries == NULL)
     g_task_return_error (task, error);
@@ -625,47 +703,78 @@ open_in_thread (GTask *task, gpointer source, gpointer data,
 static void
 on_opened (GObject *source, GAsyncResult *result, gpointer user_data)
 {
-  GTask       *task = G_TASK (result);
-  OpenRequest *request = g_task_get_task_data (task);
-  McPanel     *p = request->panel;
-  GError      *error = NULL;
-  GPtrArray   *entries = g_task_propagate_pointer (task, &error);
+  GTask     *task = G_TASK (result);
+  Wait      *w = g_task_get_task_data (task);
+  GError    *error = NULL;
+  GPtrArray *entries = g_task_propagate_pointer (task, &error);
 
-  /* The panel is gone, or went elsewhere meanwhile: not a word to it. */
-  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ||
-      p->opening != request->opening)
+  wait_clock_stop (w);
+  if (!wait_still_wanted (w))
+    g_clear_pointer (&entries, g_ptr_array_unref);
+  else if (entries != NULL)
+    show_listing (w->panel, w->uri, entries, w->select_uri, NULL);
+  else if (!w->mounted && !w->timed_out &&
+           g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
+           mc_vfs_for_uri (w->uri) == mc_vfs_gio ())
     {
-      g_clear_pointer (&entries, g_ptr_array_unref);
-      g_clear_error (&error);
-      return;
+      Wait *next = wait_new (w->panel, w->uri, w->select_uri, w->noted);
+
+      mount_later (next);
     }
-  if (entries != NULL)
-    show_listing (p, request->uri, entries, NULL, NULL);
-  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
-           mc_vfs_for_uri (request->uri) == mc_vfs_gio ())
-    mount_and_load (p, request->uri, TRUE);
   else
-    {
-      set_error (p, error->message);
-      note_not_opened (p, request->uri, error->message);
-    }
+    wait_failed (w, error);
   g_clear_error (&error);
+}
+
+/* Lists the place from a worker thread, the panel staying where it is
+ * meanwhile; the Wait goes with the task. */
+static void
+open_later (Wait *w)
+{
+  GTask *task = g_task_new (NULL, w->cancel, on_opened, NULL);
+
+  set_error (w->panel, "Connecting…");
+  g_task_set_task_data (task, w, wait_free);
+  /* Cancelled (the clock ran out, the panel went), the answer is given at
+   * once: the thread may stay stuck in a mount that never answers. */
+  g_task_set_return_on_cancel (task, TRUE);
+  g_task_run_in_thread (task, open_in_thread);
+  g_object_unref (task);
 }
 
 void
 mc_panel_open_in_background (McPanel *p, const gchar *uri)
 {
-  OpenRequest *request = g_new0 (OpenRequest, 1);
-  GTask       *task;
+  open_later (wait_new (p, uri, NULL, TRUE));
+}
 
-  request->panel = p;
-  request->uri = g_strdup (uri);
-  request->opening = ++p->opening;
-  set_error (p, "Connecting…");
-  task = g_task_new (NULL, p->cancellable, on_opened, NULL);
-  g_task_set_task_data (task, request, open_request_free);
-  g_task_run_in_thread (task, open_in_thread);
-  g_object_unref (task);
+void
+mc_panel_set_location (McPanel *p, const gchar *uri)
+{
+  GError *error = NULL;
+  gchar  *previous = g_strdup (p->uri);
+  gchar  *target = g_strdup (uri);    /* `uri` may be an entry's, freed
+                                       * while loading */
+
+  /* A place on the network is never waited for: the window stays alive,
+   * and gives up after a while. */
+  if (mc_panel_location_may_wait (target))
+    open_later (wait_new (p, target, previous, FALSE));
+  /* Coming up from a folder, the cursor lands on the folder just left. */
+  else if (!load (p, target, previous, NULL, &error))
+    {
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
+          mc_vfs_for_uri (target) == mc_vfs_gio ())
+        mount_later (wait_new (p, target, previous, FALSE));
+      else
+        {
+          set_error (p, error->message);
+          reset_path_entry (p);
+        }
+      g_error_free (error);
+    }
+  g_free (target);
+  g_free (previous);
 }
 
 /* GLib 2.84 renamed the mount entries; Debian 13 has it, older ones not. */
@@ -692,6 +801,10 @@ mc_panel_location_may_wait (const gchar *uri)
   gsize     best = 0;
   gboolean  slow = FALSE;
 
+  /* Archives and the wastebasket are on this disk. */
+  if (g_str_has_prefix (uri, "archive://") || g_str_has_prefix (uri, "trash://") ||
+      g_str_has_prefix (uri, "recent://"))
+    return FALSE;
   if (!g_str_has_prefix (uri, "file://"))
     return TRUE;
   path = g_filename_from_uri (uri, NULL, NULL);

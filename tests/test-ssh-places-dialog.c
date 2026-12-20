@@ -24,6 +24,38 @@ find (GtkWidget *widget, const gchar *name)
 }
 
 static GtkWidget *
+dialog_or_null (void)
+{
+  GList *windows = gtk_window_list_toplevels ();
+  GtkWidget *found = NULL;
+
+  for (GList *l = windows; l != NULL && found == NULL; l = l->next)
+    found = find (l->data, "ssh-places");
+  g_list_free (windows);
+  return found;
+}
+
+/* Connected: the dialog closes by itself. */
+static void
+wait_closed (void)
+{
+  for (gint i = 0; i < 300 && dialog_or_null () != NULL; i++)
+    {
+      while (g_main_context_iteration (NULL, FALSE))
+        ;
+      g_usleep (10000);
+    }
+  g_assert_null (dialog_or_null ());
+}
+
+static const gchar *
+button_label (GtkWidget *d, gint response)
+{
+  return gtk_button_get_label (GTK_BUTTON (gtk_dialog_get_widget_for_response (
+      GTK_DIALOG (d), response)));
+}
+
+static GtkWidget *
 dialog (void)
 {
   GList *windows = gtk_window_list_toplevels ();
@@ -121,8 +153,9 @@ main (int argc, char **argv)
   g_assert_cmpstr (gtk_entry_get_text (GTK_ENTRY (find (d, "ssh-host"))), ==, "test.invalid");
   g_assert_cmpstr (gtk_entry_get_text (GTK_ENTRY (find (d, "ssh-folder"))), ==, "/remote folder");
   g_assert_cmpint (gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (find (d, "ssh-port"))), ==, 2222);
+  g_assert_cmpstr (button_label (d, 3), ==, "_Connect");
   gtk_dialog_response (GTK_DIALOG (d), 3); /* Connect. */
-  wait_status (d, "Connected.");
+  wait_closed ();
   path = g_build_filename (g_getenv ("XDG_RUNTIME_DIR"), "manzolo-commander", "ssh", "Test server", NULL);
   uri = g_filename_to_uri (path, NULL, NULL);
   McPanel *left = mc_window_get_panel (window, 0);
@@ -130,8 +163,24 @@ main (int argc, char **argv)
   g_assert_cmpstr (mc_panel_get_location (left), ==, uri);
   g_assert_cmpuint (mc_panel_get_n_entries (left), ==, 1);
   mc_panel_set_location (right, uri);
+
+  /* Again, already connected: Open, and it only shows it. */
+  mc_panel_go_up (left);
+  g_action_group_activate_action (G_ACTION_GROUP (window), "plugin-action",
+                                  g_variant_new_string ("ssh-places.connect"));
+  d = dialog ();
+  g_assert_cmpstr (button_label (d, 3), ==, "_Open");
+  wait_status (d, "Already connected: Open shows it.");
+  gtk_dialog_response (GTK_DIALOG (d), 3);
+  wait_closed ();
+  g_assert_cmpstr (mc_panel_get_location (left), ==, uri);
+
+  g_action_group_activate_action (G_ACTION_GROUP (window), "plugin-action",
+                                  g_variant_new_string ("ssh-places.connect"));
+  d = dialog ();
   gtk_dialog_response (GTK_DIALOG (d), 4); /* Disconnect both panels. */
   wait_status (d, "Disconnected.");
+  g_assert_cmpstr (button_label (d, 3), ==, "_Connect");
   gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
   g_assert_cmpstr (mc_panel_get_location (left), ==, home);
   g_assert_cmpstr (mc_panel_get_location (right), ==, home);

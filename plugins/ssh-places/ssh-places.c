@@ -17,13 +17,98 @@ typedef struct {
   SshPlace *pending;
   gchar *uri;
   gboolean busy, closed, unmounting, held;
+  guint timer;          /* the clock of a GVfs connection */
+  gboolean timed_out;
 } PlacesDialog;
+
+/* How long a server gets to answer, a question to the person (a password,
+ * its key) not counted. As in the panels. */
+static guint
+answer_timeout_ms (void)
+{
+  const gchar *test = g_getenv ("MC_TEST_ANSWER_TIMEOUT_MS");
+
+  return test != NULL ? (guint) g_ascii_strtoull (test, NULL, 10) : 15000;
+}
+
+static gboolean
+on_timeout (gpointer data)
+{
+  PlacesDialog *d = data;
+
+  d->timer = 0;
+  d->timed_out = TRUE;
+  if (d->cancel != NULL)
+    g_cancellable_cancel (d->cancel);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+clock_start (PlacesDialog *d)
+{
+  if (d->timer == 0)
+    d->timer = g_timeout_add (answer_timeout_ms (), on_timeout, d);
+}
+
+static void
+clock_stop (PlacesDialog *d)
+{
+  if (d->timer != 0)
+    g_source_remove (d->timer);
+  d->timer = 0;
+}
+
+/* The GVfs connection already there for this place, if any: its host,
+ * user and port the same. Read from the volume monitor, without asking
+ * the server anything. */
+static GMount *
+gvfs_mount_for (const SshPlace *p)
+{
+  GVolumeMonitor *monitor = g_volume_monitor_get ();
+  GList          *mounts = g_volume_monitor_get_mounts (monitor);
+  GMount         *found = NULL;
+
+  for (GList *l = mounts; l != NULL && found == NULL; l = l->next)
+    {
+      GFile *root = g_mount_get_root (l->data);
+      gchar *uri = g_file_get_uri (root);
+      GUri  *parsed = g_uri_parse (uri, G_URI_FLAGS_NONE, NULL);
+
+      if (parsed != NULL && g_strcmp0 (g_uri_get_scheme (parsed), "sftp") == 0 &&
+          g_ascii_strcasecmp (g_uri_get_host (parsed), p->host) == 0 &&
+          g_strcmp0 (g_uri_get_user (parsed), p->user) == 0 &&
+          (g_uri_get_port (parsed) == -1 ? 22 : (guint) g_uri_get_port (parsed)) == p->port)
+        found = g_object_ref (l->data);
+      if (parsed != NULL)
+        g_uri_unref (parsed);
+      g_free (uri);
+      g_object_unref (root);
+    }
+  g_list_free_full (mounts, g_object_unref);
+  g_object_unref (monitor);
+  return found;
+}
+
+static gboolean
+place_connected (const SshPlace *p)
+{
+  GMount  *mount;
+  gboolean found;
+
+  if (ssh_place_is_mounted (p))
+    return TRUE;
+  mount = gvfs_mount_for (p);
+  found = mount != NULL;
+  g_clear_object (&mount);
+  return found;
+}
 
 static void
 free_dialog (gpointer data)
 {
   PlacesDialog *d = data;
 
+  clock_stop (d);
   g_ptr_array_unref (d->places);
   g_free (d->path);
   g_free (d->uri);
@@ -57,6 +142,22 @@ read_fields (PlacesDialog *d)
   return p;
 }
 
+/* Already connected: Connect only opens it, and says so. */
+static void
+connect_label (PlacesDialog *d, gboolean connected)
+{
+  gtk_button_set_label (GTK_BUTTON (gtk_dialog_get_widget_for_response (
+      GTK_DIALOG (d->dialog), CONNECT)), connected ? "_Open" : "_Connect");
+}
+
+static void
+show_connected (PlacesDialog *d, gboolean connected)
+{
+  connect_label (d, connected);
+  gtk_label_set_text (GTK_LABEL (d->problem),
+                      connected ? "Already connected: Open shows it." : "");
+}
+
 static void
 selected (GtkComboBox *combo, gpointer data)
 {
@@ -72,6 +173,7 @@ selected (GtkComboBox *combo, gpointer data)
   gtk_entry_set_text (GTK_ENTRY (d->folder), p->folder);
   gtk_spin_button_set_value (GTK_SPIN_BUTTON (d->port), p->port);
   gtk_dialog_set_response_sensitive (GTK_DIALOG (d->dialog), REMOVE, index >= 0);
+  show_connected (d, index >= 0 && place_connected (p));
 }
 
 static void
@@ -144,11 +246,25 @@ set_busy (PlacesDialog *d, gboolean busy)
 static void
 finished (PlacesDialog *d, GError *error)
 {
+  gboolean connected = error == NULL && !d->unmounting;
+
+  if (d->timed_out && error != NULL && d->pending != NULL)
+    {
+      gchar *text = g_strdup_printf ("%s did not answer in %u seconds.",
+                                     d->pending->host,
+                                     (answer_timeout_ms () + 999) / 1000);
+
+      g_clear_error (&error);
+      g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, text);
+      g_free (text);
+    }
   if (!d->closed)
     {
       set_busy (d, FALSE);
       gtk_label_set_text (GTK_LABEL (d->problem), error != NULL ? error->message :
           d->unmounting ? "Disconnected." : "Connected.");
+      if (error == NULL && d->unmounting)
+        connect_label (d, FALSE);
       if (error == NULL && !d->unmounting)
         host->open_location (d->parent, d->uri);
     }
@@ -157,11 +273,15 @@ finished (PlacesDialog *d, GError *error)
   d->pending = NULL;
   g_clear_pointer (&d->uri, g_free);
   g_clear_object (&d->cancel);
+  clock_stop (d);
   if (d->held)
     {
       d->held = FALSE;
       g_application_release (g_application_get_default ());
     }
+  /* Connected: the panel is there, the dialog has nothing more to do. */
+  if (connected && !d->closed)
+    gtk_widget_destroy (d->dialog);
 }
 
 static void
@@ -234,6 +354,9 @@ mount_operation (PlacesDialog *d)
   GMountOperation *op = gtk_mount_operation_new (GTK_WINDOW (d->dialog));
 
   g_signal_connect (op, "ask-password", G_CALLBACK (ask_password), NULL);
+  g_signal_connect_swapped (op, "ask-password", G_CALLBACK (clock_stop), d);
+  g_signal_connect_swapped (op, "ask-question", G_CALLBACK (clock_stop), d);
+  g_signal_connect_swapped (op, "reply", G_CALLBACK (clock_start), d);
   g_signal_connect (op, "notify::password-save", G_CALLBACK (never_save), NULL);
   return op;
 }
@@ -320,6 +443,25 @@ connect_place (PlacesDialog *d, gboolean unmounting)
 
   if (!ssh_place_validate (p, &error))
     goto failed;
+  /* Already connected: just show it. */
+  if (!unmounting && place_connected (p))
+    {
+      gchar *uri = ssh_place_is_mounted (p) ? NULL : ssh_place_uri (p);
+
+      if (uri == NULL)
+        {
+          gchar *path = ssh_place_mountpoint (p, NULL);
+
+          uri = path != NULL ? g_filename_to_uri (path, NULL, NULL) : NULL;
+          g_free (path);
+        }
+      if (uri != NULL)
+        host->open_location (d->parent, uri);
+      g_free (uri);
+      ssh_place_free (p);
+      gtk_widget_destroy (d->dialog);
+      return;
+    }
   /* Existing sshfs mounts can still be removed after GVfs is installed. */
   if (unmounting && ssh_place_is_mounted (p))
     backend = SSH_BACKEND_SSHFS;
@@ -367,6 +509,8 @@ connect_place (PlacesDialog *d, gboolean unmounting)
         {
           GMountOperation *op = mount_operation (d);
 
+          d->timed_out = FALSE;
+          clock_start (d);
           g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, op, d->cancel, mounted, d);
           g_object_unref (op);
         }

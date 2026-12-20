@@ -5,7 +5,7 @@ written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
 
-This is version 0.10.1: the two panels, the file operations and the plugin
+This is version 0.10.2: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -108,10 +108,12 @@ deleted, renamed or compressed, and what failed.
   scrolls sideways with the wheel, or with the ‹ › arrows at its sides that
   show when there is more on that side, and *View › Bookmarks Bar* and *Disks Bar* hide them; the
   disks follow the bookmarks, with no gap when those are hidden
-- The folders of last time come back; one that may wait on the network
-  (sftp, smb, an sshfs or NFS mount) is opened in the background, the
-  panel starting at home and saying *Connecting…*, so a server that is off
-  never keeps the window from opening. A folder that cannot be opened,
+- A folder that may wait on the network (sftp, smb, an sshfs or NFS mount)
+  is opened in the background, at start or from the panel: the panel stays
+  where it is saying *Connecting…*, and gives up after 15 seconds without
+  an answer (a password or a server's key being asked does not count), so
+  a server that is off never freezes the window. The folders of last time
+  come back the same way. A folder that cannot be opened,
   remote or local, leaves the panel at home and a line in the activity log
 - *View › Columns*, or a right click on the headers: Size, Modified and
   Permissions shown or not, in both panels, remembered
@@ -179,7 +181,9 @@ deleted, renamed or compressed, and what failed.
   (or under `$XDG_CONFIG_HOME`), without passwords. It uses GVfs SFTP when
   available and falls back to `sshfs`, mounted under
   `$XDG_RUNTIME_DIR/manzolo-commander/ssh/<name>`. Disconnect moves both panels
-  out before unmounting. Keys and the SSH agent are tried first; GVfs or an
+  out before unmounting. Once connected the dialog closes; a connection
+  already open shows *Open* instead of *Connect*, which only shows it.
+  Keys and the SSH agent are tried first; GVfs or an
   SSH askpass helper handles any password. For sshfs password prompts, install
   an askpass helper and set `SSH_ASKPASS` to its executable, or provide
   `ssh-askpass` in `PATH`. Connections stay mounted when the dialog or app closes;

@@ -13,16 +13,27 @@ trap 'kill "$server" 2>/dev/null || true; rm -rf "$root"' EXIT
 sleep 1
 kill -0 "$server" 2>/dev/null || { cat "$root/broadway.log"; echo "Broadway cannot start: skipped"; exit 77; }
 mkdir -p "$root/bin" "$root/config" "$root/home"
+# The fakes keep a mount table of their own (MC_TEST_MOUNTS), as the
+# kernel would: one line while "mounted".
 cat >"$root/bin/sshfs" <<'SCRIPT'
 #!/bin/sh
 if [ -f "$XDG_RUNTIME_DIR/ssh-slow" ]; then exec /bin/sleep 30; fi
-for arg do last=$arg; done
+fsname=
+for arg do
+  case $arg in fsname=*) fsname=${arg#fsname=};; esac
+  last=$arg
+done
 printf 'remote contents\n' > "$last/remote.txt"
+escaped=$(printf '%s' "$last" | /bin/sed 's/ /\\040/g')
+printf '%s %s fuse.sshfs rw 0 0\n' "$fsname" "$escaped" >> "$MC_TEST_MOUNTS"
 SCRIPT
 cat >"$root/bin/fusermount3" <<'SCRIPT'
 #!/bin/sh
 for arg do last=$arg; done
 /bin/rm "$last/remote.txt"
+escaped=$(printf '%s' "$last" | /bin/sed 's/ /\\040/g')
+/bin/grep -vF " $escaped " "$MC_TEST_MOUNTS" > "$MC_TEST_MOUNTS.new" || true
+/bin/mv "$MC_TEST_MOUNTS.new" "$MC_TEST_MOUNTS"
 SCRIPT
 chmod +x "$root/bin/sshfs" "$root/bin/fusermount3"
 # The PATH holds only the fakes; the image loaders of newer GdkPixbuf
@@ -31,5 +42,7 @@ if command -v bwrap >/dev/null 2>&1; then
   ln -s "$(command -v bwrap)" "$root/bin/bwrap"
 fi
 HOME="$root/home" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" \
+: > "$root/mounts"
+MC_TEST_MOUNTS="$root/mounts" MC_TEST_ANSWER_TIMEOUT_MS=1000 \
 XDG_RUNTIME_DIR="$root/runtime" PATH="$root/bin" GIO_USE_VFS=local \
 LC_ALL=C GDK_BACKEND=broadway BROADWAY_DISPLAY=$display G_DEBUG=fatal-criticals "$1"

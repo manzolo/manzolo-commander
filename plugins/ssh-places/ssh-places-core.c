@@ -337,7 +337,9 @@ run (const gchar *const *argv, const gchar *helper, GCancellable *cancel,
 static gboolean
 mounted_here (const gchar *path, const gchar *remote, GError **error)
 {
-  FILE *table = setmntent ("/proc/self/mounts", "r");
+  /* The tests give a table of their own, written by a fake sshfs. */
+  const gchar *test = g_getenv ("MC_TEST_MOUNTS");
+  FILE *table = setmntent (test != NULL ? test : "/proc/self/mounts", "r");
   struct mntent entry;
   gchar buffer[16384];
   gboolean found = FALSE;
