@@ -31,6 +31,9 @@ typedef struct {
    * panel's folder or the folder they were dropped on. */
   void (*dropped) (McPanel *panel, const gchar *const *uris,
                    const gchar *dest_uri, gboolean move, gpointer user_data);
+  /* Something worth keeping in the activity log: a folder opened in the
+   * background (mc_panel_open_in_background) that could not be. */
+  void (*note) (McPanel *panel, const gchar *message, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 
@@ -82,6 +85,15 @@ gboolean mc_panel_can_go_back    (McPanel *panel);
 gboolean mc_panel_can_go_forward (McPanel *panel);
 
 void mc_panel_set_show_hidden (McPanel *panel, gboolean show);
+
+/* Opens `uri` from a worker thread, the panel staying where it is and
+ * saying "Connecting…" meanwhile: for a place that may not answer. If the
+ * panel goes elsewhere first, the answer is ignored. */
+void mc_panel_open_in_background (McPanel *panel, const gchar *uri);
+
+/* TRUE when reading `uri` may wait on the network (another protocol, or a
+ * network or FUSE file system); decided without touching it. */
+gboolean mc_panel_location_may_wait (const gchar *uri);
 
 /* Which columns besides the name are shown. */
 void mc_panel_set_columns (McPanel *panel, gboolean size, gboolean date,

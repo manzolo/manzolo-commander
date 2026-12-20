@@ -71,6 +71,9 @@ static const gchar STYLE[] =
     ".mc-bookmarks button:active {"
     "  background-color: alpha(@theme_selected_bg_color, 0.28); }"
     "#drive-bar button { background-color: alpha(@theme_selected_bg_color, 0.09); }"
+    ".mc-bar-arrow { min-width: 18px; min-height: 18px; padding: 0 1px;"
+    "  border-radius: 9px; opacity: 0.7; }"
+    ".mc-bar-arrow:hover { opacity: 1; }"
     /* the function keys: flat keys */
     ".mc-keybar { padding: 5px 4px 7px; }"
     ".mc-keybar button { padding: 5px 6px; margin: 0 3px; border-radius: 7px;"

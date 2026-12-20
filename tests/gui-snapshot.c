@@ -17,6 +17,7 @@
 #include "preview.h"
 #include "settings.h"
 #include "window.h"
+#include "vfs.h"
 #include "operations.h"
 #include "drives.h"
 #include "fake-drives.h"
@@ -1402,6 +1403,187 @@ send_window_focus (gboolean in)
   send_focus (window (), in);
 }
 
+/* A place that answers only when told to: a server that is off, or slow.
+ * slow://ok/ lists one file, slow://down/ fails. */
+static GMutex   slow_lock;
+static GCond    slow_cond;
+static gboolean slow_released;
+
+static gboolean
+slow_handles (const gchar *uri)
+{
+  return g_str_has_prefix (uri, "slow://");
+}
+
+static GPtrArray *
+slow_list (const gchar *uri, GCancellable *cancellable, GError **error)
+{
+  GPtrArray *entries;
+  McEntry   *entry;
+  gint64     until = g_get_monotonic_time () + 20 * G_TIME_SPAN_SECOND;
+
+  g_mutex_lock (&slow_lock);
+  while (!slow_released && g_get_monotonic_time () < until)
+    g_cond_wait_until (&slow_cond, &slow_lock, until);
+  g_mutex_unlock (&slow_lock);
+  if (g_str_has_prefix (uri, "slow://down"))
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_HOST_NOT_FOUND,
+                           "No route to host");
+      return NULL;
+    }
+  entries = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  entry = g_new0 (McEntry, 1);
+  entry->name = g_strdup ("remote.txt");
+  entry->uri = g_strconcat (uri, "remote.txt", NULL);
+  entry->size = 6;
+  g_ptr_array_add (entries, entry);
+  return entries;
+}
+
+static McEntry *
+slow_stat (const gchar *uri, GCancellable *cancellable, GError **error)
+{
+  McEntry *entry = g_new0 (McEntry, 1);
+
+  entry->name = g_strdup ("place");
+  entry->uri = g_strdup (uri);
+  entry->is_dir = TRUE;
+  return entry;
+}
+
+static gchar *
+slow_parent (const gchar *uri)
+{
+  return NULL;
+}
+
+static gchar *
+slow_child (const gchar *uri, const gchar *name)
+{
+  return g_strconcat (uri, name, NULL);
+}
+
+static gchar *
+slow_display_name (const gchar *uri)
+{
+  return g_strdup (uri);
+}
+
+static const McVfs slow_vfs = {
+  .id = "slow", .description = "a place that answers when told",
+  .handles = slow_handles, .list = slow_list, .stat = slow_stat,
+  .get_parent = slow_parent, .get_child = slow_child,
+  .display_name = slow_display_name,
+};
+
+static void
+slow_release (gboolean release)
+{
+  g_mutex_lock (&slow_lock);
+  slow_released = release;
+  g_cond_broadcast (&slow_cond);
+  g_mutex_unlock (&slow_lock);
+}
+
+/* A new window whose left panel had, last time, a place that answers late
+ * or never. Destroyed by the caller. */
+static GtkWidget *
+window_remembering (const gchar *uri, gint64 *took)
+{
+  Settings  *s = settings_get ();
+  gchar     *saved = s->left;
+  GtkWidget *other;
+  gint64     start = g_get_monotonic_time ();
+
+  s->left = g_strdup (uri);
+  other = mc_window_new (app);
+  *took = g_get_monotonic_time () - start;
+  g_free (s->left);
+  s->left = saved;
+  return other;
+}
+
+static gboolean
+logged (GtkWidget *win, const gchar *text)
+{
+  gchar   *all = text_in_widget (find_widget (win, is_named, "activity-log"));
+  gboolean found = all != NULL && strstr (all, text) != NULL;
+
+  g_free (all);
+  return found;
+}
+
+static gboolean
+panel_says (GtkWidget *win, const gchar *text)
+{
+  return find_widget (mc_panel_get_widget (mc_window_get_panel (win, 0)),
+                      is_label_containing, text) != NULL;
+}
+
+/* The folder of last time does not answer: the window opens at once, at
+ * home, and goes there if it answers; if not, it says so and stays. */
+static void
+test_place_not_answering (void)
+{
+  gchar     *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+  GtkWidget *other;
+  gint64     took;
+  gint       k;
+
+  mc_vfs_register (&slow_vfs);
+  CHECK (mc_panel_location_may_wait ("slow://ok/"));
+  CHECK (mc_panel_location_may_wait ("sftp://host/"));
+  CHECK (!mc_panel_location_may_wait (home));
+
+  /* It answers, late. */
+  slow_release (FALSE);
+  other = window_remembering ("slow://ok/", &took);
+  CHECK (took < G_TIME_SPAN_SECOND);
+  CHECK (g_strcmp0 (mc_panel_get_location (mc_window_get_panel (other, 0)),
+                    home) == 0);
+  CHECK (panel_says (other, "Connecting"));
+  slow_release (TRUE);
+  for (k = 0; k < 50 && g_strcmp0 (mc_panel_get_location (
+                            mc_window_get_panel (other, 0)), "slow://ok/") != 0; k++)
+    wait_ms (100);
+  CHECK (g_strcmp0 (mc_panel_get_location (mc_window_get_panel (other, 0)),
+                    "slow://ok/") == 0);
+  CHECK (!panel_says (other, "Connecting"));
+  CHECK (!logged (other, "Could not open"));
+  gtk_widget_destroy (other);
+
+  /* It does not answer at all: home, and why, also in the log. */
+  other = window_remembering ("slow://down/", &took);
+  wait_ms (500);
+  CHECK (g_strcmp0 (mc_panel_get_location (mc_window_get_panel (other, 0)),
+                    home) == 0);
+  CHECK (panel_says (other, "No route to host"));
+  CHECK (logged (other, "Could not open slow://down/ (No route to host): the "
+                        "panel shows "));
+  gtk_widget_destroy (other);
+
+  /* A local folder that is gone: home at once, and the same word. */
+  other = window_remembering ("file:///nonexistent-mc-folder/gone", &took);
+  CHECK (g_strcmp0 (mc_panel_get_location (mc_window_get_panel (other, 0)),
+                    home) == 0);
+  CHECK (logged (other, "Could not open file:///nonexistent-mc-folder/gone"));
+  gtk_widget_destroy (other);
+
+  /* Gone elsewhere before the answer: the late answer changes nothing. */
+  slow_release (FALSE);
+  other = window_remembering ("slow://ok/", &took);
+  mc_panel_go_up (mc_window_get_panel (other, 0));
+  slow_release (TRUE);
+  wait_ms (800);
+  CHECK (g_strcmp0 (mc_panel_get_location (mc_window_get_panel (other, 0)),
+                    "slow://ok/") != 0);
+  CHECK (!panel_says (other, "Connecting"));
+  gtk_widget_destroy (other);
+  wait_ms (200);
+  g_free (home);
+}
+
 /* Properties, or any other window of the program, and back: that is not
  * coming back from another program, the panels are not read again. From
  * elsewhere they are, also when the other window closed meanwhile. */
@@ -1868,6 +2050,7 @@ test_folder_tools (void)
                       "plain.txt"));
 
   test_focus_inside ();
+  test_place_not_answering ();
 
   /* A long folder: where it was scrolled to stays. */
   {
@@ -2848,19 +3031,19 @@ test_bars (void)
   GtkAdjustment *h;
   GdkEvent      *event;
 
-  CHECK (shown ("bookmark-scroller") && shown ("drive-scroller"));
+  CHECK (shown ("bookmark-strip") && shown ("drive-strip"));
   g_action_group_change_action_state (app, "bookmark-bar",
                                       g_variant_new_boolean (FALSE));
-  CHECK (!shown ("bookmark-scroller") && shown ("drive-scroller"));
+  CHECK (!shown ("bookmark-strip") && shown ("drive-strip"));
   CHECK (!settings_get ()->bookmark_bar);
   g_action_group_change_action_state (app, "drive-bar",
                                       g_variant_new_boolean (FALSE));
-  CHECK (!shown ("drive-scroller") && !shown ("bars"));
+  CHECK (!shown ("drive-strip") && !shown ("bars"));
   g_action_group_change_action_state (app, "bookmark-bar",
                                       g_variant_new_boolean (TRUE));
   g_action_group_change_action_state (app, "drive-bar",
                                       g_variant_new_boolean (TRUE));
-  CHECK (shown ("bookmark-scroller") && shown ("drive-scroller") && shown ("bars"));
+  CHECK (shown ("bookmark-strip") && shown ("drive-strip") && shown ("bars"));
 
   /* No gap: without the bookmarks the disks start at the left. */
   g_action_group_change_action_state (app, "bookmark-bar",
@@ -2871,7 +3054,7 @@ test_bars (void)
 
     gtk_widget_get_allocation (find_widget (window (), is_named, "bars"), &bars);
     gtk_widget_get_allocation (find_widget (window (), is_named,
-                                            "drive-scroller"), &drives);
+                                            "drive-strip"), &drives);
     CHECK (drives.x - bars.x < 20);
   }
   g_action_group_change_action_state (app, "bookmark-bar",
@@ -2903,6 +3086,38 @@ test_bars (void)
                                           g_variant_new_boolean (TRUE));
     CHECK (mc_panel_column_shown (panel (1), "Permissions"));
   }
+
+  /* A bar that does not fit: an arrow on the side with more to see,
+   * none on the other; a click goes that way. */
+  if (scroller != NULL)
+    {
+      GtkAdjustment *bh = gtk_scrolled_window_get_hadjustment (
+          GTK_SCROLLED_WINDOW (scroller));
+      GtkWidget     *left = find_widget (window (), is_named, "bookmark-left");
+      GtkWidget     *right = find_widget (window (), is_named, "bookmark-right");
+
+      CHECK (left != NULL && right != NULL);
+      gtk_scrolled_window_set_max_content_width (GTK_SCROLLED_WINDOW (scroller), 70);
+      wait_ms (300);
+      CHECK (!gtk_widget_get_visible (left) && gtk_widget_get_visible (right));
+      CHECK (!gtk_widget_get_visible (find_widget (window (), is_named,
+                                                   "drive-left")));
+      take_snapshot ("24-bar-arrows.png");
+      gtk_button_clicked (GTK_BUTTON (right));
+      wait_ms (300);
+      CHECK (gtk_adjustment_get_value (bh) > 0);
+      CHECK (gtk_widget_get_visible (left));
+      gtk_adjustment_set_value (bh, gtk_adjustment_get_upper (bh));
+      wait_ms (300);
+      CHECK (gtk_widget_get_visible (left) && !gtk_widget_get_visible (right));
+      gtk_button_clicked (GTK_BUTTON (left));
+      wait_ms (300);
+      CHECK (gtk_widget_get_visible (right));
+      gtk_adjustment_set_value (bh, 0);
+      gtk_scrolled_window_set_max_content_width (GTK_SCROLLED_WINDOW (scroller), -1);
+      wait_ms (300);
+      CHECK (!gtk_widget_get_visible (left) && !gtk_widget_get_visible (right));
+    }
 
   /* the wheel, down: the bar goes right */
   CHECK (scroller != NULL);

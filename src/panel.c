@@ -9,6 +9,8 @@
 #include "panel.h"
 
 #include <gdk/gdkkeysyms.h>
+#include <gio/gunixmounts.h>
+#include <string.h>
 
 enum {
   COL_ICON,
@@ -31,6 +33,9 @@ struct _McPanel {
   GtkListStore      *store;
   GtkTreeViewColumn *sort_columns[3];   /* indexed by McSortColumn */
   GtkTreeViewColumn *columns[3];        /* size, date, rights: may be hidden */
+  guint              opening;           /* changes whenever a folder is shown:
+                                         * a late answer for another one is
+                                         * then ignored */
 
   gchar        *uri;            /* the folder shown, NULL before the first */
   GPtrArray    *entries;        /* McEntry*, everything in the folder */
@@ -413,16 +418,17 @@ forget_folder_sizes (McPanel *p)
 
 static void watch (McPanel *p);
 
-static gboolean
-load (McPanel *p, const gchar *uri, const gchar *select_uri,
-      const gchar *select_name, GError **error)
+/* Shows `entries`, the listing of `uri`, which the panel now owns. */
+static void
+show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
+              const gchar *select_uri, const gchar *select_name)
 {
   const McVfs *vfs = mc_vfs_for_uri (uri);
-  GPtrArray   *entries = vfs->list (uri, NULL, error);
   gchar       *shown;
 
-  if (entries == NULL)
-    return FALSE;
+  /* Wherever the panel goes, a folder still being opened in the
+   * background no longer matters. */
+  p->opening++;
 
   /* Another folder: the one left is a step back, and the way forward is
    * forgotten, unless this is Back or Forward itself. */
@@ -459,6 +465,17 @@ load (McPanel *p, const gchar *uri, const gchar *select_uri,
   g_free (shown);
 
   fill (p, select_uri, select_name);
+}
+
+static gboolean
+load (McPanel *p, const gchar *uri, const gchar *select_uri,
+      const gchar *select_name, GError **error)
+{
+  GPtrArray *entries = mc_vfs_for_uri (uri)->list (uri, NULL, error);
+
+  if (entries == NULL)
+    return FALSE;
+  show_listing (p, uri, entries, select_uri, select_name);
   return TRUE;
 }
 
@@ -477,7 +494,22 @@ reset_path_entry (McPanel *p)
 typedef struct {
   McPanel *panel;
   gchar   *uri;
+  gboolean noted;     /* opened in the background: a failure is logged */
 } MountRequest;
+
+static void
+note_not_opened (McPanel *p, const gchar *uri, const gchar *why)
+{
+  gchar *shown = mc_vfs_for_uri (uri)->display_name (uri);
+  gchar *text = g_strdup_printf ("Could not open %s (%s): the panel shows %s "
+                                 "instead", shown, why,
+                                 p->uri != NULL ? p->uri : "nothing");
+
+  if (p->callbacks.note != NULL)
+    p->callbacks.note (p, text, p->callbacks.user_data);
+  g_free (text);
+  g_free (shown);
+}
 
 static void
 on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
@@ -497,9 +529,13 @@ on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
       g_clear_error (&error);
       if (!mounted || !load (p, request->uri, NULL, NULL, &error))
         {
-          set_error (p, error != NULL ? error->message
-                                      : "Cannot reach the location");
+          const gchar *why = error != NULL ? error->message
+                                           : "Cannot reach the location";
+
+          set_error (p, why);
           reset_path_entry (p);
+          if (request->noted)
+            note_not_opened (p, request->uri, why);
         }
     }
   g_clear_error (&error);
@@ -510,7 +546,7 @@ on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
 /* A network location that is not connected yet: connect, asking for the
  * password if it takes one, then show it. */
 static void
-mount_and_load (McPanel *p, const gchar *uri)
+mount_and_load (McPanel *p, const gchar *uri, gboolean noted)
 {
   GtkWidget       *toplevel = gtk_widget_get_toplevel (p->box);
   GMountOperation *operation = gtk_mount_operation_new (
@@ -520,6 +556,7 @@ mount_and_load (McPanel *p, const gchar *uri)
 
   request->panel = p;
   request->uri = g_strdup (uri);
+  request->noted = noted;
   set_error (p, "Connecting…");
   g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, operation,
                                  p->cancellable, on_mounted, request);
@@ -540,7 +577,7 @@ mc_panel_set_location (McPanel *p, const gchar *uri)
     {
       if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
           mc_vfs_for_uri (target) == mc_vfs_gio ())
-        mount_and_load (p, target);
+        mount_and_load (p, target, FALSE);
       else
         {
           set_error (p, error->message);
@@ -550,6 +587,134 @@ mc_panel_set_location (McPanel *p, const gchar *uri)
     }
   g_free (target);
   g_free (previous);
+}
+
+/* ---- opening without waiting ----------------------------------------------- */
+
+typedef struct {
+  McPanel *panel;
+  gchar   *uri;
+  guint    opening;
+} OpenRequest;
+
+static void
+open_request_free (gpointer data)
+{
+  OpenRequest *request = data;
+
+  g_free (request->uri);
+  g_free (request);
+}
+
+static void
+open_in_thread (GTask *task, gpointer source, gpointer data,
+                GCancellable *cancellable)
+{
+  OpenRequest *request = data;
+  GError      *error = NULL;
+  GPtrArray   *entries = mc_vfs_for_uri (request->uri)->list (request->uri,
+                                                              cancellable,
+                                                              &error);
+
+  if (entries == NULL)
+    g_task_return_error (task, error);
+  else
+    g_task_return_pointer (task, entries, (GDestroyNotify) g_ptr_array_unref);
+}
+
+static void
+on_opened (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  GTask       *task = G_TASK (result);
+  OpenRequest *request = g_task_get_task_data (task);
+  McPanel     *p = request->panel;
+  GError      *error = NULL;
+  GPtrArray   *entries = g_task_propagate_pointer (task, &error);
+
+  /* The panel is gone, or went elsewhere meanwhile: not a word to it. */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ||
+      p->opening != request->opening)
+    {
+      g_clear_pointer (&entries, g_ptr_array_unref);
+      g_clear_error (&error);
+      return;
+    }
+  if (entries != NULL)
+    show_listing (p, request->uri, entries, NULL, NULL);
+  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
+           mc_vfs_for_uri (request->uri) == mc_vfs_gio ())
+    mount_and_load (p, request->uri, TRUE);
+  else
+    {
+      set_error (p, error->message);
+      note_not_opened (p, request->uri, error->message);
+    }
+  g_clear_error (&error);
+}
+
+void
+mc_panel_open_in_background (McPanel *p, const gchar *uri)
+{
+  OpenRequest *request = g_new0 (OpenRequest, 1);
+  GTask       *task;
+
+  request->panel = p;
+  request->uri = g_strdup (uri);
+  request->opening = ++p->opening;
+  set_error (p, "Connecting…");
+  task = g_task_new (NULL, p->cancellable, on_opened, NULL);
+  g_task_set_task_data (task, request, open_request_free);
+  g_task_run_in_thread (task, open_in_thread);
+  g_object_unref (task);
+}
+
+/* GLib 2.84 renamed the mount entries; Debian 13 has it, older ones not. */
+#if GLIB_CHECK_VERSION (2, 84, 0)
+#define mount_entries_get          g_unix_mount_entries_get
+#define mount_entry_get_mount_path g_unix_mount_entry_get_mount_path
+#define mount_entry_get_fs_type    g_unix_mount_entry_get_fs_type
+#define mount_entry_free           g_unix_mount_entry_free
+#else
+#define mount_entries_get          g_unix_mounts_get
+#define mount_entry_get_mount_path g_unix_mount_get_mount_path
+#define mount_entry_get_fs_type    g_unix_mount_get_fs_type
+#define mount_entry_free           g_unix_mount_free
+#endif
+
+/* Reading it might wait on the network: another protocol than the local
+ * disk, or a local folder on a network or FUSE file system (sshfs, NFS,
+ * SMB). Told from the list of mounts, without touching the folder. */
+gboolean
+mc_panel_location_may_wait (const gchar *uri)
+{
+  gchar    *path;
+  GList    *mounts, *l;
+  gsize     best = 0;
+  gboolean  slow = FALSE;
+
+  if (!g_str_has_prefix (uri, "file://"))
+    return TRUE;
+  path = g_filename_from_uri (uri, NULL, NULL);
+  if (path == NULL)
+    return TRUE;
+  mounts = mount_entries_get (NULL);
+  for (l = mounts; l != NULL; l = l->next)
+    {
+      const gchar *at = mount_entry_get_mount_path (l->data);
+      const gchar *type = mount_entry_get_fs_type (l->data);
+      gsize        n = strlen (at);
+
+      if (n < best || !g_str_has_prefix (path, at) ||
+          (n > 1 && path[n] != '\0' && path[n] != '/'))
+        continue;
+      best = n;
+      slow = g_str_has_prefix (type, "fuse") || g_str_equal (type, "nfs") ||
+             g_str_equal (type, "nfs4") || g_str_equal (type, "cifs") ||
+             g_str_equal (type, "smb3") || g_str_equal (type, "9p");
+    }
+  g_list_free_full (mounts, (GDestroyNotify) mount_entry_free);
+  g_free (path);
+  return slow;
 }
 
 GtkWidget *

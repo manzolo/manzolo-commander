@@ -55,6 +55,8 @@ typedef struct {
   guint           focus_refreshes; /* for the tests */
   GtkWidget      *bookmark_scroller;
   GtkWidget      *drive_scroller;
+  GtkWidget      *bookmark_strip;   /* each scroller between its two arrows */
+  GtkWidget      *drive_strip;
 
   /* A short notice at the bottom, gone by itself after a few seconds. */
   GtkWidget *notice;          /* GtkRevealer */
@@ -3226,17 +3228,117 @@ bar_scroller (GtkWidget *bar)
   return scroller;
 }
 
+/* The arrows at the sides of a bar: each shown only when there is more
+ * to see on its side, so a bar that fits has none. A click moves it by
+ * most of its width. */
+typedef struct {
+  GtkAdjustment *h;
+  GtkWidget     *left;
+  GtkWidget     *right;
+  guint          idle;
+} BarArrows;
+
+static gboolean
+update_bar_arrows (gpointer data)
+{
+  BarArrows *a = data;
+  gdouble    value = gtk_adjustment_get_value (a->h);
+  gdouble    end = gtk_adjustment_get_upper (a->h) -
+                   gtk_adjustment_get_page_size (a->h);
+
+  a->idle = 0;
+  gtk_widget_set_visible (a->left, value > 0.5);
+  gtk_widget_set_visible (a->right, value < end - 0.5);
+  return G_SOURCE_REMOVE;
+}
+
+/* Also called while the bar is being laid out: the arrows change next. */
+static void
+on_bar_adjustment (GtkAdjustment *h, gpointer data)
+{
+  BarArrows *a = data;
+
+  if (a->idle == 0)
+    a->idle = g_idle_add (update_bar_arrows, a);
+}
+
+static void
+bar_arrows_free (gpointer data)
+{
+  BarArrows *a = data;
+
+  if (a->idle != 0)
+    g_source_remove (a->idle);
+  g_signal_handlers_disconnect_by_data (a->h, a);
+  g_object_unref (a->h);
+  g_free (a);
+}
+
+static void
+on_bar_arrow_clicked (GtkButton *button, gpointer data)
+{
+  BarArrows *a = data;
+  gdouble    step = MAX (gtk_adjustment_get_page_size (a->h) * 0.8, 60.0);
+
+  if (GTK_WIDGET (button) == a->left)
+    step = -step;
+  gtk_adjustment_set_value (a->h, gtk_adjustment_get_value (a->h) + step);
+}
+
+static GtkWidget *
+bar_arrow (const gchar *icon, const gchar *name, BarArrows *a)
+{
+  GtkWidget *button = gtk_button_new_from_icon_name (icon, GTK_ICON_SIZE_MENU);
+
+  gtk_widget_set_name (button, name);
+  gtk_widget_set_can_focus (button, FALSE);
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                               "mc-bar-arrow");
+  gtk_widget_set_no_show_all (button, TRUE);
+  g_signal_connect (button, "clicked", G_CALLBACK (on_bar_arrow_clicked), a);
+  return button;
+}
+
+static GtkWidget *
+bar_strip (GtkWidget *scroller, const gchar *prefix)
+{
+  GtkWidget *strip = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  BarArrows *a = g_new0 (BarArrows, 1);
+  gchar     *name;
+
+  a->h = g_object_ref (gtk_scrolled_window_get_hadjustment (
+      GTK_SCROLLED_WINDOW (scroller)));
+  name = g_strconcat (prefix, "-left", NULL);
+  a->left = bar_arrow ("pan-start-symbolic", name, a);
+  g_free (name);
+  name = g_strconcat (prefix, "-right", NULL);
+  a->right = bar_arrow ("pan-end-symbolic", name, a);
+  g_free (name);
+  name = g_strconcat (prefix, "-strip", NULL);
+  gtk_widget_set_name (strip, name);
+  g_free (name);
+
+  gtk_box_pack_start (GTK_BOX (strip), a->left, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (strip), scroller, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (strip), a->right, FALSE, FALSE, 0);
+  g_signal_connect (a->h, "changed", G_CALLBACK (on_bar_adjustment), a);
+  g_signal_connect (a->h, "value-changed", G_CALLBACK (on_bar_adjustment), a);
+  g_object_set_data_full (G_OBJECT (strip), "mc-bar-arrows", a, bar_arrows_free);
+  return strip;
+}
+
 /* View > Bookmarks Bar and Disks Bar. */
 static void
 apply_bars_setting (McWindow *w)
 {
   Settings *s = settings_get ();
 
-  gtk_widget_set_visible (w->bookmark_scroller, s->bookmark_bar);
-  gtk_widget_set_visible (w->drive_scroller,
+  gtk_widget_set_visible (w->bookmark_strip, s->bookmark_bar);
+  gtk_widget_set_visible (w->drive_strip,
                           s->drive_bar && w->drives != NULL && w->drives->len > 0);
-  gtk_widget_set_visible (w->bars, gtk_widget_get_visible (w->bookmark_scroller) ||
-                                   gtk_widget_get_visible (w->drive_scroller));
+  gtk_widget_set_visible (w->bars, gtk_widget_get_visible (w->bookmark_strip) ||
+                                   gtk_widget_get_visible (w->drive_strip));
 }
 
 static void
@@ -3324,17 +3426,40 @@ build_key_bar (void)
 }
 
 static void
-open_initial (McPanel *panel, const gchar *uri)
+on_panel_note (McPanel *panel, const gchar *message, gpointer user_data)
 {
+  McWindow *w = user_data;
+
+  mc_window_log_activity (w->window, message);
+}
+
+static void
+open_initial (McWindow *w, McPanel *panel, const gchar *uri)
+{
+  /* A folder of last time that may not answer (a server that is off, a
+   * network that is not there) must not keep the window from opening:
+   * the panel starts at home and goes there when the answer comes. */
+  if (uri != NULL && mc_panel_location_may_wait (uri))
+    {
+      gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+
+      mc_panel_set_location (panel, home);
+      g_free (home);
+      mc_panel_open_in_background (panel, uri);
+      return;
+    }
   if (uri != NULL)
     mc_panel_set_location (panel, uri);
 
-  /* The folder of last time may be gone. */
+  /* The folder of last time may be gone: home, and a word in the log. */
   if (mc_panel_get_location (panel) == NULL)
     {
       gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
 
       mc_panel_set_location (panel, home);
+      if (uri != NULL)
+        log_activity (w, "Could not open %s: the panel shows %s instead",
+                      uri, home);
       g_free (home);
     }
 }
@@ -3344,7 +3469,7 @@ mc_window_new (GtkApplication *app)
 {
   static const McPanelCallbacks callbacks_template = {
     on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
-    on_cursor_moved, on_marks_changed, on_dropped, NULL
+    on_cursor_moved, on_marks_changed, on_dropped, on_panel_note, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();
@@ -3386,7 +3511,7 @@ mc_window_new (GtkApplication *app)
   gtk_style_context_add_class (gtk_widget_get_style_context (w->bookmark_bar),
                                "mc-bookmarks");
   /* Two bars on one row, each scrolling by itself (the wheel, or the
-   * keyboard, no visible bar): the disks right after the bookmarks, or at
+   * keyboard, or the arrows at its sides): the disks right after the bookmarks, or at
    * the left when the bookmarks are hidden; no gap between them. */
   w->drive_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->drive_bar),
@@ -3404,8 +3529,10 @@ mc_window_new (GtkApplication *app)
   gtk_widget_set_name (w->drive_scroller, "drive-scroller");
   w->bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_name (w->bars, "bars");
-  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_scroller, FALSE, TRUE, 0);
-  gtk_box_pack_start (GTK_BOX (w->bars), w->drive_scroller, FALSE, TRUE, 0);
+  w->bookmark_strip = bar_strip (w->bookmark_scroller, "bookmark");
+  w->drive_strip = bar_strip (w->drive_scroller, "drive");
+  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_strip, FALSE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (w->bars), w->drive_strip, FALSE, TRUE, 0);
   scroller = w->bars;
   rebuild_bookmark_bar (w);
   w->monitor = g_volume_monitor_get ();
@@ -3449,8 +3576,8 @@ mc_window_new (GtkApplication *app)
                     G_CALLBACK (on_active_changed), w);
 
   mc_window_apply_settings (w->window);
-  open_initial (w->panels[0], settings->left);
-  open_initial (w->panels[1], settings->right);
+  open_initial (w, w->panels[0], settings->left);
+  open_initial (w, w->panels[1], settings->right);
 
   gtk_widget_show_all (box);
   apply_bars_setting (w);       /* show_all has shown them all */
