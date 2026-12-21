@@ -3401,19 +3401,21 @@ build_key_bar (void)
   for (i = 0; i < G_N_ELEMENTS (keys); i++)
     {
       GtkWidget   *button = gtk_button_new ();
-      GtkWidget   *label = gtk_label_new (NULL);
+      GtkWidget   *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
       const gchar *space = strchr (keys[i].label, ' ');
-      gchar       *key = g_markup_escape_text (keys[i].label,
-                                               space - keys[i].label);
-      gchar       *markup = g_markup_printf_escaped ("%s", space + 1);
-      gchar       *both = g_strdup_printf ("<b>%s</b> %s", key, markup);
+      gchar       *key = g_strndup (keys[i].label, space - keys[i].label);
+      GtkWidget   *cap = gtk_label_new (key);
+      GtkWidget   *word = gtk_label_new (space + 1);
 
-      /* "F5" in bold, "Copy" plain: the key is what the eye looks for. */
-      gtk_label_set_markup (GTK_LABEL (label), both);
-      gtk_container_add (GTK_CONTAINER (button), label);
+      /* "F5" on a key cap, "Copy" beside it: the key is what the eye
+       * looks for. */
+      gtk_style_context_add_class (gtk_widget_get_style_context (cap), "mc-key");
+      gtk_label_set_ellipsize (GTK_LABEL (word), PANGO_ELLIPSIZE_END);
+      gtk_box_pack_start (GTK_BOX (row), cap, FALSE, FALSE, 0);
+      gtk_box_pack_start (GTK_BOX (row), word, FALSE, FALSE, 0);
+      gtk_widget_set_halign (row, GTK_ALIGN_CENTER);
+      gtk_container_add (GTK_CONTAINER (button), row);
       gtk_widget_set_tooltip_text (button, keys[i].label);
-      g_free (both);
-      g_free (markup);
       g_free (key);
 
       gtk_actionable_set_action_name (GTK_ACTIONABLE (button), keys[i].action);
@@ -3499,6 +3501,7 @@ mc_window_new (GtkApplication *app)
     }
 
   paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
+  gtk_widget_set_name (paned, "panels");
   gtk_paned_pack1 (GTK_PANED (paned), w->sides[0], TRUE, FALSE);
   gtk_paned_pack2 (GTK_PANED (paned), w->sides[1], TRUE, FALSE);
 
@@ -3523,16 +3526,17 @@ mc_window_new (GtkApplication *app)
       GTK_SCROLLED_WINDOW (w->drive_scroller), TRUE);
   gtk_scrolled_window_set_propagate_natural_width (
       GTK_SCROLLED_WINDOW (w->bookmark_scroller), TRUE);
-  gtk_scrolled_window_set_max_content_width (
-      GTK_SCROLLED_WINDOW (w->drive_scroller), 420);
   gtk_widget_set_name (w->bookmark_scroller, "bookmark-scroller");
   gtk_widget_set_name (w->drive_scroller, "drive-scroller");
+  /* Two halves, as the panels under them: the bookmarks over the left
+   * one, the disks over the right one; the one left alone takes all. */
   w->bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_box_set_homogeneous (GTK_BOX (w->bars), TRUE);
   gtk_widget_set_name (w->bars, "bars");
   w->bookmark_strip = bar_strip (w->bookmark_scroller, "bookmark");
   w->drive_strip = bar_strip (w->drive_scroller, "drive");
-  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_strip, FALSE, TRUE, 0);
-  gtk_box_pack_start (GTK_BOX (w->bars), w->drive_strip, FALSE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_strip, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (w->bars), w->drive_strip, TRUE, TRUE, 0);
   scroller = w->bars;
   rebuild_bookmark_bar (w);
   w->monitor = g_volume_monitor_get ();
@@ -3560,9 +3564,6 @@ mc_window_new (GtkApplication *app)
                       TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_activity (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_notice (w), FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box),
-                      gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
-                      FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_key_bar (), FALSE, FALSE, 0);
   gtk_container_add (GTK_CONTAINER (w->window), box);
 

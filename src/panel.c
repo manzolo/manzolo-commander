@@ -65,6 +65,7 @@ struct _McPanel {
   /* The renderers of size, date and rights, drawn in a quieter colour. */
   GtkCellRenderer *quiet[3];
   guint            n_quiet;
+  GdkRGBA          stripe;    /* the shade of every other row */
 };
 
 typedef struct {
@@ -1733,9 +1734,56 @@ on_view_style_updated (GtkWidget *view, gpointer user_data)
   guint            i;
 
   gtk_style_context_get_color (style, GTK_STATE_FLAG_NORMAL, &fg);
+  p->stripe = fg;
+  p->stripe.alpha *= 0.035;
   fg.alpha *= 0.66;
   for (i = 0; i < p->n_quiet; i++)
     g_object_set (p->quiet[i], "foreground-rgba", &fg, NULL);
+}
+
+/* Every other row a shade darker, just enough to follow a line from the
+ * name to its date; not the selected one, which has its own colour. GTK 3
+ * has no CSS for the rows of a tree view, so the shade is laid over them
+ * once they are drawn, the whole width of the row. */
+static gboolean
+on_view_draw_stripes (GtkWidget *view, cairo_t *cr, gpointer user_data)
+{
+  McPanel          *p = user_data;
+  GtkTreeView      *tree = GTK_TREE_VIEW (view);
+  GtkTreeSelection *selection = gtk_tree_view_get_selection (tree);
+  GtkTreePath      *start, *end;
+  gint              top, unused;
+
+  if (!gtk_tree_view_get_visible_range (tree, &start, &end))
+    return FALSE;
+  /* Below the column titles only. */
+  gtk_tree_view_convert_bin_window_to_widget_coords (tree, 0, 0, &unused, &top);
+  cairo_save (cr);
+  cairo_rectangle (cr, 0, top, gtk_widget_get_allocated_width (view),
+                   gtk_widget_get_allocated_height (view) - top);
+  cairo_clip (cr);
+  gdk_cairo_set_source_rgba (cr, &p->stripe);
+  while (gtk_tree_path_compare (start, end) <= 0)
+    {
+      if (gtk_tree_path_get_indices (start)[0] % 2 == 1 &&
+          !gtk_tree_selection_path_is_selected (selection, start))
+        {
+          GdkRectangle row;
+          gint         y;
+
+          gtk_tree_view_get_background_area (tree, start, NULL, &row);
+          gtk_tree_view_convert_bin_window_to_widget_coords (tree, 0, row.y,
+                                                             &unused, &y);
+          cairo_rectangle (cr, 0, y, gtk_widget_get_allocated_width (view),
+                           row.height);
+        }
+      gtk_tree_path_next (start);
+    }
+  cairo_fill (cr);
+  cairo_restore (cr);
+  gtk_tree_path_free (start);
+  gtk_tree_path_free (end);
+  return FALSE;
 }
 
 static void
@@ -1861,6 +1909,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->path_entry = gtk_entry_new ();
   gtk_style_context_add_class (gtk_widget_get_style_context (p->path_entry),
                                "mc-path");
+  gtk_entry_set_icon_from_icon_name (GTK_ENTRY (p->path_entry),
+                                     GTK_ENTRY_ICON_PRIMARY, "folder-symbolic");
 
   p->view = gtk_tree_view_new_with_model (GTK_TREE_MODEL (p->store));
   gtk_tree_selection_set_mode (
@@ -1873,12 +1923,12 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   column = gtk_tree_view_column_new ();
   gtk_tree_view_column_set_title (column, "Name");
   renderer = gtk_cell_renderer_pixbuf_new ();
-  g_object_set (renderer, "xpad", 4, NULL);
+  g_object_set (renderer, "xpad", 8, NULL);
   gtk_tree_view_column_set_spacing (column, 4);
   gtk_tree_view_column_pack_start (column, renderer, FALSE);
   gtk_tree_view_column_add_attribute (column, renderer, "gicon", COL_ICON);
   renderer = gtk_cell_renderer_text_new ();
-  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, "ypad", 3, NULL);
+  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, "ypad", 5, NULL);
   gtk_tree_view_column_pack_start (column, renderer, TRUE);
   gtk_tree_view_column_set_attributes (column, renderer, "text", COL_NAME,
                                        "weight", COL_WEIGHT, NULL);
@@ -1947,6 +1997,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   }
   g_signal_connect (p->view, "style-updated",
                     G_CALLBACK (on_view_style_updated), p);
+  g_signal_connect_after (p->view, "draw",
+                          G_CALLBACK (on_view_draw_stripes), p);
   g_signal_connect (p->view, "row-activated",
                     G_CALLBACK (on_row_activated), p);
   g_signal_connect (p->view, "key-press-event",

@@ -3135,8 +3135,13 @@ test_bars (void)
       GtkWidget     *left = find_widget (window (), is_named, "bookmark-left");
       GtkWidget     *right = find_widget (window (), is_named, "bookmark-right");
 
+      /* The bar takes half the row: the bookmarks are made wider than
+       * that. */
+      GtkWidget     *content = gtk_bin_get_child (GTK_BIN (
+          gtk_bin_get_child (GTK_BIN (scroller))));
+
       CHECK (left != NULL && right != NULL);
-      gtk_scrolled_window_set_max_content_width (GTK_SCROLLED_WINDOW (scroller), 70);
+      gtk_widget_set_size_request (content, 4000, -1);
       wait_ms (300);
       CHECK (!gtk_widget_get_visible (left) && gtk_widget_get_visible (right));
       CHECK (!gtk_widget_get_visible (find_widget (window (), is_named,
@@ -3153,7 +3158,7 @@ test_bars (void)
       wait_ms (300);
       CHECK (gtk_widget_get_visible (right));
       gtk_adjustment_set_value (bh, 0);
-      gtk_scrolled_window_set_max_content_width (GTK_SCROLLED_WINDOW (scroller), -1);
+      gtk_widget_set_size_request (content, -1, -1);
       wait_ms (300);
       CHECK (!gtk_widget_get_visible (left) && !gtk_widget_get_visible (right));
     }
