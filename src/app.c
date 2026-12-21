@@ -28,16 +28,15 @@ static const gchar STYLE[] =
     "  border: 1px solid alpha(@theme_fg_color, 0.12);"
     "  box-shadow: 0 1px 2px alpha(black, 0.06); }"
     ".mc-panel.mc-active { border-color: alpha(@theme_selected_bg_color, 0.85);"
-    "  box-shadow: 0 0 0 1px alpha(@theme_selected_bg_color, 0.35),"
-    "              0 3px 10px alpha(black, 0.10); }"
+    "  box-shadow: 0 1px 3px alpha(black, 0.08); }"
     /* the path: the card's header, flush with its top, a line under it */
-    ".mc-path { margin: 0; padding: 9px 12px; min-height: 22px;"
+    ".mc-path { margin: 0; padding: 6px 12px; min-height: 22px;"
     "  border-radius: 11px 11px 0 0; background-image: none;"
     "  background-color: alpha(@theme_fg_color, 0.035);"
     "  border: none; border-bottom: 1px solid alpha(@theme_fg_color, 0.09);"
     "  box-shadow: none; color: alpha(@theme_fg_color, 0.75); }"
     ".mc-path image { color: alpha(@theme_fg_color, 0.45); margin-right: 4px; }"
-    ".mc-panel.mc-active .mc-path { font-weight: bold; color: @theme_fg_color;"
+    ".mc-panel.mc-active .mc-path { color: @theme_fg_color;"
     "  background-color: alpha(@theme_selected_bg_color, 0.10);"
     "  border-bottom-color: alpha(@theme_selected_bg_color, 0.30); }"
     ".mc-panel.mc-active .mc-path image { color: @theme_selected_bg_color; }"
@@ -47,8 +46,8 @@ static const gchar STYLE[] =
     ".mc-panel treeview header button { background-image: none;"
     "  background-color: transparent; box-shadow: none; border: none;"
     "  border-bottom: 1px solid alpha(@theme_fg_color, 0.07);"
-    "  padding: 4px 8px; color: alpha(@theme_fg_color, 0.48);"
-    "  font-size: 0.82em; font-weight: 600; }"
+    "  padding: 4px 8px; color: alpha(@theme_fg_color, 0.72);"
+    "  font-size: 0.9em; font-weight: 600; }"
     ".mc-panel treeview header button:hover {"
     "  color: @theme_fg_color; background-color: alpha(@theme_fg_color, 0.04); }"
     ".mc-panel:not(.mc-active) treeview.view:selected {"
@@ -56,13 +55,16 @@ static const gchar STYLE[] =
     "  color: @theme_fg_color; }"
     ".mc-panel scrolledwindow { background-color: @theme_base_color; }"
     /* the line under the list: the card's footer */
-    ".mc-status { padding: 6px 14px 7px; font-size: 0.86em;"
-    "  color: alpha(@theme_fg_color, 0.55);"
+    ".mc-status { padding: 4px 14px 5px; font-size: 0.9em;"
+    "  color: alpha(@theme_fg_color, 0.70);"
     "  border-radius: 0 0 11px 11px;"
     "  background-color: alpha(@theme_fg_color, 0.025);"
     "  border-top: 1px solid alpha(@theme_fg_color, 0.07); }"
     /* the gap between the cards: room, not a line */
-    "#panels > separator { background: none; min-width: 2px; }"
+    "#panels > separator, #bars > separator { background: none;"
+    "  min-width: 2px; }"
+    "#panels > separator:hover { background-color:"
+    "  alpha(@theme_selected_bg_color, 0.35); }"
     ".mc-inset { padding: 5px 8px; border-radius: 8px;"
     "  background-color: alpha(@theme_fg_color, 0.04);"
     "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
@@ -88,10 +90,11 @@ static const gchar STYLE[] =
     "  box-shadow: 0 1px 2px alpha(black, 0.06); }"
     ".mc-bookmarks button:active {"
     "  background-color: alpha(@theme_selected_bg_color, 0.18); }"
-    ".mc-bar-arrow { min-width: 20px; min-height: 20px; padding: 0 1px;"
-    "  margin: 2px 0; border-radius: 7px; opacity: 0.6; }"
+    ".mc-bar-arrow { min-width: 28px; min-height: 26px; padding: 0;"
+    "  margin: 1px 0; border-radius: 8px; opacity: 0.75; }"
     ".mc-bar-arrow:hover { opacity: 1;"
-    "  background-color: alpha(@theme_fg_color, 0.07); }"
+    "  background-color: alpha(@theme_fg_color, 0.08); }"
+    ".mc-bar-arrow:disabled { opacity: 0.25; }"
     /* the function keys: a key cap and a word, nothing around them */
     ".mc-keybar { padding: 4px 6px 6px; }"
     ".mc-keybar button { padding: 4px 6px; margin: 0 2px; border-radius: 8px;"
@@ -100,18 +103,48 @@ static const gchar STYLE[] =
     ".mc-keybar button:hover { background-color: alpha(@theme_fg_color, 0.06); }"
     ".mc-keybar button:active {"
     "  background-color: alpha(@theme_selected_bg_color, 0.2); }"
-    ".mc-keybar button:disabled { opacity: 0.45; }"
-    ".mc-key { padding: 0 6px; border-radius: 5px; font-weight: bold;"
+    ".mc-keybar button:disabled label { color: alpha(@theme_fg_color, 0.45); }"
+    ".mc-keybar button:disabled .mc-key { color: alpha(@theme_fg_color, 0.50);"
+    "  background-color: alpha(@theme_fg_color, 0.04);"
+    "  border-color: alpha(@theme_fg_color, 0.10); }"
+    ".mc-key { padding: 0 4px; min-width: 26px; border-radius: 5px;"
+    "  font-weight: bold;"
     "  font-size: 0.82em; color: @theme_fg_color;"
     "  background-color: alpha(@theme_fg_color, 0.07);"
     "  border: 1px solid alpha(@theme_fg_color, 0.16);"
     "  border-bottom-width: 2px; }"
     ".mc-activity { margin: 0 6px 3px; }"
-    ".mc-activity button { padding: 2px 8px; }"
-    ".mc-activity textview { padding: 6px; }"
+    ".mc-activity > box > button { padding: 2px 8px 2px 4px; border-radius: 8px;"
+    "  background-image: none; background-color: transparent;"
+    "  border: 1px solid transparent; box-shadow: none;"
+    "  color: alpha(@theme_fg_color, 0.75); }"
+    ".mc-activity > box > button:hover { color: @theme_fg_color;"
+    "  background-color: alpha(@theme_fg_color, 0.06); }"
+    ".mc-activity > box > button:checked { color: @theme_fg_color;"
+    "  background-color: alpha(@theme_fg_color, 0.08); }"
+    ".mc-log { border-radius: 10px; background-color: @theme_base_color;"
+    "  border: 1px solid alpha(@theme_fg_color, 0.12); }"
+    ".mc-log textview, .mc-log textview text {"
+    "  background-color: transparent; }"
+    ".mc-log textview { padding: 8px 12px; }"
+    "#activity-latest { color: alpha(@theme_fg_color, 0.70); }"
+    "#activity-latest.mc-error, .mc-activity image.mc-error {"
+    "  color: @error_color; }"
     ".mc-error { color: @error_color; }"
     ".mc-toolbar { padding: 2px 4px; }"
-    ".mc-toolbar toolbutton > button { padding: 4px 6px; border-radius: 8px; }";
+    ".mc-toolbar toolbutton > button { padding: 4px 6px; border-radius: 8px;"
+    "  border: 1px solid transparent; background-image: none; box-shadow: none; }"
+    ".mc-toolbar toolbutton > button:hover {"
+    "  background-color: alpha(@theme_fg_color, 0.07); }"
+    ".mc-toolbar toolbutton > button:checked {"
+    "  background-color: alpha(@theme_selected_bg_color, 0.16);"
+    "  border-color: alpha(@theme_selected_bg_color, 0.45); }"
+    /* the preview box: a header with the file's name */
+    ".mc-preview-head { padding: 2px 4px 6px 6px; margin-bottom: 4px;"
+    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.08); }"
+    ".mc-preview-title { font-weight: 600; }"
+    ".mc-preview-name { color: alpha(@theme_fg_color, 0.70); }"
+    ".mc-preview-head button { padding: 0 2px; min-height: 20px; min-width: 20px; }";
 
 static GtkApplication *the_app;
 
@@ -465,12 +498,14 @@ setup_menubar (GtkApplication *app)
   };
   static const MenuItem view_items[] = {
     { "_Hidden Files", "app.show-hidden" },
-    { "_Preview", "app.preview" },
-    { "Activity _Log", "app.activity-log" },
-    { "Preview _Box", "app.preview-box" },
+    { "_Preview in the Other Panel", "app.preview" },
+    { "Preview _Below the Panels", "app.preview-box" },
+    { NULL },
     { "Book_marks Bar", "app.bookmark-bar" },
     { "Dis_ks Bar", "app.drive-bar" },
+    { "Activity _Log", "app.activity-log" },
     { "_Columns", NULL },
+    { NULL },
     { "_Dark Theme", "app.dark-theme" },
     { "_Manzolo Icons", "app.manzolo-icons" },
     { NULL },

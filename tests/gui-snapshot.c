@@ -1056,6 +1056,13 @@ test_preview_box (void)
   CHECK (gtk_widget_get_mapped (list_of (0)));
   CHECK (gtk_widget_get_mapped (list_of (1)));
   CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (1));
+  /* the box's header names the file under the cursor */
+  {
+    GtkWidget *name = find_widget (frame, is_named, "preview-name");
+
+    CHECK (name != NULL &&
+           g_strcmp0 (gtk_label_get_text (GTK_LABEL (name)), "foto.png") == 0);
+  }
   take_snapshot ("8-preview-box.png");
 
   /* Changing the active panel replaces a pending preview from the other. */
@@ -2782,6 +2789,16 @@ next_step (gpointer user_data)
           to_type = NULL;
           CHECK (proposed != NULL && g_str_has_suffix (proposed, "/destra/alfa (copy 2).txt"));
           CHECK (notice_says ("Cannot copy: “alfa.txt” would go onto itself"));
+          /* an error in the log's last line: a warning sign beside it,
+           * when the log is on */
+          {
+            GtkWidget *alert = find_widget (window (), is_named,
+                                            "activity-alert");
+
+            CHECK (alert != NULL &&
+                   (!settings_get ()->activity_log ||
+                    gtk_widget_get_visible (alert)));
+          }
           CHECK (g_file_get_contents (itself, &text, NULL, NULL) &&
                  g_str_has_prefix (text, "alfa"));
           g_free (text);
@@ -3062,6 +3079,14 @@ shown (const gchar *name)
   return widget != NULL && gtk_widget_get_visible (widget);
 }
 
+/* An arrow of a bar that can be clicked: both are there while the bar
+ * does not fit, the one with nothing more to see is off. */
+static gboolean
+arrow_on (GtkWidget *arrow)
+{
+  return gtk_widget_get_visible (arrow) && gtk_widget_get_sensitive (arrow);
+}
+
 static void
 test_bars (void)
 {
@@ -3071,6 +3096,33 @@ test_bars (void)
   GdkEvent      *event;
 
   CHECK (shown ("bookmark-strip") && shown ("drive-strip"));
+
+  /* The bars split where the panels do, and follow their divider. */
+  {
+    GtkWidget *panels = find_widget (window (), is_named, "panels");
+    GtkWidget *bars = find_widget (window (), is_named, "bars");
+    gint       before = gtk_paned_get_position (GTK_PANED (panels));
+
+    CHECK (gtk_paned_get_position (GTK_PANED (bars)) == before);
+    gtk_paned_set_position (GTK_PANED (panels), before - 120);
+    wait_ms (200);
+    CHECK (gtk_paned_get_position (GTK_PANED (bars)) == before - 120);
+    gtk_paned_set_position (GTK_PANED (panels), before);
+    wait_ms (200);
+    CHECK (gtk_paned_get_position (GTK_PANED (bars)) == before);
+  }
+
+  /* Size, date and rights as wide in both panels, whatever the files:
+   * the left one has a single folder, the right one a stick. */
+  {
+    gint k;
+
+    for (k = 1; k <= 3; k++)
+      CHECK (gtk_tree_view_column_get_width (
+                 gtk_tree_view_get_column (GTK_TREE_VIEW (list_of (0)), k)) ==
+             gtk_tree_view_column_get_width (
+                 gtk_tree_view_get_column (GTK_TREE_VIEW (list_of (1)), k)));
+  }
   g_action_group_change_action_state (app, "bookmark-bar",
                                       g_variant_new_boolean (FALSE));
   CHECK (!shown ("bookmark-strip") && shown ("drive-strip"));
@@ -3143,20 +3195,20 @@ test_bars (void)
       CHECK (left != NULL && right != NULL);
       gtk_widget_set_size_request (content, 4000, -1);
       wait_ms (300);
-      CHECK (!gtk_widget_get_visible (left) && gtk_widget_get_visible (right));
-      CHECK (!gtk_widget_get_visible (find_widget (window (), is_named,
+      CHECK (!arrow_on (left) && arrow_on (right));
+      CHECK (!arrow_on (find_widget (window (), is_named,
                                                    "drive-left")));
       take_snapshot ("24-bar-arrows.png");
       gtk_button_clicked (GTK_BUTTON (right));
       wait_ms (300);
       CHECK (gtk_adjustment_get_value (bh) > 0);
-      CHECK (gtk_widget_get_visible (left));
+      CHECK (arrow_on (left));
       gtk_adjustment_set_value (bh, gtk_adjustment_get_upper (bh));
       wait_ms (300);
-      CHECK (gtk_widget_get_visible (left) && !gtk_widget_get_visible (right));
+      CHECK (arrow_on (left) && !arrow_on (right));
       gtk_button_clicked (GTK_BUTTON (left));
       wait_ms (300);
-      CHECK (gtk_widget_get_visible (right));
+      CHECK (arrow_on (right));
       gtk_adjustment_set_value (bh, 0);
       gtk_widget_set_size_request (content, -1, -1);
       wait_ms (300);

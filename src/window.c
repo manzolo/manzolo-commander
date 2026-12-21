@@ -34,6 +34,7 @@ typedef struct {
 
   GtkWidget *preview_split;   /* panels above, preview box below */
   GtkWidget *preview_frame;
+  GtkWidget *preview_name;    /* the file's name in the box's header */
   GtkWidget *preview_viewport;
   McPreview *preview_box;     /* exists only while the box is shown */
   gboolean   restore_preview_height;
@@ -45,7 +46,9 @@ typedef struct {
   GPtrArray      *drives;     /* McDrive*, as the bar shows them */
   GtkWidget      *drive_bar;
   GVolumeMonitor *monitor;
-  GtkWidget      *bars;           /* the row of both, hidden with both off */
+  GtkWidget      *bars;           /* the row of both, hidden with both off:
+                                   * a GtkPaned that follows the panels' one */
+  GtkWidget      *panels_paned;
 
   /* The focus went to another window of this program (Properties, a
    * question): coming back from it is not coming back from elsewhere. */
@@ -68,6 +71,7 @@ typedef struct {
   GtkWidget  *activity_box;
   GtkWidget  *activity_button;
   GtkWidget  *activity_latest;
+  GtkWidget  *activity_alert;    /* a warning sign beside an error */
   GtkWidget  *activity_revealer;
   GtkTextBuffer *activity_buffer;
   guint       activity_timer;
@@ -116,6 +120,9 @@ clear_activity_latest (gpointer user_data)
 
   w->activity_timer = 0;
   gtk_label_set_text (GTK_LABEL (w->activity_latest), "");
+  gtk_style_context_remove_class (
+      gtk_widget_get_style_context (w->activity_latest), "mc-error");
+  gtk_widget_hide (w->activity_alert);
   return G_SOURCE_REMOVE;
 }
 
@@ -158,6 +165,19 @@ mc_window_log_activity (GtkWidget *window, const gchar *message)
   gtk_label_set_text (GTK_LABEL (w->activity_latest),
                       mc_activity_get (w->activity,
                                        mc_activity_count (w->activity) - 1));
+  /* An error says so: in red, with a sign. The messages of a failure all
+   * start with "Error —" or say what "stopped". */
+  {
+    gboolean error = g_str_has_prefix (message, "Error") ||
+                     strstr (message, " stopped: ") != NULL;
+    GtkStyleContext *style = gtk_widget_get_style_context (w->activity_latest);
+
+    if (error)
+      gtk_style_context_add_class (style, "mc-error");
+    else
+      gtk_style_context_remove_class (style, "mc-error");
+    gtk_widget_set_visible (w->activity_alert, error);
+  }
   stop_activity_timer (w);
   w->activity_timer = g_timeout_add_seconds (5, clear_activity_latest, w);
 }
@@ -180,8 +200,12 @@ on_activity_toggled (GtkToggleButton *button, gpointer user_data)
 {
   McWindow *w = user_data;
 
-  gtk_revealer_set_reveal_child (GTK_REVEALER (w->activity_revealer),
-                                 gtk_toggle_button_get_active (button));
+  gboolean open = gtk_toggle_button_get_active (button);
+
+  gtk_revealer_set_reveal_child (GTK_REVEALER (w->activity_revealer), open);
+  gtk_image_set_from_icon_name (
+      GTK_IMAGE (gtk_button_get_image (GTK_BUTTON (button))),
+      open ? "pan-down-symbolic" : "pan-end-symbolic", GTK_ICON_SIZE_MENU);
 }
 
 static GtkWidget *
@@ -199,11 +223,23 @@ build_activity (McWindow *w)
   w->activity_button = gtk_toggle_button_new_with_label ("Activity Log");
   gtk_widget_set_tooltip_text (w->activity_button, "Show or hide recent activity");
   gtk_widget_set_can_focus (w->activity_button, FALSE);
+  /* Flat, with an arrow that says whether the log is open. */
+  gtk_button_set_relief (GTK_BUTTON (w->activity_button), GTK_RELIEF_NONE);
+  gtk_button_set_image (GTK_BUTTON (w->activity_button),
+                        gtk_image_new_from_icon_name ("pan-end-symbolic",
+                                                      GTK_ICON_SIZE_MENU));
+  gtk_button_set_always_show_image (GTK_BUTTON (w->activity_button), TRUE);
+  w->activity_alert = gtk_image_new_from_icon_name ("dialog-warning-symbolic",
+                                                    GTK_ICON_SIZE_MENU);
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->activity_alert),
+                               "mc-error");
+  gtk_widget_set_name (w->activity_alert, "activity-alert");
   w->activity_latest = gtk_label_new ("");
   gtk_widget_set_name (w->activity_latest, "activity-latest");
   gtk_label_set_xalign (GTK_LABEL (w->activity_latest), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (w->activity_latest), PANGO_ELLIPSIZE_END);
   gtk_box_pack_start (GTK_BOX (header), w->activity_button, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (header), w->activity_alert, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (header), w->activity_latest, TRUE, TRUE, 0);
   w->activity_revealer = gtk_revealer_new ();
   gtk_revealer_set_transition_type (GTK_REVEALER (w->activity_revealer),
@@ -215,13 +251,15 @@ build_activity (McWindow *w)
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
   gtk_widget_set_size_request (scroller, -1, 120);
-  gtk_style_context_add_class (gtk_widget_get_style_context (scroller), "mc-inset");
+  gtk_style_context_add_class (gtk_widget_get_style_context (scroller), "mc-log");
   gtk_container_add (GTK_CONTAINER (scroller), view);
   gtk_container_add (GTK_CONTAINER (w->activity_revealer), scroller);
   gtk_box_pack_start (GTK_BOX (w->activity_box), header, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (w->activity_box), w->activity_revealer,
                       FALSE, FALSE, 0);
   gtk_widget_show_all (w->activity_box);
+  gtk_widget_hide (w->activity_alert);
+  gtk_widget_set_no_show_all (w->activity_alert, TRUE);
   gtk_widget_set_no_show_all (w->activity_box, TRUE);
   gtk_widget_hide (w->activity_box);
   g_signal_connect (w->activity_button, "toggled",
@@ -1781,6 +1819,16 @@ on_plugin_action (GSimpleAction *simple, GVariant *parameter,
 
 /* ---- the preview ------------------------------------------------------- */
 
+/* The box shows the entry, and its header says which one. */
+static void
+show_in_preview_box (McWindow *w, const McEntry *entry)
+{
+  gtk_label_set_text (GTK_LABEL (w->preview_name),
+                      entry != NULL && g_strcmp0 (entry->name, "..") != 0
+                          ? entry->name : "");
+  mc_preview_show (w->preview_box, entry);
+}
+
 static void
 update_preview_box (McWindow *w)
 {
@@ -1809,8 +1857,7 @@ update_preview_box (McWindow *w)
       gtk_widget_show_all (w->preview_viewport);
       gtk_widget_show (w->preview_frame);
     }
-  mc_preview_show (w->preview_box,
-                    mc_panel_get_cursor_entry (active_panel (w)));
+  show_in_preview_box (w, mc_panel_get_cursor_entry (active_panel (w)));
 }
 
 static void
@@ -1851,12 +1898,43 @@ build_preview_split (McWindow *w, GtkWidget *panels)
   gtk_viewport_set_shadow_type (GTK_VIEWPORT (w->preview_viewport),
                                 GTK_SHADOW_NONE);
   gtk_container_add (GTK_CONTAINER (scroller), w->preview_viewport);
-  w->preview_frame = gtk_frame_new ("Preview");
+  w->preview_frame = gtk_frame_new (NULL);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->preview_frame),
                                "mc-inset");
   gtk_style_context_add_class (gtk_widget_get_style_context (w->preview_frame),
                                "mc-preview-frame");
-  gtk_container_add (GTK_CONTAINER (w->preview_frame), scroller);
+  /* A header: "Preview", the file shown, and a button that closes the box
+   * (as Shift+F9). */
+  {
+    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *title = gtk_label_new ("Preview");
+    GtkWidget *close = gtk_button_new_from_icon_name ("window-close-symbolic",
+                                                      GTK_ICON_SIZE_MENU);
+
+    gtk_style_context_add_class (gtk_widget_get_style_context (head),
+                                 "mc-preview-head");
+    gtk_style_context_add_class (gtk_widget_get_style_context (title),
+                                 "mc-preview-title");
+    w->preview_name = gtk_label_new ("");
+    gtk_widget_set_name (w->preview_name, "preview-name");
+    gtk_style_context_add_class (gtk_widget_get_style_context (w->preview_name),
+                                 "mc-preview-name");
+    gtk_label_set_xalign (GTK_LABEL (w->preview_name), 0.0);
+    gtk_label_set_ellipsize (GTK_LABEL (w->preview_name),
+                             PANGO_ELLIPSIZE_MIDDLE);
+    gtk_button_set_relief (GTK_BUTTON (close), GTK_RELIEF_NONE);
+    gtk_widget_set_can_focus (close, FALSE);
+    gtk_widget_set_tooltip_text (close, "Close the preview box (Shift+F9)");
+    gtk_actionable_set_action_name (GTK_ACTIONABLE (close), "app.preview-box");
+    gtk_box_pack_start (GTK_BOX (head), title, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (head), w->preview_name, TRUE, TRUE, 0);
+    gtk_box_pack_end (GTK_BOX (head), close, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (box), head, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (box), scroller, TRUE, TRUE, 0);
+    gtk_container_add (GTK_CONTAINER (w->preview_frame), box);
+    gtk_widget_show_all (box);
+  }
   gtk_widget_set_size_request (w->preview_frame, -1, 80);
   gtk_widget_show_all (scroller);
   gtk_widget_set_no_show_all (w->preview_frame, TRUE);
@@ -1901,7 +1979,7 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
   if (settings_get ()->preview && panel == w->panels[w->active])
     mc_preview_show (w->previews[other], mc_panel_get_cursor_entry (panel));
   else if (w->preview_box != NULL && panel == w->panels[w->active])
-    mc_preview_show (w->preview_box, mc_panel_get_cursor_entry (panel));
+    show_in_preview_box (w, mc_panel_get_cursor_entry (panel));
   update_commands (w);
 }
 
@@ -2733,8 +2811,8 @@ build_toolbar (McWindow *w)
     { "insert-text", "Edit (F4)", "win.edit" },
     { NULL },
     { "view-reveal", "Hidden files (Ctrl+H)", "app.show-hidden", TRUE },
-    { "view-preview", "Preview (F9)", "app.preview", TRUE },
-    { "view-preview-box", "Preview box below the panels (Shift+F9)",
+    { "view-preview", "Preview in the other panel (F9)", "app.preview", TRUE },
+    { "view-preview-box", "Preview below the panels (Shift+F9)",
       "app.preview-box", TRUE },
     { "object-flip-horizontal", "Swap the panels (Ctrl+U)", "win.swap" },
     { NULL },
@@ -3135,10 +3213,6 @@ rebuild_drive_bar (McWindow *w)
     g_ptr_array_unref (w->drives);
   w->drives = drives_source ();
 
-  if (w->drives->len > 0)
-    gtk_box_pack_start (GTK_BOX (w->drive_bar),
-                        gtk_separator_new (GTK_ORIENTATION_VERTICAL),
-                        FALSE, FALSE, 6);
   for (i = 0; i < w->drives->len; i++)
     {
       McDrive   *drive = g_ptr_array_index (w->drives, i);
@@ -3247,8 +3321,12 @@ update_bar_arrows (gpointer data)
                    gtk_adjustment_get_page_size (a->h);
 
   a->idle = 0;
-  gtk_widget_set_visible (a->left, value > 0.5);
-  gtk_widget_set_visible (a->right, value < end - 0.5);
+  /* Both arrows while the bar does not fit, so that the buttons do not
+   * move when one appears; the side with nothing more to see is off. */
+  gtk_widget_set_visible (a->left, end > 0.5);
+  gtk_widget_set_visible (a->right, end > 0.5);
+  gtk_widget_set_sensitive (a->left, value > 0.5);
+  gtk_widget_set_sensitive (a->right, value < end - 0.5);
   return G_SOURCE_REMOVE;
 }
 
@@ -3298,6 +3376,16 @@ bar_arrow (const gchar *icon, const gchar *name, BarArrows *a)
   gtk_widget_set_no_show_all (button, TRUE);
   g_signal_connect (button, "clicked", G_CALLBACK (on_bar_arrow_clicked), a);
   return button;
+}
+
+/* The divider of the bars and the panels' one move together. */
+static void
+on_divider_moved (GObject *divider, GParamSpec *pspec, gpointer other)
+{
+  gint position = gtk_paned_get_position (GTK_PANED (divider));
+
+  if (gtk_paned_get_position (GTK_PANED (other)) != position)
+    gtk_paned_set_position (GTK_PANED (other), position);
 }
 
 static GtkWidget *
@@ -3413,7 +3501,10 @@ build_key_bar (void)
       gtk_label_set_ellipsize (GTK_LABEL (word), PANGO_ELLIPSIZE_END);
       gtk_box_pack_start (GTK_BOX (row), cap, FALSE, FALSE, 0);
       gtk_box_pack_start (GTK_BOX (row), word, FALSE, FALSE, 0);
-      gtk_widget_set_halign (row, GTK_ALIGN_CENTER);
+      /* Each pair from the left of its cell, all at the same inset, so
+       * that the eye finds the keys in a line. */
+      gtk_widget_set_halign (row, GTK_ALIGN_START);
+      gtk_widget_set_margin_start (row, 6);
       gtk_container_add (GTK_CONTAINER (button), row);
       gtk_widget_set_tooltip_text (button, keys[i].label);
       g_free (key);
@@ -3502,6 +3593,7 @@ mc_window_new (GtkApplication *app)
 
   paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
   gtk_widget_set_name (paned, "panels");
+  w->panels_paned = paned;
   gtk_paned_pack1 (GTK_PANED (paned), w->sides[0], TRUE, FALSE);
   gtk_paned_pack2 (GTK_PANED (paned), w->sides[1], TRUE, FALSE);
 
@@ -3528,15 +3620,19 @@ mc_window_new (GtkApplication *app)
       GTK_SCROLLED_WINDOW (w->bookmark_scroller), TRUE);
   gtk_widget_set_name (w->bookmark_scroller, "bookmark-scroller");
   gtk_widget_set_name (w->drive_scroller, "drive-scroller");
-  /* Two halves, as the panels under them: the bookmarks over the left
-   * one, the disks over the right one; the one left alone takes all. */
-  w->bars = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_box_set_homogeneous (GTK_BOX (w->bars), TRUE);
+  /* The bookmarks over the left panel, the disks over the right one, split
+   * where the panels are: the row is a divider of its own that follows
+   * theirs (and moves it, if dragged). The one left alone takes all. */
+  w->bars = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
   gtk_widget_set_name (w->bars, "bars");
   w->bookmark_strip = bar_strip (w->bookmark_scroller, "bookmark");
   w->drive_strip = bar_strip (w->drive_scroller, "drive");
-  gtk_box_pack_start (GTK_BOX (w->bars), w->bookmark_strip, TRUE, TRUE, 0);
-  gtk_box_pack_start (GTK_BOX (w->bars), w->drive_strip, TRUE, TRUE, 0);
+  gtk_paned_pack1 (GTK_PANED (w->bars), w->bookmark_strip, TRUE, TRUE);
+  gtk_paned_pack2 (GTK_PANED (w->bars), w->drive_strip, TRUE, TRUE);
+  g_signal_connect (paned, "notify::position",
+                    G_CALLBACK (on_divider_moved), w->bars);
+  g_signal_connect (w->bars, "notify::position",
+                    G_CALLBACK (on_divider_moved), paned);
   scroller = w->bars;
   rebuild_bookmark_bar (w);
   w->monitor = g_volume_monitor_get ();

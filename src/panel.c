@@ -1736,9 +1736,38 @@ on_view_style_updated (GtkWidget *view, gpointer user_data)
   gtk_style_context_get_color (style, GTK_STATE_FLAG_NORMAL, &fg);
   p->stripe = fg;
   p->stripe.alpha *= 0.035;
-  fg.alpha *= 0.66;
+  fg.alpha *= 0.80;
   for (i = 0; i < p->n_quiet; i++)
     g_object_set (p->quiet[i], "foreground-rgba", &fg, NULL);
+
+  /* Size, date and rights as wide as their widest value can be, in the
+   * font in use: the columns stand at the same place in both panels, what
+   * ever the files, and the two lists can be compared at a glance. */
+  {
+    gchar       *size = g_format_size (G_GUINT64_CONSTANT (999900000));
+    const gchar *widest[][2] = { { size, "999 bytes" },
+                                 { "8888-88-88 88:88", NULL },
+                                 { "drwxrwxrwx", NULL } };
+
+    for (i = 0; i < p->n_quiet && i < G_N_ELEMENTS (widest); i++)
+      {
+        gint width = 0, natural, k;
+
+        for (k = 0; k < 2 && widest[i][k] != NULL; k++)
+          {
+            /* bold: as a marked file is written */
+            g_object_set (p->quiet[i], "text", widest[i][k],
+                          "weight", PANGO_WEIGHT_BOLD, NULL);
+            gtk_cell_renderer_get_preferred_width (p->quiet[i], view, NULL,
+                                                   &natural);
+            width = MAX (width, natural);
+          }
+        g_object_set (p->quiet[i], "text", NULL, "weight", PANGO_WEIGHT_NORMAL,
+                      NULL);
+        gtk_tree_view_column_set_min_width (p->columns[i], width + 4);
+      }
+    g_free (size);
+  }
 }
 
 /* Every other row a shade darker, just enough to follow a line from the
@@ -1817,6 +1846,7 @@ add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
   gtk_tree_view_column_set_cell_data_func (view_column, renderer,
                                            quiet_unless_selected, p, NULL);
   gtk_tree_view_column_set_alignment (view_column, xalign);
+  gtk_tree_view_column_set_resizable (view_column, TRUE);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), view_column);
   return view_column;
 }
