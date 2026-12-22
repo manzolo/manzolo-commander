@@ -64,6 +64,15 @@ info_new (guint32 mode, gboolean with_created)
   return info;
 }
 
+/* The folder of file:///srv/data as the system writes it. */
+#ifdef G_OS_WIN32
+#define SRV      "\\srv"
+#define SRV_DATA "\\srv\\data"
+#else
+#define SRV      "/srv"
+#define SRV_DATA "/srv/data"
+#endif
+
 static void
 test_file (void)
 {
@@ -76,7 +85,7 @@ test_file (void)
   Expected   expected[] = {
     { "name", "Name", "report.txt" },
     { "kind", "Kind", kind },
-    { "location", "Location", "/srv/data" },
+    { "location", "Location", SRV_DATA },
     { "size", "Size", "1.4\u00a0MB (1412345 bytes)" },
     { "modified", "Modified", "2026-12-20 10:19:33" },
     { "accessed", "Accessed", "2026-01-02 03:04:05" },
@@ -107,7 +116,7 @@ test_folder (void)
   Expected   expected[] = {
     { "name", "Name", "data" },
     { "kind", "Kind", "Folder" },
-    { "location", "Location", "/srv" },
+    { "location", "Location", SRV },
     { "size", "Size", "Counting…" },
     { "modified", "Modified", "2026-12-20 10:19:33" },
     { "accessed", "Accessed", "2026-01-02 03:04:05" },
@@ -136,7 +145,7 @@ test_link (void)
   Expected   expected[] = {
     { "name", "Name", "latest" },
     { "kind", "Kind", "Link to a folder" },
-    { "location", "Location", "/srv/data" },
+    { "location", "Location", SRV_DATA },
     { "target", "Points to", "../2026/run" },
     { "size", "Size", "9 bytes" },
     { "modified", "Modified", "2026-12-20 10:19:33" },
@@ -172,7 +181,7 @@ test_without_info (void)
   Expected   expected[] = {
     { "name", "Name", "old.bin" },
     { "kind", "Kind", kind },
-    { "location", "Location", "/srv/data" },
+    { "location", "Location", SRV_DATA },
     { "size", "Size", "1 byte" },
     { "modified", "Modified", "2025-06-30 23:59:59" },
     { "permissions", "Permissions", "rw------- (600)" },
@@ -180,7 +189,7 @@ test_without_info (void)
   Expected   expected_bare[] = {
     { "name", "Name", "bare" },
     { "kind", "Kind", kind },
-    { "location", "Location", "/srv/data" },
+    { "location", "Location", SRV_DATA },
     { "size", "Size", "0 bytes" },
     { "modified", "Modified", "Not known" },
   };

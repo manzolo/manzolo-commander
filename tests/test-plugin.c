@@ -146,7 +146,9 @@ optional_plugins (void)
 {
   return (has_pdf_preview () ? 1 : 0) + (has_plugin ("compress") ? 1 : 0) +
          (has_plugin ("archive-preview") ? 1 : 0) +
-         (has_plugin ("media-preview") ? 1 : 0) + 2; /* thumbnails and SSH places */
+         (has_plugin ("media-preview") ? 1 : 0) +
+         (has_plugin ("thumbnail-preview") ? 1 : 0) +
+         (has_plugin ("ssh-places") ? 1 : 0);
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and
@@ -218,6 +220,11 @@ test_thumbnail_preview (void)
   const McPreviewer *p = previewer_named ("thumbnail-preview.thumbnailers");
   McEntry            entry = { 0 };
 
+  if (!has_plugin ("thumbnail-preview"))
+    {
+      g_test_skip ("no thumbnail-preview plugin here (Unix only)");
+      return;
+    }
   g_assert_nonnull (p);
   entry.name = (gchar *) "x";
   entry.uri = (gchar *) "file:///tmp/x";
@@ -317,6 +324,12 @@ test_ssh_menu (void)
   const GPtrArray *menu = mc_plugins_get_menu_actions ();
   const McAction *action = mc_plugins_find_action ("ssh-places.connect");
 
+  if (!has_plugin ("ssh-places"))
+    {
+      g_test_skip ("no ssh-places plugin here (Unix only)");
+      g_assert_cmpuint (menu->len, ==, 0);
+      return;
+    }
   g_assert_cmpuint (menu->len, ==, 1);
   g_assert_true (menu->pdata[0] == action);
   g_assert_cmpstr (action->label, ==, "SSH Places…");

@@ -111,10 +111,17 @@ test_defaults (void)
   gchar     *path = g_build_filename (g_get_home_dir (), "Scaricati", NULL);
   gchar     *downloads = g_filename_to_uri (path, NULL, NULL);
 
-  g_assert_cmpuint (list->len, ==, 3);
   assert_bookmark (list, 0, "Home", home, "user-home");
+#ifdef G_OS_UNIX
+  g_assert_cmpuint (list->len, ==, 3);
   g_assert_cmpstr (((McBookmark *) list->pdata[1])->icon, ==, "user-desktop");
   assert_bookmark (list, 2, "Scaricati", downloads, "folder-download");
+#else
+  /* Windows knows its folders by itself, not from the files made in
+   * main(): the Desktop and the others are those of the account. */
+  g_assert_cmpuint (list->len, >, 1);
+  g_assert_cmpstr (((McBookmark *) list->pdata[1])->icon, ==, "user-desktop");
+#endif
   g_ptr_array_unref (list);
   g_free (home);
   g_free (path);

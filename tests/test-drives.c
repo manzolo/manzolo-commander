@@ -41,7 +41,13 @@ test_collect (void)
   mounts = g_list_append (mounts, root);
 
   d = mc_drives_collect (volumes, mounts);
+#ifdef G_OS_WIN32
+  /* On Windows every disk is a root: the one at "/" is shown too. */
+  g_assert_cmpuint (d->len, ==, 4);
+  g_assert_cmpstr (at (d, 3)->name, ==, "Filesystem");
+#else
   g_assert_cmpuint (d->len, ==, 3);
+#endif
   g_assert_cmpstr (at (d, 0)->name, ==, "STICK");
   g_assert_true (at (d, 0)->mount == stick_m);
   g_assert_cmpstr (at (d, 1)->name, ==, "Backup disk");

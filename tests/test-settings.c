@@ -200,11 +200,19 @@ static void
 test_unwritable_path (void)
 {
   Settings s;
+  gchar   *file = NULL, *path;
+  gint     fd = g_file_open_tmp ("manzolo-commander-XXXXXX", &file, NULL);
 
+  /* A folder cannot be made inside a file, on any system. */
+  g_assert_cmpint (fd, >=, 0);
+  g_close (fd, NULL);
+  path = g_build_filename (file, "manzolo-commander", "settings.ini", NULL);
   settings_set_defaults (&s);
-  g_assert_false (settings_save_to (&s,
-                                    "/proc/manzolo-commander/settings.ini"));
+  g_assert_false (settings_save_to (&s, path));
   settings_clear (&s);
+  g_remove (file);
+  g_free (path);
+  g_free (file);
 }
 
 int

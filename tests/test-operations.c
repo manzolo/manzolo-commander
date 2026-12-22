@@ -797,10 +797,14 @@ register_test_providers (void)
 static gchar *
 scheme_uri_of (Fixture *f, const gchar *scheme, const gchar *relative)
 {
+  /* The file's URI under another scheme: on Windows a path is not what
+   * follows "file://" (C:\\tmp is file:///C:/tmp). */
   gchar *path = path_of (f, relative);
-  gchar *uri = g_strconcat (scheme, "://", path, NULL);
+  gchar *file_uri = g_filename_to_uri (path, NULL, NULL);
+  gchar *uri = g_strconcat (scheme, file_uri + strlen ("file"), NULL);
 
   g_free (path);
+  g_free (file_uri);
   return uri;
 }
 

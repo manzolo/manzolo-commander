@@ -15,9 +15,14 @@ mc_drive_free (McDrive *drive)
   g_free (drive);
 }
 
+/* The root of the Unix tree is not a disk to show: it is where the others
+ * hang. On Windows every disk is a root of its own, C: included. */
 static gboolean
 is_system_root (GMount *mount)
 {
+#ifdef G_OS_WIN32
+  return FALSE;
+#else
   GFile   *root = g_mount_get_root (mount);
   gchar   *path = g_file_get_path (root);
   gboolean result = g_strcmp0 (path, "/") == 0;
@@ -25,6 +30,7 @@ is_system_root (GMount *mount)
   g_free (path);
   g_object_unref (root);
   return result;
+#endif
 }
 
 GPtrArray *
