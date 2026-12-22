@@ -222,6 +222,36 @@ test_compare (void)
   /* Folders have no size to speak of: among them the name decides. */
   g_assert_cmpint (mc_entry_compare (&dir_a, &dir_b, MC_SORT_SIZE, FALSE),
                    <, 0);
+
+  /* By extension: none before "PDF" before "txt", whatever the case; the
+   * name decides among files of one kind, and always among folders. */
+  {
+    McEntry pdf = entry ("zeta.PDF", FALSE, 1, 1);
+    McEntry none = entry ("zzz", FALSE, 1, 1);
+    McEntry dir_x = entry ("b.zip", TRUE, 0, 1);
+    McEntry dir_y = entry ("c.aaa", TRUE, 0, 1);
+
+    g_assert_cmpint (mc_entry_compare (&pdf, &file9, MC_SORT_EXT, FALSE), <, 0);
+    g_assert_cmpint (mc_entry_compare (&pdf, &file9, MC_SORT_NAME, FALSE), >, 0);
+    g_assert_cmpint (mc_entry_compare (&none, &pdf, MC_SORT_EXT, FALSE), <, 0);
+    g_assert_cmpint (mc_entry_compare (&pdf, &file9, MC_SORT_EXT, TRUE), >, 0);
+    g_assert_cmpint (mc_entry_compare (&file9, &file10, MC_SORT_EXT, FALSE),
+                     <, 0);
+    g_assert_cmpint (mc_entry_compare (&dir_x, &dir_y, MC_SORT_EXT, FALSE),
+                     <, 0);
+  }
+}
+
+static void
+test_name_extension (void)
+{
+  g_assert_cmpstr (mc_name_extension ("report.pdf"), ==, "pdf");
+  g_assert_cmpstr (mc_name_extension ("archive.tar.gz"), ==, "gz");
+  g_assert_cmpstr (mc_name_extension ("README"), ==, "");
+  /* A hidden file is not all extension, and a dot at the end is none. */
+  g_assert_cmpstr (mc_name_extension (".profile"), ==, "");
+  g_assert_cmpstr (mc_name_extension (".config.bak"), ==, "bak");
+  g_assert_cmpstr (mc_name_extension ("odd."), ==, "");
 }
 
 static void
@@ -504,6 +534,7 @@ main (int argc, char **argv)
   g_test_add_func ("/vfs/parent-and-child", test_parent_and_child);
   g_test_add_func ("/vfs/uri-from-input", test_uri_from_input);
   g_test_add_func ("/vfs/compare", test_compare);
+  g_test_add_func ("/vfs/name-extension", test_name_extension);
   g_test_add_func ("/vfs/format-mode", test_format_mode);
   g_test_add_func ("/vfs/entry-copy", test_entry_copy);
   g_test_add_func ("/vfs/content-types-and-icons",

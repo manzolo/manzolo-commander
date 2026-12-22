@@ -5,7 +5,7 @@ written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
 
-This is version 0.12.0: the two panels, the file operations and the plugin
+This is version 0.13.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -41,15 +41,20 @@ deleted, renamed or compressed, and what failed.
 ## What it does
 
 - Two independent panels side by side, each with an editable path bar, a
-  detailed list (name, size, date, permissions) and a status line. Every
+  detailed list (name, extension, size, date, permissions) and a status
+  line that says what is marked out of what there is ("5 bytes / 10 bytes
+  in 1 / 3 files, 0 / 1 folder"). Over the path, the room left on the disk
+  of the folder, in words and as a meter. A folder says `<DIR>` until it is
+  measured; marked rows are red. Every
   file has the icon of its kind (image, PDF, archive, script...); the
   desktop's own folders (home, Desktop, Downloads...) have theirs, and links
   an arrow
-- Subtle raised panel cards, an accent edge on the active side, shaded path
-  bars and headers, bookmark chips and function-key keycaps. Status lines
-  and the preview box are inset. All relief uses GTK 3 CSS and theme colors,
-  in light and dark with desktop or Manzolo icons; file rows and listing
-  behavior are unchanged
+- The look is Total Commander's, flat: two square panels with nothing
+  wasted around them, the path on a strip filled with the accent on the
+  active side, thin ruled column titles, close rows, small flat buttons for
+  bookmarks and disks, and the function keys as one bar as wide as the
+  window. All of it is GTK 3 CSS on theme colors, in light and dark with
+  desktop or Manzolo icons
 - *View › Activity Log* enables a small button below the panels. Click it
   to slide the history open or closed; each new result also appears beside
   the button for five seconds. The setting is `view/activity-log` in
@@ -96,7 +101,7 @@ deleted, renamed or compressed, and what failed.
 - Copy, move, delete, rename, new folder, new file. Copy, move and delete
   run in a worker thread, with a dialog to stop them if they take long; a
   copy shows how many bytes are done ("120 MB of 400 MB")
-- The wastebasket: F8 moves to it, with no question (it can be brought
+- The wastebasket: F8 moves to it, after asking (Enter says yes; it can be brought
   back); Shift+F8 deletes for good, after asking with a red button.
   *Go › Wastebasket* shows it, with *Restore* and *Empty Wastebasket*
   (needs GVfs; without it F8 still works, through the freedesktop.org
@@ -115,8 +120,9 @@ deleted, renamed or compressed, and what failed.
   a server that is off never freezes the window. The folders of last time
   come back the same way. A folder that cannot be opened,
   remote or local, leaves the panel at home and a line in the activity log
-- *View › Columns*, or a right click on the headers: Size, Modified and
-  Permissions shown or not, in both panels, remembered
+- *View › Columns*, or a right click on the headers: Ext, Size, Modified
+  and Permissions shown or not, in both panels, remembered; a click on Ext
+  sorts by extension. Without the Ext column the names are whole again
 - The panels follow the folder: a file that another program adds, changes
   or removes shows by itself, and a folder that is deleted leaves the panel
   on the nearest one above. Coming back to the window from another program
@@ -210,14 +216,17 @@ deleted, renamed or compressed, and what failed.
 |---|---|
 | Tab | The other panel |
 | Enter / Backspace | Open or enter / the folder above |
-| Insert, Ctrl+click | Mark the row |
+| Insert, Ctrl+click | Mark the row (Insert moves on to the next) |
+| Space | Mark the row and stay on it; it does not open it |
+| Shift+Down / Shift+Up | Mark the row and move on, down or up |
+| Shift+click | Mark from the cursor to the row clicked |
 | Ctrl+A / keypad `*` | Mark all / invert the marks |
 | F2 or Shift+F6 | Rename |
 | F3 | Open with the default program |
 | F4 / Shift+F4 | Edit / new file |
 | F5 / F6 | Copy / move to the other panel |
 | F7 | New folder |
-| F8 or Delete | To the wastebasket (in it: delete for good) |
+| F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |

@@ -16,7 +16,8 @@ typedef struct {
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
   gboolean bookmark_bar;  /* the bookmarks under the toolbar */
   gboolean drive_bar;     /* the disks, after the bookmarks */
-  gboolean column_size;   /* the panels' columns besides the name */
+  gboolean column_ext;    /* the panels' columns besides the name */
+  gboolean column_size;
   gboolean column_date;
   gboolean column_mode;
   gint     width;         /* window size, pixels */

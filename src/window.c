@@ -1173,8 +1173,43 @@ delete_for_good (McWindow *w, GPtrArray *items)
   g_free (question);
 }
 
-/* F8 and Delete: to the wastebasket, without a question (it can be put
- * back). In the wastebasket itself, delete for good, after asking. */
+/* The question before the wastebasket: what goes there can be put back,
+ * but a key pressed by mistake on a run of marked rows should not take
+ * them away unseen. Enter says yes, as in Total Commander. */
+static void
+move_to_wastebasket (McWindow *w, GPtrArray *items)
+{
+  gchar *question;
+
+  if (items->len == 1)
+    {
+      const McEntry *item = g_ptr_array_index (items, 0);
+      gchar         *name = g_filename_display_name (item->name);
+
+      question = g_strdup_printf (
+          item->is_dir && !item->is_symlink
+              ? "Move the folder “%s” and everything in it to the wastebasket?"
+              : "Move “%s” to the wastebasket?",
+          name);
+      g_free (name);
+    }
+  else
+    question = g_strdup_printf ("Move %u items to the wastebasket?",
+                                items->len);
+
+  if (ask_choice (w, question,
+                  "They can be put back from the wastebasket.",
+                  "_Cancel", GTK_RESPONSE_CANCEL,
+                  "Move to _Wastebasket", GTK_RESPONSE_YES, NULL)
+      == GTK_RESPONSE_YES)
+    job_start (w, JOB_TRASH, items, NULL, NULL, FALSE);
+  else
+    g_ptr_array_unref (items);
+  g_free (question);
+}
+
+/* F8 and Delete: to the wastebasket, after asking. In the wastebasket
+ * itself, delete for good, after asking. */
 static void
 on_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
@@ -1192,7 +1227,7 @@ on_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (mc_op_in_trash (mc_panel_get_location (active_panel (w))))
     delete_for_good (w, items);
   else
-    job_start (w, JOB_TRASH, items, NULL, NULL, FALSE);
+    move_to_wastebasket (w, items);
 }
 
 /* Shift+F8 and Shift+Delete. */
@@ -3489,7 +3524,7 @@ build_key_bar (void)
   for (i = 0; i < G_N_ELEMENTS (keys); i++)
     {
       GtkWidget   *button = gtk_button_new ();
-      GtkWidget   *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+      GtkWidget   *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
       const gchar *space = strchr (keys[i].label, ' ');
       gchar       *key = g_strndup (keys[i].label, space - keys[i].label);
       GtkWidget   *cap = gtk_label_new (key);
@@ -3501,10 +3536,9 @@ build_key_bar (void)
       gtk_label_set_ellipsize (GTK_LABEL (word), PANGO_ELLIPSIZE_END);
       gtk_box_pack_start (GTK_BOX (row), cap, FALSE, FALSE, 0);
       gtk_box_pack_start (GTK_BOX (row), word, FALSE, FALSE, 0);
-      /* Each pair from the left of its cell, all at the same inset, so
-       * that the eye finds the keys in a line. */
-      gtk_widget_set_halign (row, GTK_ALIGN_START);
-      gtk_widget_set_margin_start (row, 6);
+      /* Each pair in the middle of its cell, as on Total Commander's
+       * button bar: the cells are as wide as one another. */
+      gtk_widget_set_halign (row, GTK_ALIGN_CENTER);
       gtk_container_add (GTK_CONTAINER (button), row);
       gtk_widget_set_tooltip_text (button, keys[i].label);
       g_free (key);
@@ -3696,7 +3730,8 @@ mc_window_apply_settings (GtkWidget *window)
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
   for (gint i = 0; i < 2; i++)
-    mc_panel_set_columns (w->panels[i], settings_get ()->column_size,
+    mc_panel_set_columns (w->panels[i], settings_get ()->column_ext,
+                          settings_get ()->column_size,
                           settings_get ()->column_date,
                           settings_get ()->column_mode);
   if (w->sides[0] != NULL)

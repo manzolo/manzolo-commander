@@ -7,7 +7,8 @@
 typedef enum {
   MC_SORT_NAME,
   MC_SORT_SIZE,
-  MC_SORT_DATE
+  MC_SORT_DATE,
+  MC_SORT_EXT
 } McSortColumn;
 
 /* Registers the built-in provider. Call once, before anything else. */
@@ -42,6 +43,11 @@ McEntry *mc_entry_copy (const McEntry *entry);
 /* Folders before files, then by the column; names break the ties. */
 gint mc_entry_compare (const McEntry *a, const McEntry *b,
                        McSortColumn column, gboolean descending);
+
+/* The extension of a file name, without the dot: what follows the last
+ * dot, unless the name starts with it (".profile" has none) or ends with
+ * it. A pointer into `name`: to its end when there is no extension. */
+const gchar *mc_name_extension (const gchar *name);
 
 /* "drwxr-xr-x", or "" when the permissions are not known. */
 gchar *mc_entry_format_mode (const McEntry *entry);

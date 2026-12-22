@@ -1671,12 +1671,10 @@ test_focus_inside (void)
 static gchar *
 status_text (gint side)
 {
+  /* "5 bytes / 10 bytes in 1 / 3 files, 0 / 1 folder" */
   GtkWidget *label = find_widget (mc_panel_get_widget (panel (side)),
-                                  is_label_containing, "item");
+                                  is_label_containing, " folder");
 
-  if (label == NULL)
-    label = find_widget (mc_panel_get_widget (panel (side)),
-                         is_label_containing, "marked");
   return label != NULL ? g_strdup (gtk_label_get_text (GTK_LABEL (label)))
                        : NULL;
 }
@@ -1920,11 +1918,11 @@ test_folder_tools (void)
    * size; nothing in the column before. */
   mc_panel_select_name (panel (0), "tree");
   CHECK (has_accel ("win.folder-size", "<Primary>space"));
-  CHECK (size_cell_says (0, "tree", ""));
+  CHECK (size_cell_says (0, "tree", "<DIR>"));
   g_action_group_activate_action (G_ACTION_GROUP (window ()), "folder-size",
                                   NULL);
   CHECK (wait_for_size ("tree", 150));
-  CHECK (size_cell_says (0, "tree2", ""));
+  CHECK (size_cell_says (0, "tree2", "<DIR>"));
 
   /* Ctrl+R keeps what was measured; the marked total counts it. */
   mc_panel_reload (panel (0));
@@ -1935,8 +1933,8 @@ test_folder_tools (void)
   CHECK (wait_for_size ("tree2", 3));
   CHECK (wait_for_size ("tree", 150));
   status = status_text (0);
-  CHECK (g_strcmp0 (status, "3 of 3 marked — 160 bytes") == 0);
-  if (g_strcmp0 (status, "3 of 3 marked — 160 bytes") != 0)
+  CHECK (g_strcmp0 (status, "160 bytes / 160 bytes in 1 / 1 file, 2 / 2 folders") == 0);
+  if (g_strcmp0 (status, "160 bytes / 160 bytes in 1 / 1 file, 2 / 2 folders") != 0)
     g_printerr ("status: %s\n", status);
   g_free (status);
 
@@ -1950,7 +1948,7 @@ test_folder_tools (void)
                                   NULL);
   CHECK (wait_for_size ("tree2", 3));
   wait_ms (300);
-  CHECK (size_cell_says (0, "tree", ""));
+  CHECK (size_cell_says (0, "tree", "<DIR>"));
 
   /* On a file, with nothing marked: it says there is nothing to do. */
   mc_panel_reload (panel (0));
@@ -2068,7 +2066,7 @@ test_folder_tools (void)
   CHECK (wait_for_size ("tree", 150));
   mc_panel_go_up (panel (0));
   mc_panel_set_location (panel (0), uri);
-  CHECK (size_cell_says (0, "tree", ""));
+  CHECK (size_cell_says (0, "tree", "<DIR>"));
 
   /* Back to the window after another program changed the folder: the
    * new file shows, the mark and the cursor stay where they were. */
@@ -2087,8 +2085,8 @@ test_folder_tools (void)
     g_free (size);
   }
   status = status_text (0);
-  CHECK (g_strcmp0 (status, "1 of 4 marked — 7 bytes") == 0);
-  if (g_strcmp0 (status, "1 of 4 marked — 7 bytes") != 0)
+  CHECK (g_strcmp0 (status, "7 bytes / 10 bytes in 1 / 2 files, 0 / 2 folders") == 0);
+  if (g_strcmp0 (status, "7 bytes / 10 bytes in 1 / 2 files, 0 / 2 folders") != 0)
     g_printerr ("status: %s\n", status);
   g_free (status);
   CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
@@ -2339,10 +2337,16 @@ next_step (gpointer user_data)
       CHECK (mc_panel_get_n_entries (panel (1)) == 4);
       break;
 
-    case 8:     /* F8: to the wastebasket, without a question */
+    case 8:     /* F8: to the wastebasket, after a question. "Cancel"
+                 * leaves the folder where it is; then yes. */
       mc_panel_select_name (panel (0), "documenti");
+      answer_later (300, GTK_RESPONSE_CANCEL);
       win_action ("delete");
-      CHECK (open_dialog () == NULL);
+      wait_ms (300);
+      CHECK (exists ("sinistra/documenti"));
+      CHECK (!mc_window_is_busy (window ()));
+      answer_later (300, GTK_RESPONSE_YES);
+      win_action ("delete");
       break;
 
     case 9:
@@ -3150,6 +3154,204 @@ test_bars (void)
   }
   g_action_group_change_action_state (app, "bookmark-bar",
                                       g_variant_new_boolean (TRUE));
+
+  /* The look taken from Total Commander: the extension in a column of
+   * its own, <DIR> for a folder, what is marked out of what there is
+   * under the list, the room left on the disk over it. */
+  {
+    gchar             *before = g_strdup (mc_panel_get_location (panel (0)));
+    gchar             *uri = uri_of ("look");
+    GtkTreeView       *view = GTK_TREE_VIEW (list_of (0));
+    GtkTreeModel      *model = gtk_tree_view_get_model (view);
+    GtkTreeIter        iter;
+    gchar             *text, *first = NULL;
+    gint               k;
+
+    g_mkdir_with_parents (path_of ("look/folder.d"), 0755);
+    write_file ("look/report.pdf", "12345");
+    write_file ("look/archive.tar.gz", "xyz");
+    write_file ("look/README", "ab");
+    mc_panel_set_location (panel (0), uri);
+    mc_panel_grab_focus (panel (0));
+
+    text = row_text (0, "report.pdf", 7);
+    CHECK (g_strcmp0 (text, "report") == 0);
+    g_free (text);
+    text = row_text (0, "report.pdf", 8);
+    CHECK (g_strcmp0 (text, "pdf") == 0);
+    g_free (text);
+    text = row_text (0, "archive.tar.gz", 7);
+    CHECK (g_strcmp0 (text, "archive.tar") == 0);
+    g_free (text);
+    text = row_text (0, "archive.tar.gz", 8);
+    CHECK (g_strcmp0 (text, "gz") == 0);
+    g_free (text);
+    text = row_text (0, "README", 8);
+    CHECK (g_strcmp0 (text, "") == 0);
+    g_free (text);
+    /* A folder keeps its whole name, dot and all. */
+    text = row_text (0, "folder.d", 7);
+    CHECK (g_strcmp0 (text, "folder.d") == 0);
+    g_free (text);
+    text = row_text (0, "folder.d", 8);
+    CHECK (g_strcmp0 (text, "") == 0);
+    g_free (text);
+    CHECK (size_cell_says (0, "folder.d", "<DIR>"));
+
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 0 / 1 folder")
+           == 0);
+    g_free (text);
+    mc_panel_select_name (panel (0), "report.pdf");
+    press_key (0, GDK_KEY_Insert);
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "5 bytes / 10 bytes in 1 / 3 files, 0 / 1 folder")
+           == 0);
+    if (g_strcmp0 (text, "5 bytes / 10 bytes in 1 / 3 files, 0 / 1 folder") != 0)
+      g_printerr ("status: %s\n", text);
+    g_free (text);
+    mc_panel_select_name (panel (0), "report.pdf");
+    press_key (0, GDK_KEY_Insert);
+
+    /* Space marks the row and stays there: it opens neither a file nor
+     * a folder, as Enter does. */
+    mc_panel_select_name (panel (0), "folder.d");
+    press_key (0, GDK_KEY_space);
+    CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), uri) == 0);
+    CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+           g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
+                        "folder.d"));
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 1 / 1 folder")
+           == 0);
+    g_free (text);
+    press_key (0, GDK_KEY_space);
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 0 / 1 folder")
+           == 0);
+    g_free (text);
+
+    /* Shift+click marks from the cursor to the row clicked, down or up;
+     * Shift+Down and Shift+Up mark and move on. By name the rows are
+     * folder.d, archive.tar.gz (3 bytes), README (2), report.pdf (5). */
+    mc_panel_select_name (panel (0), "archive.tar.gz");
+    mc_panel_mark_through (panel (0), "report.pdf");
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "10 bytes / 10 bytes in 3 / 3 files, 0 / 1 folder")
+           == 0);
+    g_free (text);
+    CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+           g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
+                        "report.pdf"));
+    press_modified_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
+    press_key (0, GDK_KEY_KP_Multiply);         /* all, inverted: none */
+    mc_panel_select_name (panel (0), "report.pdf");
+    mc_panel_mark_through (panel (0), "README");
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "7 bytes / 10 bytes in 2 / 3 files, 0 / 1 folder")
+           == 0);
+    g_free (text);
+    press_modified_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
+    press_key (0, GDK_KEY_KP_Multiply);
+    mc_panel_select_name (panel (0), "archive.tar.gz");
+    press_modified_key (0, GDK_KEY_Down, GDK_SHIFT_MASK);
+    press_modified_key (0, GDK_KEY_Down, GDK_SHIFT_MASK);
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "5 bytes / 10 bytes in 2 / 3 files, 0 / 1 folder")
+           == 0);
+    g_free (text);
+    CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+           g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
+                        "report.pdf"));
+    press_modified_key (0, GDK_KEY_Up, GDK_SHIFT_MASK);
+    text = status_text (0);
+    CHECK (g_strcmp0 (text, "10 bytes / 10 bytes in 3 / 3 files, 0 / 1 folder")
+           == 0);
+    if (g_strcmp0 (text, "10 bytes / 10 bytes in 3 / 3 files, 0 / 1 folder") != 0)
+      g_printerr ("status: %s\n", text);
+    g_free (text);
+    CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+           g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
+                        "README"));
+    press_modified_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
+    press_key (0, GDK_KEY_KP_Multiply);
+
+    /* The menu of a right click on the column titles, and a choice of
+     * "Size" in it: the column goes away, and comes back. The menu is
+     * not shown (Broadway cannot): its signals are sent in GTK's order. */
+    for (k = 0; k < 2; k++)
+      {
+        GtkWidget *menu = mc_panel_columns_popup (panel (0));
+        GList     *items = gtk_container_get_children (GTK_CONTAINER (menu));
+        GList     *l;
+        GtkWidget *size_item = NULL;
+
+        for (l = items; l != NULL; l = l->next)
+          if (GTK_IS_MENU_ITEM (l->data) &&
+              g_strcmp0 (gtk_menu_item_get_label (l->data), "_Size") == 0)
+            size_item = l->data;
+        g_list_free (items);
+        CHECK (size_item != NULL);
+        if (size_item != NULL)
+          {
+            /* What GTK does on a click in a menu that is up: it says
+             * "deactivate" first, then activates the item, then says
+             * "selection-done". */
+            g_object_ref (menu);
+            g_object_ref (size_item);
+            g_signal_emit_by_name (menu, "deactivate");
+            if (gtk_widget_get_parent (size_item) != NULL)
+              gtk_menu_shell_activate_item (GTK_MENU_SHELL (menu), size_item,
+                                            TRUE);
+            g_object_unref (size_item);
+            g_object_unref (menu);
+          }
+        wait_ms (100);
+        CHECK (settings_get ()->column_size == (k == 1));
+        CHECK (mc_panel_column_shown (panel (0), "Size") == (k == 1));
+      }
+    if (!settings_get ()->column_size)      /* whatever happened, back on */
+      g_action_group_change_action_state (app, "column-size",
+                                          g_variant_new_boolean (TRUE));
+
+    /* The disk answers in the background. */
+    for (k = 0; k < 40 && find_widget (mc_panel_get_widget (panel (0)),
+                                       is_label_containing, " free of ") == NULL;
+         k++)
+      wait_ms (50);
+    CHECK (find_widget (mc_panel_get_widget (panel (0)), is_label_containing,
+                        " free of ") != NULL);
+
+    /* A click on Ext sorts by extension: the file without one first,
+     * then gz, then pdf; by name it is archive, README, report. */
+    gtk_tree_view_column_clicked (gtk_tree_view_get_column (view, 1));
+    if (gtk_tree_model_iter_nth_child (model, &iter, NULL, 2))
+      gtk_tree_model_get (model, &iter, 1, &first, -1);
+    CHECK (g_strcmp0 (first, "README") == 0);
+    g_clear_pointer (&first, g_free);
+    gtk_tree_view_column_clicked (gtk_tree_view_get_column (view, 0));
+    if (gtk_tree_model_iter_nth_child (model, &iter, NULL, 2))
+      gtk_tree_model_get (model, &iter, 1, &first, -1);
+    CHECK (g_strcmp0 (first, "archive.tar.gz") == 0);
+    g_free (first);
+    wait_ms (200);
+    take_snapshot ("25-look-commander.png");
+
+    /* View > Columns > Ext takes the column away, in both panels. */
+    CHECK (mc_panel_column_shown (panel (0), "Ext"));
+    g_action_group_change_action_state (app, "column-ext",
+                                        g_variant_new_boolean (FALSE));
+    CHECK (!mc_panel_column_shown (panel (0), "Ext"));
+    CHECK (!mc_panel_column_shown (panel (1), "Ext"));
+    CHECK (!settings_get ()->column_ext);
+    g_action_group_change_action_state (app, "column-ext",
+                                        g_variant_new_boolean (TRUE));
+    CHECK (mc_panel_column_shown (panel (1), "Ext"));
+
+    mc_panel_set_location (panel (0), before);
+    g_free (uri);
+    g_free (before);
+  }
 
   /* View > Columns: each one goes away and comes back, in both panels. */
   {

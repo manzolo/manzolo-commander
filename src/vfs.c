@@ -126,6 +126,16 @@ mc_entry_copy (const McEntry *entry)
   return copy;
 }
 
+const gchar *
+mc_name_extension (const gchar *name)
+{
+  const gchar *dot = strrchr (name, '.');
+
+  if (dot == NULL || dot == name || dot[1] == '\0')
+    return name + strlen (name);
+  return dot + 1;
+}
+
 gint
 mc_entry_compare (const McEntry *a, const McEntry *b, McSortColumn column,
                   gboolean descending)
@@ -141,6 +151,15 @@ mc_entry_compare (const McEntry *a, const McEntry *b, McSortColumn column,
     result = a->size < b->size ? -1 : 1;
   else if (column == MC_SORT_DATE && a->mtime != b->mtime)
     result = a->mtime < b->mtime ? -1 : 1;
+  else if (column == MC_SORT_EXT && !a->is_dir)
+    {
+      gchar *ext_a = g_utf8_casefold (mc_name_extension (a->name), -1);
+      gchar *ext_b = g_utf8_casefold (mc_name_extension (b->name), -1);
+
+      result = strcmp (ext_a, ext_b);
+      g_free (ext_a);
+      g_free (ext_b);
+    }
 
   if (result == 0)
     {

@@ -20,6 +20,8 @@ enum {
   COL_MODE,
   COL_MARKED,
   COL_WEIGHT,
+  COL_STEM,       /* the name without its extension */
+  COL_EXT,
   COL_ENTRY,      /* McEntry*, owned by the panel; NULL for ".." */
   N_COLUMNS
 };
@@ -31,7 +33,16 @@ struct _McPanel {
   GtkWidget         *view;
   GtkWidget         *status;
   GtkListStore      *store;
-  GtkTreeViewColumn *sort_columns[3];   /* indexed by McSortColumn */
+  GtkWidget         *disk_box;          /* the line over the path: how much
+                                         * room the disk of the folder has */
+  GtkWidget         *disk_label;
+  GtkWidget         *disk_meter;
+  GCancellable      *disk_cancellable;  /* the question still unanswered */
+  GtkTreeViewColumn *sort_columns[4];   /* indexed by McSortColumn */
+  GtkTreeViewColumn *name_column;
+  GtkTreeViewColumn *ext_column;
+  GtkCellRenderer   *name_renderer;
+  gboolean           active;
   GtkTreeViewColumn *columns[3];        /* size, date, rights: may be hidden */
   guint              opening;           /* changes whenever a folder is shown:
                                          * a late answer for another one is
@@ -66,6 +77,9 @@ struct _McPanel {
   GtkCellRenderer *quiet[3];
   guint            n_quiet;
   GdkRGBA          stripe;    /* the shade of every other row */
+  GdkRGBA          quiet_fg;  /* the colour of those three columns */
+  GdkRGBA          mark;      /* the colour of a marked row: red, as in
+                               * Total Commander */
 };
 
 typedef struct {
@@ -146,7 +160,7 @@ size_text (McPanel *p, const McEntry *entry)
     return g_format_size (entry->size);
   measured = g_hash_table_lookup (p->folder_sizes, entry->name);
   if (measured == NULL)
-    return g_strdup ("");
+    return g_strdup ("<DIR>");
   return measured->done ? g_format_size (measured->size.bytes)
                         : g_strdup ("…");
 }
@@ -171,6 +185,14 @@ append_row (McPanel *p, McEntry *entry)
   gchar      *size = size_text (p, entry);
   gchar      *date = format_date (entry->mtime);
   gchar      *mode = mc_entry_format_mode (entry);
+  /* "report.pdf" is written "report" and, in its own column, "pdf"; a
+   * folder keeps its whole name. */
+  const gchar *dot = entry->is_dir ? "" : mc_name_extension (entry->name);
+  gchar      *ext = g_filename_display_name (dot);
+  gchar      *raw = *dot != '\0'
+      ? g_strndup (entry->name, dot - entry->name - 1) : NULL;
+  gchar      *stem = raw != NULL ? g_filename_display_name (raw)
+                                 : g_strdup (name);
 
   gtk_list_store_append (p->store, &iter);
   GIcon      *icon = mc_entry_get_icon (entry);
@@ -183,9 +205,14 @@ append_row (McPanel *p, McEntry *entry)
                       COL_MODE, mode,
                       COL_MARKED, FALSE,
                       COL_WEIGHT, PANGO_WEIGHT_NORMAL,
+                      COL_STEM, stem,
+                      COL_EXT, ext,
                       COL_ENTRY, entry,
                       -1);
   g_object_unref (icon);
+  g_free (raw);
+  g_free (stem);
+  g_free (ext);
   g_free (name);
   g_free (size);
   g_free (date);
@@ -235,9 +262,10 @@ update_status (McPanel *p)
   GtkStyleContext *context = gtk_widget_get_style_context (p->status);
   GtkTreeModel    *model = GTK_TREE_MODEL (p->store);
   GtkTreeIter      iter;
-  guint            total = 0, marked = 0;
-  guint64          marked_size = 0;
-  gchar           *text;
+  guint            files = 0, folders = 0, marked_files = 0;
+  guint            marked_folders = 0;
+  guint64          size = 0, marked_size = 0;
+  gchar           *text, *all, *chosen;
 
   if (p->callbacks.marks_changed != NULL)
     p->callbacks.marks_changed (p, p->callbacks.user_data);
@@ -254,32 +282,42 @@ update_status (McPanel *p)
       {
         McEntry *entry = NULL;
         gboolean is_marked = FALSE;
+        guint64  bytes;
 
         gtk_tree_model_get (model, &iter, COL_ENTRY, &entry,
                             COL_MARKED, &is_marked, -1);
         if (entry == NULL)
           continue;
-        total++;
+        bytes = counted_size (p, entry);
+        size += bytes;
+        if (entry->is_dir)
+          folders++;
+        else
+          files++;
         if (is_marked)
           {
-            marked++;
-            marked_size += counted_size (p, entry);
+            marked_size += bytes;
+            if (entry->is_dir)
+              marked_folders++;
+            else
+              marked_files++;
           }
       }
     while (gtk_tree_model_iter_next (model, &iter));
 
-  if (marked > 0)
-    {
-      gchar *size = g_format_size (marked_size);
-
-      text = g_strdup_printf ("%u of %u marked — %s", marked, total,
-                              size);
-      g_free (size);
-    }
-  else
-    text = g_strdup_printf (total == 1 ? "%u item" : "%u items", total);
+  /* As Total Commander writes it: what is marked out of what there is,
+   * bytes first, then files and folders. */
+  all = g_format_size (size);
+  chosen = g_format_size (marked_size);
+  text = g_strdup_printf ("%s / %s in %u / %u %s, %u / %u %s",
+                          chosen, all, marked_files, files,
+                          files == 1 ? "file" : "files",
+                          marked_folders, folders,
+                          folders == 1 ? "folder" : "folders");
   gtk_label_set_text (GTK_LABEL (p->status), text);
   g_free (text);
+  g_free (all);
+  g_free (chosen);
 }
 
 static void
@@ -344,6 +382,84 @@ toggle_mark_and_advance (McPanel *p)
   update_status (p);
 }
 
+/* Shift+Down and Shift+Up: as Insert, but the way of the arrow, so that
+ * holding them marks a run of rows down or up. */
+static void
+toggle_mark_and_step (McPanel *p, gboolean down)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  if (!cursor_iter (p, &iter))
+    return;
+  set_marked (p, &iter, !is_marked (p, &iter));
+  if (down ? gtk_tree_model_iter_next (model, &iter)
+           : gtk_tree_model_iter_previous (model, &iter))
+    set_cursor (p, &iter);
+  update_status (p);
+}
+
+/* Shift+click: marks every row from the cursor to this one, both
+ * included, whichever comes first, and takes the cursor there. Rows
+ * marked before stay marked. */
+static void
+mark_through (McPanel *p, GtkTreeIter *to)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   from, iter;
+  GtkTreePath  *a, *b, *last;
+
+  if (!cursor_iter (p, &from))
+    from = *to;
+  a = gtk_tree_model_get_path (model, &from);
+  b = gtk_tree_model_get_path (model, to);
+  if (gtk_tree_path_compare (a, b) <= 0)
+    {
+      iter = from;
+      last = b;
+    }
+  else
+    {
+      iter = *to;
+      last = a;
+    }
+  for (;;)
+    {
+      GtkTreePath *here = gtk_tree_model_get_path (model, &iter);
+      gboolean     done = gtk_tree_path_compare (here, last) >= 0;
+
+      gtk_tree_path_free (here);
+      set_marked (p, &iter, TRUE);
+      if (done || !gtk_tree_model_iter_next (model, &iter))
+        break;
+    }
+  gtk_tree_path_free (a);
+  gtk_tree_path_free (b);
+  set_cursor (p, to);
+  update_status (p);
+}
+
+void
+mc_panel_mark_through (McPanel *p, const gchar *name)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  g_return_if_fail (p != NULL && name != NULL);
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        McEntry *entry = entry_at (p, &iter);
+
+        if (entry != NULL && g_str_equal (entry->name, name))
+          {
+            mark_through (p, &iter);
+            return;
+          }
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+}
+
 /* ---- loading a folder --------------------------------------------------- */
 
 /* Fills the list from p->entries. The cursor goes on the entry of that
@@ -370,6 +486,7 @@ fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
       gtk_list_store_set (p->store, &iter,
                           COL_ICON, up,
                           COL_NAME, "..",
+                          COL_STEM, "..",
                           COL_WEIGHT, PANGO_WEIGHT_NORMAL,
                           -1);
       g_object_unref (up);
@@ -419,6 +536,88 @@ forget_folder_sizes (McPanel *p)
 
 static void watch (McPanel *p);
 
+/* ---- the disk line ------------------------------------------------------- */
+
+static void
+on_disk_info (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  McPanel         *p = user_data;
+  GError          *error = NULL;
+  GFileInfo       *info = g_file_query_filesystem_info_finish (
+      G_FILE (source), result, &error);
+  GtkStyleContext *context;
+  guint64          size = 0, free_bytes = 0;
+
+  /* Stopped: the panel asked again, or is gone. Nothing to touch. */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+      g_error_free (error);
+      return;
+    }
+  g_clear_error (&error);
+  if (info != NULL &&
+      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE) &&
+      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE))
+    {
+      size = g_file_info_get_attribute_uint64 (
+          info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+      free_bytes = g_file_info_get_attribute_uint64 (
+          info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
+    }
+  g_clear_object (&info);
+
+  context = gtk_widget_get_style_context (p->disk_box);
+  if (size > 0 && free_bytes <= size)
+    {
+      gchar  *room = g_format_size (free_bytes);
+      gchar  *whole = g_format_size (size);
+      gchar  *text = g_strdup_printf ("%s free of %s", room, whole);
+      gdouble used = (gdouble) (size - free_bytes) / (gdouble) size;
+
+      gtk_label_set_text (GTK_LABEL (p->disk_label), text);
+      gtk_level_bar_set_value (GTK_LEVEL_BAR (p->disk_meter), used);
+      gtk_widget_show (p->disk_meter);
+      /* Nearly full: the meter turns red. */
+      if (used >= 0.9)
+        gtk_style_context_add_class (context, "mc-full");
+      else
+        gtk_style_context_remove_class (context, "mc-full");
+      g_free (text);
+      g_free (whole);
+      g_free (room);
+    }
+  else
+    {
+      /* A place that has no size to tell (the wastebasket, an archive). */
+      gtk_label_set_text (GTK_LABEL (p->disk_label), "");
+      gtk_widget_hide (p->disk_meter);
+      gtk_style_context_remove_class (context, "mc-full");
+    }
+}
+
+/* Asks the disk of the folder shown how much room it has: in the
+ * background, a network place may take its time to answer. */
+static void
+update_disk (McPanel *p)
+{
+  GFile *file;
+
+  if (p->uri == NULL)
+    return;
+  if (p->disk_cancellable != NULL)
+    {
+      g_cancellable_cancel (p->disk_cancellable);
+      g_object_unref (p->disk_cancellable);
+    }
+  p->disk_cancellable = g_cancellable_new ();
+  file = g_file_new_for_uri (p->uri);
+  g_file_query_filesystem_info_async (
+      file,
+      G_FILE_ATTRIBUTE_FILESYSTEM_SIZE "," G_FILE_ATTRIBUTE_FILESYSTEM_FREE,
+      G_PRIORITY_DEFAULT, p->disk_cancellable, on_disk_info, p);
+  g_object_unref (file);
+}
+
 /* Shows `entries`, the listing of `uri`, which the panel now owns. */
 static void
 show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
@@ -466,6 +665,7 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
   g_free (shown);
 
   fill (p, select_uri, select_name);
+  update_disk (p);
 }
 
 static gboolean
@@ -1125,6 +1325,7 @@ apply_listing (McPanel *p, GPtrArray *entries)
     while (gtk_tree_model_iter_next (model, &iter));
   update_status (p);
   gtk_adjustment_set_value (scroll, offset);
+  update_disk (p);      /* what changed may have taken room, or freed it */
 
   g_hash_table_unref (marked);
   g_free (name);
@@ -1513,6 +1714,10 @@ mc_panel_set_active (McPanel *p, gboolean active)
     gtk_style_context_add_class (context, "mc-active");
   else
     gtk_style_context_remove_class (context, "mc-active");
+  /* The cursor of the other panel is only a shade: a marked row under it
+   * is red there, and not here. */
+  p->active = active;
+  gtk_widget_queue_draw (p->view);
 }
 
 /* ---- signals ------------------------------------------------------------ */
@@ -1549,6 +1754,36 @@ on_view_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
     case GDK_KEY_KP_Insert:
       toggle_mark_and_advance (p);
       return TRUE;
+
+    /* Space marks the row and stays on it, as in Total Commander: it
+     * does not open what is under the cursor, which is what Enter is for
+     * (and what GTK's lists do with Space on their own). */
+    case GDK_KEY_space:
+    case GDK_KEY_KP_Space:
+      if (modifiers == 0)
+        {
+          GtkTreeIter iter;
+
+          if (cursor_iter (p, &iter))
+            {
+              set_marked (p, &iter, !is_marked (p, &iter));
+              update_status (p);
+            }
+          return TRUE;
+        }
+      break;
+
+    case GDK_KEY_Down:
+    case GDK_KEY_KP_Down:
+    case GDK_KEY_Up:
+    case GDK_KEY_KP_Up:
+      if (modifiers == GDK_SHIFT_MASK)
+        {
+          toggle_mark_and_step (p, event->keyval == GDK_KEY_Down ||
+                                   event->keyval == GDK_KEY_KP_Down);
+          return TRUE;
+        }
+      break;
 
     case GDK_KEY_BackSpace:
       mc_panel_go_up (p);
@@ -1602,6 +1837,16 @@ on_view_button_press (GtkWidget *widget, GdkEventButton *event,
   if (event->button == 8 || event->button == 9)
     {
       travel (p, event->button == 9);
+      return TRUE;
+    }
+
+  /* Shift+click marks from the cursor to the row clicked. */
+  if (event->button == GDK_BUTTON_PRIMARY &&
+      (event->state & GDK_SHIFT_MASK) != 0)
+    {
+      gtk_widget_grab_focus (widget);
+      if (on_row)
+        mark_through (p, &iter);
       return TRUE;
     }
 
@@ -1736,9 +1981,12 @@ on_view_style_updated (GtkWidget *view, gpointer user_data)
   gtk_style_context_get_color (style, GTK_STATE_FLAG_NORMAL, &fg);
   p->stripe = fg;
   p->stripe.alpha *= 0.035;
+  /* Marked rows in red, lighter on a dark theme (light text). */
+  gdk_rgba_parse (&p->mark,
+                  0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue > 0.5
+                      ? "#ff8a80" : "#c62828");
   fg.alpha *= 0.80;
-  for (i = 0; i < p->n_quiet; i++)
-    g_object_set (p->quiet[i], "foreground-rgba", &fg, NULL);
+  p->quiet_fg = fg;
 
   /* Size, date and rights as wide as their widest value can be, in the
    * font in use: the columns stand at the same place in both panels, what
@@ -1815,16 +2063,26 @@ on_view_draw_stripes (GtkWidget *view, cairo_t *cr, gpointer user_data)
   return FALSE;
 }
 
+/* The colour of a cell: the selection's under the cursor of the active
+ * panel; red on a marked row; quieter in every column but the name. */
 static void
-quiet_unless_selected (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
-                       GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
+paint_cell (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
+            GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
 {
   McPanel *p = data;
+  gboolean marked = FALSE;
 
-  g_object_set (renderer, "foreground-set",
-                !gtk_tree_selection_iter_is_selected (
-                    gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)),
-                    iter), NULL);
+  gtk_tree_model_get (model, iter, COL_MARKED, &marked, -1);
+  if (p->active &&
+      gtk_tree_selection_iter_is_selected (
+          gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)), iter))
+    g_object_set (renderer, "foreground-set", FALSE, NULL);
+  else if (marked)
+    g_object_set (renderer, "foreground-rgba", &p->mark, NULL);
+  else if (renderer != p->name_renderer)
+    g_object_set (renderer, "foreground-rgba", &p->quiet_fg, NULL);
+  else
+    g_object_set (renderer, "foreground-set", FALSE, NULL);
 }
 
 static GtkTreeViewColumn *
@@ -1836,7 +2094,7 @@ add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
   /* A little room between the columns, the same in each; size, date and
    * rights a step smaller and quieter than the name, which is what one
    * reads. Their colour follows the theme (see on_view_style_updated). */
-  g_object_set (renderer, "xalign", xalign, "xpad", 6, "ypad", 3,
+  g_object_set (renderer, "xalign", xalign, "xpad", 6, "ypad", 1,
                 "scale", 0.92, NULL);
   if (column == COL_MODE)
     g_object_set (renderer, "family", "monospace", "scale", 0.88, NULL);
@@ -1844,7 +2102,7 @@ add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
   view_column = gtk_tree_view_column_new_with_attributes (
       title, renderer, "text", column, "weight", COL_WEIGHT, NULL);
   gtk_tree_view_column_set_cell_data_func (view_column, renderer,
-                                           quiet_unless_selected, p, NULL);
+                                           paint_cell, p, NULL);
   gtk_tree_view_column_set_alignment (view_column, xalign);
   gtk_tree_view_column_set_resizable (view_column, TRUE);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), view_column);
@@ -1856,35 +2114,49 @@ mc_panel_columns_menu (void)
 {
   GMenu *menu = g_menu_new ();
 
+  g_menu_append (menu, "_Ext", "app.column-ext");
   g_menu_append (menu, "_Size", "app.column-size");
   g_menu_append (menu, "_Modified", "app.column-modified");
   g_menu_append (menu, "_Permissions", "app.column-permissions");
   return G_MENU_MODEL (menu);
 }
 
+GtkWidget *
+mc_panel_columns_popup (McPanel *p)
+{
+  GMenuModel *model = mc_panel_columns_menu ();
+  GtkWidget  *menu = gtk_menu_new_from_model (model);
+
+  g_object_unref (model);
+  gtk_menu_attach_to_widget (GTK_MENU (menu), p->view, NULL);
+  /* Destroyed once the choice is made, not at "deactivate": that comes
+   * before the item is activated, and the click then did nothing. */
+  g_signal_connect (menu, "selection-done", G_CALLBACK (gtk_widget_destroy),
+                    NULL);
+  return menu;
+}
+
 static gboolean
 on_header_pressed (GtkWidget *button, GdkEventButton *event, gpointer user_data)
 {
-  McPanel    *p = user_data;
-  GMenuModel *model;
-  GtkWidget  *menu;
-
   if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
     return FALSE;
-  model = mc_panel_columns_menu ();
-  menu = gtk_menu_new_from_model (model);
-  g_object_unref (model);
-  gtk_menu_attach_to_widget (GTK_MENU (menu), p->view, NULL);
-  g_signal_connect (menu, "deactivate", G_CALLBACK (gtk_widget_destroy), NULL);
-  gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) event);
+  gtk_menu_popup_at_pointer (GTK_MENU (mc_panel_columns_popup (user_data)),
+                             (GdkEvent *) event);
   return TRUE;
 }
 
 void
-mc_panel_set_columns (McPanel *panel, gboolean size, gboolean date,
-                      gboolean mode)
+mc_panel_set_columns (McPanel *panel, gboolean ext, gboolean size,
+                      gboolean date, gboolean mode)
 {
   g_return_if_fail (panel != NULL);
+  /* Without the Ext column the name is whole again. */
+  gtk_tree_view_column_set_attributes (panel->name_column,
+                                       panel->name_renderer,
+                                       "text", ext ? COL_STEM : COL_NAME,
+                                       "weight", COL_WEIGHT, NULL);
+  gtk_tree_view_column_set_visible (panel->ext_column, ext);
   gtk_tree_view_column_set_visible (panel->columns[0], size);
   gtk_tree_view_column_set_visible (panel->columns[1], date);
   gtk_tree_view_column_set_visible (panel->columns[2], mode);
@@ -1934,7 +2206,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
 
   p->store = gtk_list_store_new (N_COLUMNS, G_TYPE_ICON, G_TYPE_STRING,
                                  G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
-                                 G_TYPE_BOOLEAN, G_TYPE_INT, G_TYPE_POINTER);
+                                 G_TYPE_BOOLEAN, G_TYPE_INT, G_TYPE_STRING,
+                                 G_TYPE_STRING, G_TYPE_POINTER);
 
   p->path_entry = gtk_entry_new ();
   gtk_style_context_add_class (gtk_widget_get_style_context (p->path_entry),
@@ -1953,19 +2226,37 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   column = gtk_tree_view_column_new ();
   gtk_tree_view_column_set_title (column, "Name");
   renderer = gtk_cell_renderer_pixbuf_new ();
-  g_object_set (renderer, "xpad", 8, NULL);
-  gtk_tree_view_column_set_spacing (column, 4);
+  g_object_set (renderer, "xpad", 6, NULL);
+  gtk_tree_view_column_set_spacing (column, 2);
   gtk_tree_view_column_pack_start (column, renderer, FALSE);
   gtk_tree_view_column_add_attribute (column, renderer, "gicon", COL_ICON);
   renderer = gtk_cell_renderer_text_new ();
-  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, "ypad", 5, NULL);
+  /* Rows close to one another, as in Total Commander: more files in the
+   * same window. */
+  g_object_set (renderer, "ellipsize", PANGO_ELLIPSIZE_END, "ypad", 2, NULL);
   gtk_tree_view_column_pack_start (column, renderer, TRUE);
-  gtk_tree_view_column_set_attributes (column, renderer, "text", COL_NAME,
+  gtk_tree_view_column_set_attributes (column, renderer, "text", COL_STEM,
                                        "weight", COL_WEIGHT, NULL);
+  gtk_tree_view_column_set_cell_data_func (column, renderer, paint_cell, p,
+                                           NULL);
+  p->name_renderer = renderer;
+  p->name_column = column;
   gtk_tree_view_column_set_expand (column, TRUE);
-  gtk_tree_view_column_set_min_width (column, 150);
+  gtk_tree_view_column_set_min_width (column, 120);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
   make_sortable (p, column, MC_SORT_NAME);
+
+  /* Ext: the extension in a column of its own, to sort by kind. */
+  renderer = gtk_cell_renderer_text_new ();
+  g_object_set (renderer, "xpad", 6, "ypad", 1, "scale", 0.92, NULL);
+  p->ext_column = gtk_tree_view_column_new_with_attributes (
+      "Ext", renderer, "text", COL_EXT, "weight", COL_WEIGHT, NULL);
+  gtk_tree_view_column_set_cell_data_func (p->ext_column, renderer,
+                                           paint_cell, p, NULL);
+  gtk_tree_view_column_set_resizable (p->ext_column, TRUE);
+  gtk_tree_view_column_set_min_width (p->ext_column, 44);
+  gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), p->ext_column);
+  make_sortable (p, p->ext_column, MC_SORT_EXT);
 
   p->columns[0] = add_text_column (p, "Size", COL_SIZE, 1.0);
   p->columns[1] = add_text_column (p, "Modified", COL_DATE, 0.0);
@@ -1996,9 +2287,25 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_label_set_xalign (GTK_LABEL (p->status), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (p->status), PANGO_ELLIPSIZE_END);
 
+  /* Over the path, as in Total Commander: the room left on the disk of
+   * the folder, in words and as a small meter. */
+  p->disk_label = gtk_label_new ("");
+  gtk_label_set_xalign (GTK_LABEL (p->disk_label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (p->disk_label), PANGO_ELLIPSIZE_END);
+  p->disk_meter = gtk_level_bar_new ();
+  gtk_widget_set_valign (p->disk_meter, GTK_ALIGN_CENTER);
+  gtk_widget_set_size_request (p->disk_meter, 96, -1);
+  gtk_widget_set_no_show_all (p->disk_meter, TRUE);
+  p->disk_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->disk_box),
+                               "mc-disk");
+  gtk_box_pack_start (GTK_BOX (p->disk_box), p->disk_label, TRUE, TRUE, 0);
+  gtk_box_pack_end (GTK_BOX (p->disk_box), p->disk_meter, FALSE, FALSE, 0);
+
   p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
                                "mc-panel");
+  gtk_box_pack_start (GTK_BOX (p->box), p->disk_box, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->path_entry, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->status, FALSE, FALSE, 0);
@@ -2061,6 +2368,11 @@ mc_panel_free (McPanel *p)
     {
       g_cancellable_cancel (p->refresh_cancellable);
       g_object_unref (p->refresh_cancellable);
+    }
+  if (p->disk_cancellable != NULL)
+    {
+      g_cancellable_cancel (p->disk_cancellable);
+      g_object_unref (p->disk_cancellable);
     }
   g_cancellable_cancel (p->cancellable);
   g_cancellable_cancel (p->sizes_cancellable);

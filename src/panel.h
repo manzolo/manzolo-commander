@@ -96,13 +96,17 @@ void mc_panel_open_in_background (McPanel *panel, const gchar *uri);
 gboolean mc_panel_location_may_wait (const gchar *uri);
 
 /* Which columns besides the name are shown. */
-void mc_panel_set_columns (McPanel *panel, gboolean size, gboolean date,
-                           gboolean mode);
+void mc_panel_set_columns (McPanel *panel, gboolean ext, gboolean size,
+                           gboolean date, gboolean mode);
 gboolean mc_panel_column_shown (McPanel *panel, const gchar *title);
 
 /* View > Columns, also on a right click on the headers: toggles of the
- * application's actions column-size, column-modified, column-permissions. */
+ * application's actions column-ext, column-size, column-modified, column-permissions. */
 GMenuModel *mc_panel_columns_menu (void);
+
+/* The menu a right click on the headers brings up, not shown yet; it
+ * destroys itself once a choice is made, or none. */
+GtkWidget *mc_panel_columns_popup (McPanel *panel);
 
 /* The entries to act on: the selected rows or, with none selected, the
  * row under the cursor; never "..". A GPtrArray of McEntry* that the
@@ -116,6 +120,10 @@ guint mc_panel_get_n_entries (McPanel *panel);
 void mc_panel_select_name (McPanel *panel, const gchar *name);
 
 void mc_panel_select_all (McPanel *panel);
+
+/* What Shift+click on the row of this name does: marks every row from the
+ * cursor to it, both included, and takes the cursor there. */
+void mc_panel_mark_through (McPanel *panel, const gchar *name);
 
 /* Drag and drop, without the mouse (the tests; the handlers use them too).
  * What a drag from the panel carries: the locations of the selection, as a

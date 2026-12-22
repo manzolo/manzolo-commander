@@ -21,127 +21,139 @@
 /* Depth belongs to the containers, never individual file rows. Theme colours
  * keep the same quiet relief in light and dark, with either icon set. */
 static const gchar STYLE[] =
-    /* Two twin cards, the same in every way but one: the active panel has
-     * the accent on its frame and on its header. */
-    ".mc-panel { margin: 2px 6px 6px; padding: 0; border-radius: 12px;"
-    "  background-color: @theme_base_color;"
-    "  border: 1px solid alpha(@theme_fg_color, 0.12);"
-    "  box-shadow: 0 1px 2px alpha(black, 0.06); }"
-    ".mc-panel.mc-active { border-color: alpha(@theme_selected_bg_color, 0.85);"
-    "  box-shadow: 0 1px 3px alpha(black, 0.08); }"
-    /* the path: the card's header, flush with its top, a line under it */
-    ".mc-path { margin: 0; padding: 6px 12px; min-height: 22px;"
-    "  border-radius: 11px 11px 0 0; background-image: none;"
-    "  background-color: alpha(@theme_fg_color, 0.035);"
-    "  border: none; border-bottom: 1px solid alpha(@theme_fg_color, 0.09);"
-    "  box-shadow: none; color: alpha(@theme_fg_color, 0.75); }"
-    ".mc-path image { color: alpha(@theme_fg_color, 0.45); margin-right: 4px; }"
-    ".mc-panel.mc-active .mc-path { color: @theme_fg_color;"
-    "  background-color: alpha(@theme_selected_bg_color, 0.10);"
-    "  border-bottom-color: alpha(@theme_selected_bg_color, 0.30); }"
-    ".mc-panel.mc-active .mc-path image { color: @theme_selected_bg_color; }"
-    ".mc-path:focus { background-color: @theme_base_color;"
+    /* The look is Total Commander's, in today's flat manner: two square panels
+     * side by side, nothing wasted around them; over each list the room left on
+     * its disk and the path on a strip, the accent's on the active panel; thin
+     * column titles, close rows; under the window a bar of function keys. */
+    ".mc-panel { margin: 0 3px 3px; padding: 0; border-radius: 0; "
+    "  background-color: @theme_base_color; "
+    "  border: 1px solid alpha(@theme_fg_color, 0.20); }"
+    ".mc-panel.mc-active { border-color: @theme_selected_bg_color; }"
+    /* the disk of the folder: free room, and a meter */
+    ".mc-disk { padding: 3px 8px; font-size: 0.88em; "
+    "  color: alpha(@theme_fg_color, 0.78); "
+    "  background-color: @theme_bg_color; }"
+    ".mc-disk levelbar trough { padding: 0; border: none; border-radius: 3px; "
+    "  min-height: 6px; background-image: none; "
+    "  background-color: alpha(@theme_fg_color, 0.14); }"
+    ".mc-disk levelbar block { min-height: 6px; border: none; border-radius: 3px; "
+    "  background-image: none; }"
+    ".mc-disk levelbar block.filled { background-color: @theme_selected_bg_color; }"
+    ".mc-disk.mc-full levelbar block.filled { background-color: @error_color; }"
+    ".mc-disk levelbar block.empty { background-color: transparent; }"
+    /* the path: a strip, full of the accent where the keyboard is */
+    ".mc-path { margin: 0; padding: 2px 8px; min-height: 22px; "
+    "  border-radius: 0; background-image: none; "
+    "  background-color: alpha(@theme_fg_color, 0.11); "
+    "  border: none; box-shadow: none; font-weight: 600; "
+    "  color: alpha(@theme_fg_color, 0.78); }"
+    ".mc-path image { color: alpha(@theme_fg_color, 0.50); margin-right: 4px; }"
+    ".mc-panel.mc-active .mc-path { color: @theme_selected_fg_color; "
+    "  caret-color: @theme_selected_fg_color; "
+    "  background-color: @theme_selected_bg_color; }"
+    ".mc-panel.mc-active .mc-path image { color: @theme_selected_fg_color; }"
+    ".mc-panel .mc-path:focus { color: @theme_fg_color; "
+    "  caret-color: @theme_fg_color; background-color: @theme_base_color; "
     "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
-    /* column titles: small and quiet, the names are what counts */
-    ".mc-panel treeview header button { background-image: none;"
-    "  background-color: transparent; box-shadow: none; border: none;"
-    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.07);"
-    "  padding: 4px 8px; color: alpha(@theme_fg_color, 0.72);"
-    "  font-size: 0.9em; font-weight: 600; }"
-    ".mc-panel treeview header button:hover {"
-    "  color: @theme_fg_color; background-color: alpha(@theme_fg_color, 0.04); }"
-    ".mc-panel:not(.mc-active) treeview.view:selected {"
-    "  background-color: alpha(@theme_selected_bg_color, 0.14);"
+    ".mc-panel .mc-path:focus image { color: @theme_selected_bg_color; }"
+    /* column titles: a thin ruled band */
+    ".mc-panel treeview header button { background-image: none; "
+    "  background-color: @theme_bg_color; box-shadow: none; border: none; "
+    "  border-radius: 0; "
+    "  border-right: 1px solid alpha(@theme_fg_color, 0.10); "
+    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.16); "
+    "  padding: 2px 8px; color: alpha(@theme_fg_color, 0.78); "
+    "  font-size: 0.88em; font-weight: 600; }"
+    ".mc-panel treeview header button:last-child { border-right: none; }"
+    ".mc-panel treeview header button:hover { color: @theme_fg_color; "
+    "  background-color: mix(@theme_bg_color, @theme_fg_color, 0.07); }"
+    ".mc-panel:not(.mc-active) treeview.view:selected { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.16); "
     "  color: @theme_fg_color; }"
     ".mc-panel scrolledwindow { background-color: @theme_base_color; }"
-    /* the line under the list: the card's footer */
-    ".mc-status { padding: 4px 14px 5px; font-size: 0.9em;"
-    "  color: alpha(@theme_fg_color, 0.70);"
-    "  border-radius: 0 0 11px 11px;"
-    "  background-color: alpha(@theme_fg_color, 0.025);"
-    "  border-top: 1px solid alpha(@theme_fg_color, 0.07); }"
-    /* the gap between the cards: room, not a line */
-    "#panels > separator, #bars > separator { background: none;"
+    /* the line under the list: what is marked, out of what there is */
+    ".mc-status { padding: 3px 8px; font-size: 0.88em; "
+    "  color: alpha(@theme_fg_color, 0.78); "
+    "  background-color: @theme_bg_color; "
+    "  border-top: 1px solid alpha(@theme_fg_color, 0.14); }"
+    "#panels > separator, #bars > separator { background: none; "
     "  min-width: 2px; }"
-    "#panels > separator:hover { background-color:"
+    "#panels > separator:hover { background-color: "
     "  alpha(@theme_selected_bg_color, 0.35); }"
-    ".mc-inset { padding: 5px 8px; border-radius: 8px;"
-    "  background-color: alpha(@theme_fg_color, 0.04);"
+    ".mc-inset { padding: 5px 8px; border-radius: 4px; "
+    "  background-color: alpha(@theme_fg_color, 0.04); "
     "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
-    ".mc-preview-frame { margin: 2px 6px 6px; padding: 6px; border-radius: 12px;"
-    "  background-color: @theme_base_color;"
-    "  border: 1px solid alpha(@theme_fg_color, 0.12); }"
+    ".mc-preview-frame { margin: 0 3px 3px; padding: 4px; border-radius: 0; "
+    "  background-color: @theme_base_color; "
+    "  border: 1px solid alpha(@theme_fg_color, 0.20); }"
     ".mc-preview-frame > border { border: none; }"
-    /* bookmarks over the left panel, disks over the right one: two shelves
-     * as wide as the cards under them, light chips on them */
-    "#bars { padding: 2px 0 4px; }"
-    "#bookmark-strip, #drive-strip { margin: 0 6px; padding: 2px;"
-    "  border-radius: 10px; background-color: alpha(@theme_fg_color, 0.035);"
-    "  border: 1px solid alpha(@theme_fg_color, 0.06); }"
-    ".mc-bookmarks { padding: 0 2px; }"
-    ".mc-bookmarks button { padding: 2px 10px 2px 7px; margin: 1px 2px;"
-    "  min-height: 22px; border-radius: 8px; background-image: none;"
-    "  background-color: transparent; border: 1px solid transparent;"
-    "  box-shadow: none; color: alpha(@theme_fg_color, 0.85); }"
+    /* bookmarks over the left panel, disks over the right one: rows of small
+     * flat buttons, as the drive buttons were */
+    "#bars { padding: 0 0 2px; }"
+    "#bookmark-strip, #drive-strip { margin: 0 3px; padding: 0; }"
+    ".mc-bookmarks { padding: 0; }"
+    ".mc-bookmarks button { padding: 1px 9px 1px 6px; margin: 0 2px 0 0; "
+    "  min-height: 22px; border-radius: 4px; background-image: none; "
+    "  background-color: transparent; "
+    "  border: 1px solid alpha(@theme_fg_color, 0.14); "
+    "  box-shadow: none; font-size: 0.92em; "
+    "  color: alpha(@theme_fg_color, 0.88); }"
     ".mc-bookmarks button image { margin-right: 2px; }"
-    ".mc-bookmarks button:hover { color: @theme_fg_color;"
-    "  background-color: @theme_base_color;"
-    "  border-color: alpha(@theme_fg_color, 0.10);"
-    "  box-shadow: 0 1px 2px alpha(black, 0.06); }"
-    ".mc-bookmarks button:active {"
-    "  background-color: alpha(@theme_selected_bg_color, 0.18); }"
-    ".mc-bar-arrow { min-width: 28px; min-height: 26px; padding: 0;"
-    "  margin: 1px 0; border-radius: 8px; opacity: 0.75; }"
-    ".mc-bar-arrow:hover { opacity: 1;"
+    ".mc-bookmarks button:hover { color: @theme_fg_color; "
+    "  background-color: @theme_base_color; "
+    "  border-color: alpha(@theme_selected_bg_color, 0.70); }"
+    ".mc-bookmarks button:active { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.22); }"
+    ".mc-bar-arrow { min-width: 26px; min-height: 22px; padding: 0; "
+    "  margin: 0; border-radius: 4px; opacity: 0.75; }"
+    ".mc-bar-arrow:hover { opacity: 1; "
     "  background-color: alpha(@theme_fg_color, 0.08); }"
     ".mc-bar-arrow:disabled { opacity: 0.25; }"
-    /* the function keys: a key cap and a word, nothing around them */
-    ".mc-keybar { padding: 4px 6px 6px; }"
-    ".mc-keybar button { padding: 4px 6px; margin: 0 2px; border-radius: 8px;"
-    "  background-image: none; background-color: transparent;"
-    "  border: 1px solid transparent; box-shadow: none; }"
-    ".mc-keybar button:hover { background-color: alpha(@theme_fg_color, 0.06); }"
-    ".mc-keybar button:active {"
-    "  background-color: alpha(@theme_selected_bg_color, 0.2); }"
-    ".mc-keybar button:disabled label { color: alpha(@theme_fg_color, 0.45); }"
-    ".mc-keybar button:disabled .mc-key { color: alpha(@theme_fg_color, 0.50);"
-    "  background-color: alpha(@theme_fg_color, 0.04);"
-    "  border-color: alpha(@theme_fg_color, 0.10); }"
-    ".mc-key { padding: 0 4px; min-width: 26px; border-radius: 5px;"
-    "  font-weight: bold;"
-    "  font-size: 0.82em; color: @theme_fg_color;"
-    "  background-color: alpha(@theme_fg_color, 0.07);"
-    "  border: 1px solid alpha(@theme_fg_color, 0.16);"
-    "  border-bottom-width: 2px; }"
-    ".mc-activity { margin: 0 6px 3px; }"
-    ".mc-activity > box > button { padding: 2px 8px 2px 4px; border-radius: 8px;"
-    "  background-image: none; background-color: transparent;"
-    "  border: 1px solid transparent; box-shadow: none;"
+    /* the function keys: one bar as wide as the window, cut into equal cells */
+    ".mc-keybar { padding: 0; background-color: @theme_bg_color; "
+    "  border-top: 1px solid alpha(@theme_fg_color, 0.16); }"
+    ".mc-keybar button { padding: 5px 4px; margin: 0; border-radius: 0; "
+    "  background-image: none; background-color: transparent; "
+    "  border: none; border-left: 1px solid alpha(@theme_fg_color, 0.14); "
+    "  box-shadow: none; }"
+    ".mc-keybar button:first-child { border-left: none; }"
+    ".mc-keybar button:hover { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.14); }"
+    ".mc-keybar button:active { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.30); }"
+    ".mc-keybar button:disabled label { color: alpha(@theme_fg_color, 0.40); }"
+    ".mc-key { font-weight: bold; "
+    "  color: mix(@theme_selected_bg_color, @theme_fg_color, 0.30); }"
+    ".mc-activity { margin: 0 3px 3px; }"
+    ".mc-activity > box > button { padding: 2px 8px 2px 4px; border-radius: 4px; "
+    "  background-image: none; background-color: transparent; "
+    "  border: 1px solid transparent; box-shadow: none; "
     "  color: alpha(@theme_fg_color, 0.75); }"
-    ".mc-activity > box > button:hover { color: @theme_fg_color;"
+    ".mc-activity > box > button:hover { color: @theme_fg_color; "
     "  background-color: alpha(@theme_fg_color, 0.06); }"
-    ".mc-activity > box > button:checked { color: @theme_fg_color;"
+    ".mc-activity > box > button:checked { color: @theme_fg_color; "
     "  background-color: alpha(@theme_fg_color, 0.08); }"
-    ".mc-log { border-radius: 10px; background-color: @theme_base_color;"
-    "  border: 1px solid alpha(@theme_fg_color, 0.12); }"
-    ".mc-log textview, .mc-log textview text {"
+    ".mc-log { border-radius: 0; background-color: @theme_base_color; "
+    "  border: 1px solid alpha(@theme_fg_color, 0.20); }"
+    ".mc-log textview, .mc-log textview text { "
     "  background-color: transparent; }"
-    ".mc-log textview { padding: 8px 12px; }"
+    ".mc-log textview { padding: 6px 10px; }"
     "#activity-latest { color: alpha(@theme_fg_color, 0.70); }"
-    "#activity-latest.mc-error, .mc-activity image.mc-error {"
+    "#activity-latest.mc-error, .mc-activity image.mc-error { "
     "  color: @error_color; }"
     ".mc-error { color: @error_color; }"
-    ".mc-toolbar { padding: 2px 4px; }"
-    ".mc-toolbar toolbutton > button { padding: 4px 6px; border-radius: 8px;"
+    ".mc-toolbar { padding: 1px 3px; }"
+    ".mc-toolbar toolbutton > button { padding: 3px 5px; border-radius: 4px; "
     "  border: 1px solid transparent; background-image: none; box-shadow: none; }"
-    ".mc-toolbar toolbutton > button:hover {"
-    "  background-color: alpha(@theme_fg_color, 0.07); }"
-    ".mc-toolbar toolbutton > button:checked {"
-    "  background-color: alpha(@theme_selected_bg_color, 0.16);"
+    ".mc-toolbar toolbutton > button:hover { "
+    "  background-color: alpha(@theme_fg_color, 0.07); "
+    "  border-color: alpha(@theme_fg_color, 0.14); }"
+    ".mc-toolbar toolbutton > button:checked { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.16); "
     "  border-color: alpha(@theme_selected_bg_color, 0.45); }"
     /* the preview box: a header with the file's name */
-    ".mc-preview-head { padding: 2px 4px 6px 6px; margin-bottom: 4px;"
-    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.08); }"
+    ".mc-preview-head { padding: 2px 4px 5px 6px; margin-bottom: 4px; "
+    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.10); }"
     ".mc-preview-title { font-weight: 600; }"
     ".mc-preview-name { color: alpha(@theme_fg_color, 0.70); }"
     ".mc-preview-head button { padding: 0 2px; min-height: 20px; min-width: 20px; }";
@@ -300,6 +312,8 @@ toggle_setting (const gchar *action_name)
     return &s->bookmark_bar;
   if (g_str_equal (action_name, "drive-bar"))
     return &s->drive_bar;
+  if (g_str_equal (action_name, "column-ext"))
+    return &s->column_ext;
   if (g_str_equal (action_name, "column-size"))
     return &s->column_size;
   if (g_str_equal (action_name, "column-modified"))
@@ -395,6 +409,7 @@ static const GActionEntry app_actions[] = {
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
+  { "column-ext", NULL, NULL, "true", on_toggle_changed },
   { "column-size", NULL, NULL, "true", on_toggle_changed },
   { "column-modified", NULL, NULL, "true", on_toggle_changed },
   { "column-permissions", NULL, NULL, "true", on_toggle_changed },
@@ -593,7 +608,8 @@ on_startup (GApplication *app, gpointer user_data)
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
                                           "preview", "preview-box", "activity-log",
                                           "manzolo-icons", "bookmark-bar",
-                                          "drive-bar", "column-size",
+                                          "drive-bar", "column-ext",
+                                          "column-size",
                                           "column-modified",
                                           "column-permissions" };
   GtkCssProvider *css = gtk_css_provider_new ();
