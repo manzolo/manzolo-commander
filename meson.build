@@ -23,6 +23,8 @@ add_project_arguments(
   '-DAPP_ID="@0@"'.format(app_id),
   '-DICONS_DIR="@0@"'.format(icons_dir),
   '-DSOURCE_ICONS_DIR="@0@"'.format(meson.current_source_dir() / 'data' / 'icons'),
+  '-DTOOLBAR_ICONS_DIR="@0@"'.format(icons_dir / 'toolbar'),
+  '-DSOURCE_TOOLBAR_ICONS_DIR="@0@"'.format(meson.current_source_dir() / 'data' / 'toolbar'),
   '-DAPP_VERSION="@0@"'.format(meson.project_version()),
   '-DPLUGIN_DIR="@0@"'.format(plugin_dir),
   # GTK callbacks rarely use all of their arguments.
@@ -146,4 +148,26 @@ install_data(
   'data' / 'icons' / 'view-preview.svg',
   'data' / 'icons' / 'view-preview-box.svg',
   install_dir: icons_dir,
+)
+
+# The icons of the toolbar: one set, drawn for it.
+install_data(
+  'data' / 'toolbar' / 'back.svg',
+  'data' / 'toolbar' / 'bookmark.svg',
+  'data' / 'toolbar' / 'copy.svg',
+  'data' / 'toolbar' / 'delete.svg',
+  'data' / 'toolbar' / 'edit.svg',
+  'data' / 'toolbar' / 'forward.svg',
+  'data' / 'toolbar' / 'hidden.svg',
+  'data' / 'toolbar' / 'home.svg',
+  'data' / 'toolbar' / 'move.svg',
+  'data' / 'toolbar' / 'new-folder.svg',
+  'data' / 'toolbar' / 'open.svg',
+  'data' / 'toolbar' / 'preview-below.svg',
+  'data' / 'toolbar' / 'preview-side.svg',
+  'data' / 'toolbar' / 'refresh.svg',
+  'data' / 'toolbar' / 'rename.svg',
+  'data' / 'toolbar' / 'swap.svg',
+  'data' / 'toolbar' / 'up.svg',
+  install_dir: icons_dir / 'toolbar',
 )

@@ -42,7 +42,7 @@ test_defaults (void)
   g_assert_false (s.preview);
   g_assert_false (s.activity_log);
   g_assert_false (s.preview_box);
-  g_assert_cmpint (s.preview_box_height, ==, 200);
+  g_assert_cmpint (s.preview_box_height, ==, 0);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_true (s.bookmark_bar);       /* both bars shown */
   g_assert_true (s.drive_bar);
@@ -116,7 +116,7 @@ test_missing_file_keeps_defaults (void)
   settings_load_from (&s, "/nonexistent/manzolo-commander/settings.ini");
   g_assert_false (s.activity_log);
   g_assert_false (s.preview_box);
-  g_assert_cmpint (s.preview_box_height, ==, 200);
+  g_assert_cmpint (s.preview_box_height, ==, 0);
   g_assert_cmpint (s.width, ==, 1100);
   g_assert_cmpstr (s.editor, ==, "manzolo-notepad");
   settings_clear (&s);
@@ -138,7 +138,7 @@ test_bad_values (void)
                                       "dark-theme=true\n"
                                       "activity-log=perhaps\n"
                                       "preview-box=perhaps\n"
-                                      "preview-box-height=small\n"
+                                      "preview-box-size=small\n"
                                       "[window]\n"
                                       "width=5\n"
                                       "height=molto\n"
@@ -152,7 +152,7 @@ test_bad_values (void)
   g_assert_true (s.dark_theme);         /* the good key is still read */
   g_assert_false (s.activity_log);
   g_assert_false (s.preview_box);
-  g_assert_cmpint (s.preview_box_height, ==, 200);
+  g_assert_cmpint (s.preview_box_height, ==, 0);
   g_assert_cmpint (s.width, ==, 500);   /* too small: the minimum */
   g_assert_cmpint (s.height, ==, 650);
   /* An empty editor would leave F4 with nothing to start. */
@@ -171,9 +171,11 @@ test_preview_box_values (void)
     gboolean     on;
     gint         height;
   } cases[] = {
-    { "[view]\npreview=true\n", FALSE, 200 }, /* older settings */
-    { "[view]\npreview-box=true\npreview-box-height=-1\n", TRUE, 80 },
-    { "[view]\npreview-box=false\npreview-box-height=99999\n", FALSE, 10000 },
+    { "[view]\npreview=true\n", FALSE, 0 }, /* older settings */
+    /* the height kept by the versions with a low box is not taken up */
+    { "[view]\npreview-box=true\npreview-box-height=200\n", TRUE, 0 },
+    { "[view]\npreview-box=true\npreview-box-size=-1\n", TRUE, 0 },
+    { "[view]\npreview-box=false\npreview-box-size=99999\n", FALSE, 10000 },
   };
   gchar   *path = temp_path ();
   Settings s;

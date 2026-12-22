@@ -74,7 +74,8 @@ deleted, renamed or compressed, and what failed.
   text also when the name says nothing (`.profile`, `fstab`, `LICENSE`): the
   first 4 KB are looked at, and without zero bytes or control characters
   they are text, Latin-1 included;
-  the first page of a PDF by the `pdf-preview` plugin; what an archive
+  the first page of a PDF, as wide as the pane and scrolled, by the
+  `pdf-preview` plugin; what an archive
   holds (zip, tar.gz and the other tars, 7z, rar, iso, deb...: how many
   files and folders, their size unpacked, the first 200 names) by
   `archive-preview`; songs and videos in a small player by `media-preview`
@@ -91,9 +92,10 @@ deleted, renamed or compressed, and what failed.
   add previewers for other kinds of file
 - A preview box (Shift+F9, *View › Preview Box*) below both panels, which
   stay visible and usable. It follows the active panel's cursor with the
-  same previewers. Drag the divider above the box to resize its initial
-  200 px height; its height and toggle are remembered in `settings.ini`
-  (`view/preview-box-height` and `view/preview-box`, off by default).
+  same previewers. It starts at two fifths of the space; drag the divider
+  above the box to resize it: its height and toggle are remembered in
+  `settings.ini` (`view/preview-box-size` and `view/preview-box`, off by
+  default).
   F9 temporarily hides the box while the side preview is on
 - The desktop's icons; *View › Manzolo Icons* switches to the [Manzolo
   icon theme](https://github.com/manzolo/manzolo-icons), the dark variant with a dark interface:

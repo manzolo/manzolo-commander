@@ -148,6 +148,7 @@ static const gchar STYLE[] =
     ".mc-toolbar toolbutton > button:hover { "
     "  background-color: alpha(@theme_fg_color, 0.07); "
     "  border-color: alpha(@theme_fg_color, 0.14); }"
+    ".mc-toolbar toolbutton > button:disabled image { opacity: 0.30; }"
     ".mc-toolbar toolbutton > button:checked { "
     "  background-color: alpha(@theme_selected_bg_color, 0.16); "
     "  border-color: alpha(@theme_selected_bg_color, 0.45); }"

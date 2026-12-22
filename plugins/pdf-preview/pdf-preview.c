@@ -1,5 +1,5 @@
-/* pdf-preview - the first page of a PDF in the preview pane (F9), drawn by
- * Poppler. Local files only. */
+/* pdf-preview - the first page of a PDF in the preview pane (F9), as wide
+ * as the pane, drawn by Poppler. Local files only. */
 #include <mc-plugin.h>
 #include <poppler.h>
 
@@ -20,7 +20,7 @@ pdf_create (const McEntry *entry, const gchar *content_type, gint width,
   cairo_surface_t *surface;
   cairo_t         *cr;
   GdkPixbuf       *pixbuf;
-  GtkWidget       *box, *image, *label;
+  GtkWidget       *box, *image, *label, *scroller;
   gdouble          page_width, page_height, scale;
   gchar           *text;
   gint             n_pages;
@@ -37,11 +37,12 @@ pdf_create (const McEntry *entry, const gchar *content_type, gint width,
       return NULL;
     }
 
-  /* The first page, as large as fits, on white paper. */
+  /* The first page on white paper, as wide as the pane: it is read by
+   * scrolling down, where a whole page made to fit was too small to read.
+   * A page narrower than tall is not blown up past three times its size. */
   page = poppler_document_get_page (document, 0);
   poppler_page_get_size (page, &page_width, &page_height);
-  height -= 24;                         /* room for the line below */
-  scale = MIN (width / page_width, height / page_height);
+  scale = MIN (MAX (width - 24, 64) / page_width, 3.0);
   surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24,
                                         MAX (1, (gint) (page_width * scale)),
                                         MAX (1, (gint) (page_height * scale)));
@@ -65,9 +66,14 @@ pdf_create (const McEntry *entry, const gchar *content_type, gint width,
   label = gtk_label_new (text);
   g_free (text);
 
+  gtk_widget_set_valign (image, GTK_ALIGN_START);
+  g_object_set (image, "margin", 4, NULL);
+  scroller = gtk_scrolled_window_new (NULL, NULL);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
+                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_container_add (GTK_CONTAINER (scroller), image);
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
-  gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
-  gtk_box_pack_start (GTK_BOX (box), image, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), scroller, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
   return box;
 }

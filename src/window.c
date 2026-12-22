@@ -14,6 +14,9 @@
 #include "panel.h"
 #include "plugin.h"
 #include "preview.h"
+
+#define MC_TOOL_ICON_SIZE 24
+#define MC_PREVIEW_BOX_SHARE 0.4
 #include "properties.h"
 #include "settings.h"
 #include "vfs.h"
@@ -1909,12 +1912,18 @@ on_preview_split_allocated (GtkWidget *widget, GtkAllocation *allocation,
       /* Restore a height, not a fraction of the window: extra space goes
        * to the file lists when the window grows. Use the actual allocation
        * so that the divider's theme-dependent size is accounted for. */
+      gint height = s->preview_box_height;
+
+      /* Until its divider is dragged the box takes two fifths of the
+       * space: enough to read a page in. */
+      if (height <= 0)
+        height = allocation->height * MC_PREVIEW_BOX_SHARE;
       gtk_paned_set_position (GTK_PANED (widget),
                               MAX (0, gtk_paned_get_position (
                                           GTK_PANED (widget)) +
                                       gtk_widget_get_allocated_height (
                                           w->preview_frame) -
-                                      s->preview_box_height));
+                                      height));
       w->restore_preview_height = FALSE;
     }
   else
@@ -2820,6 +2829,109 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   return FALSE;
 }
 
+/* ---- the toolbar ------------------------------------------------------- */
+
+/* The icons of the toolbar are the program's own, one set drawn on the same
+ * grid with the same line: taken from a theme, they came from several
+ * hands. They are SVG in three colours, which are replaced here by those of
+ * the theme in use: the text's for the lines, the base's for the paper and
+ * the selection's for what the command does. */
+static gchar *
+hex_colour (const GdkRGBA *c)
+{
+  return g_strdup_printf ("#%02x%02x%02x", (guint) (c->red * 255 + 0.5),
+                          (guint) (c->green * 255 + 0.5),
+                          (guint) (c->blue * 255 + 0.5));
+}
+
+static gchar *
+tool_icon_source (const gchar *name)
+{
+  const gchar *dirs[] = { TOOLBAR_ICONS_DIR, SOURCE_TOOLBAR_ICONS_DIR };
+  gchar       *file = g_strconcat (name, ".svg", NULL);
+  gchar       *text = NULL;
+  gsize        i;
+
+  for (i = 0; text == NULL && i < G_N_ELEMENTS (dirs); i++)
+    {
+      gchar *path = g_build_filename (dirs[i], file, NULL);
+
+      g_file_get_contents (path, &text, NULL, NULL);
+      g_free (path);
+    }
+  g_free (file);
+  return text;
+}
+
+static void
+paint_tool_icon (GtkWidget *image)
+{
+  static const gchar *const drawn[] = { "#2e3436", "#ffffff", "#3584e4" };
+  GtkStyleContext *context = gtk_widget_get_style_context (image);
+  const gchar     *name = g_object_get_data (G_OBJECT (image), "mc-icon");
+  GdkRGBA          colours[3];
+  gchar           *hex[3], *key, *svg;
+  gint             scale = gtk_widget_get_scale_factor (image);
+  gsize            i;
+
+  gtk_style_context_get_color (context, GTK_STATE_FLAG_NORMAL, &colours[0]);
+  if (!gtk_style_context_lookup_color (context, "theme_base_color",
+                                       &colours[1]))
+    gdk_rgba_parse (&colours[1], drawn[1]);
+  if (!gtk_style_context_lookup_color (context, "theme_selected_bg_color",
+                                       &colours[2]))
+    gdk_rgba_parse (&colours[2], drawn[2]);
+  /* On a dark theme the selection's colour is too deep for a thin line. */
+  if (colours[0].red + colours[0].green + colours[0].blue > 1.5)
+    {
+      colours[2].red += (1 - colours[2].red) * 0.45;
+      colours[2].green += (1 - colours[2].green) * 0.45;
+      colours[2].blue += (1 - colours[2].blue) * 0.45;
+    }
+  for (i = 0; i < 3; i++)
+    hex[i] = hex_colour (&colours[i]);
+  key = g_strdup_printf ("%s %s %s %d", hex[0], hex[1], hex[2], scale);
+
+  /* Painted again only when the theme or the scale changed. */
+  if (g_strcmp0 (key, g_object_get_data (G_OBJECT (image), "mc-painted")) != 0
+      && (svg = tool_icon_source (name)) != NULL)
+    {
+      GString      *text = g_string_new (svg);
+      GInputStream *in;
+      GdkPixbuf    *pixbuf;
+
+      for (i = 0; i < 3; i++)
+        g_string_replace (text, drawn[i], hex[i], 0);
+      in = g_memory_input_stream_new_from_data (text->str, text->len, NULL);
+      pixbuf = gdk_pixbuf_new_from_stream_at_scale (
+          in, MC_TOOL_ICON_SIZE * scale, MC_TOOL_ICON_SIZE * scale, TRUE,
+          NULL, NULL);
+      g_object_unref (in);
+      g_string_free (text, TRUE);
+      g_free (svg);
+      if (pixbuf != NULL)
+        {
+          cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf (
+              pixbuf, scale, gtk_widget_get_window (image));
+
+          g_object_set_data_full (G_OBJECT (image), "mc-painted",
+                                  g_strdup (key), g_free);
+          gtk_image_set_from_surface (GTK_IMAGE (image), surface);
+          cairo_surface_destroy (surface);
+          g_object_unref (pixbuf);
+        }
+    }
+  for (i = 0; i < 3; i++)
+    g_free (hex[i]);
+  g_free (key);
+}
+
+static void
+on_tool_icon_scale (GObject *image, GParamSpec *pspec, gpointer user_data)
+{
+  paint_tool_icon (GTK_WIDGET (image));
+}
+
 /* The commands used most, as icons. */
 static GtkWidget *
 build_toolbar (McWindow *w)
@@ -2830,28 +2942,28 @@ build_toolbar (McWindow *w)
     const gchar *action;
     gboolean     toggle;
   } items[] = {
-    { "go-previous", "Back (Alt+Left)", "win.go-back" },
-    { "go-next", "Forward (Alt+Right)", "win.go-forward" },
-    { "go-up", "The folder above (Alt+Up)", "win.go-up" },
-    { "go-home", "Home folder (Alt+Home)", "win.go-home" },
-    { "view-refresh", "Refresh (Ctrl+R)", "win.refresh" },
+    { "back", "Back (Alt+Left)", "win.go-back" },
+    { "forward", "Forward (Alt+Right)", "win.go-forward" },
+    { "up", "The folder above (Alt+Up)", "win.go-up" },
+    { "home", "Home folder (Alt+Home)", "win.go-home" },
+    { "refresh", "Refresh (Ctrl+R)", "win.refresh" },
     { NULL },
-    { "document-send", "Copy to the other panel (F5)", "win.copy" },
-    { "edit-move", "Move to the other panel (F6)", "win.move" },
-    { "folder-new", "New folder (F7)", "win.make-directory" },
-    { "edit-rename", "Rename (F2)", "win.rename" },
-    { "edit-delete", "Move to Wastebasket (F8; Shift+F8 deletes for good)", "win.delete" },
+    { "copy", "Copy to the other panel (F5)", "win.copy" },
+    { "move", "Move to the other panel (F6)", "win.move" },
+    { "new-folder", "New folder (F7)", "win.make-directory" },
+    { "rename", "Rename (F2)", "win.rename" },
+    { "delete", "Move to Wastebasket (F8; Shift+F8 deletes for good)", "win.delete" },
     { NULL },
-    { "document-open", "Open (F3)", "win.view" },
-    { "insert-text", "Edit (F4)", "win.edit" },
+    { "open", "Open (F3)", "win.view" },
+    { "edit", "Edit (F4)", "win.edit" },
     { NULL },
-    { "view-reveal", "Hidden files (Ctrl+H)", "app.show-hidden", TRUE },
-    { "view-preview", "Preview in the other panel (F9)", "app.preview", TRUE },
-    { "view-preview-box", "Preview below the panels (Shift+F9)",
+    { "hidden", "Hidden files (Ctrl+H)", "app.show-hidden", TRUE },
+    { "preview-side", "Preview in the other panel (F9)", "app.preview", TRUE },
+    { "preview-below", "Preview below the panels (Shift+F9)",
       "app.preview-box", TRUE },
-    { "object-flip-horizontal", "Swap the panels (Ctrl+U)", "win.swap" },
+    { "swap", "Swap the panels (Ctrl+U)", "win.swap" },
     { NULL },
-    { "bookmark-new", "Bookmark this folder (Ctrl+D)", "win.add-bookmark" },
+    { "bookmark", "Bookmark this folder (Ctrl+D)", "win.add-bookmark" },
   };
   GtkWidget *toolbar = gtk_toolbar_new ();
   gsize      i;
@@ -2859,8 +2971,6 @@ build_toolbar (McWindow *w)
   gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
   gtk_style_context_add_class (gtk_widget_get_style_context (toolbar),
                                "mc-toolbar");
-  gtk_toolbar_set_icon_size (GTK_TOOLBAR (toolbar),
-                             GTK_ICON_SIZE_LARGE_TOOLBAR);
   for (i = 0; i < G_N_ELEMENTS (items); i++)
     {
       GtkToolItem *item;
@@ -2869,11 +2979,22 @@ build_toolbar (McWindow *w)
         item = gtk_separator_tool_item_new ();
       else
         {
+          GtkWidget *image = gtk_image_new ();
+
           item = items[i].toggle ? gtk_toggle_tool_button_new ()
                                  : gtk_tool_button_new (NULL, NULL);
           gtk_tool_button_set_label (GTK_TOOL_BUTTON (item), items[i].label);
-          gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (item),
-                                         items[i].icon);
+          gtk_widget_set_name (image, items[i].icon);
+          gtk_widget_set_size_request (image, MC_TOOL_ICON_SIZE,
+                                       MC_TOOL_ICON_SIZE);
+          g_object_set_data (G_OBJECT (image), "mc-icon",
+                             (gpointer) items[i].icon);
+          g_signal_connect (image, "style-updated",
+                            G_CALLBACK (paint_tool_icon), NULL);
+          g_signal_connect (image, "notify::scale-factor",
+                            G_CALLBACK (on_tool_icon_scale), NULL);
+          gtk_tool_button_set_icon_widget (GTK_TOOL_BUTTON (item), image);
+          paint_tool_icon (image);
           gtk_tool_item_set_tooltip_text (item, items[i].label);
           /* The tooltip says it again, with why the command is off. */
           g_object_set_data (G_OBJECT (item), "mc-label",

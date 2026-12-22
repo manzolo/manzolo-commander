@@ -655,14 +655,14 @@ has_accel (const gchar *action, const gchar *accel)
   return found;
 }
 
-/* Every icon of the toolbar is found in the icon theme in use: none is
- * GTK's "missing" sign. The names not found go to stderr. */
+/* Every button of the toolbar shows one of the program's own drawings,
+ * painted: none is left empty. The ones not painted go to stderr. */
 static gboolean
 toolbar_icons_found (void)
 {
   GtkWidget *toolbar = find_descendant (window (), GTK_TYPE_TOOLBAR);
   gboolean   all = TRUE;
-  gint       i, n;
+  gint       i, n, buttons = 0;
 
   if (toolbar == NULL)
     return FALSE;
@@ -671,35 +671,21 @@ toolbar_icons_found (void)
     {
       GtkToolItem *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (toolbar), i);
       GtkWidget   *widget;
-      GIcon       *icon = NULL;
-      GtkIconInfo *info;
 
       if (!GTK_IS_TOOL_BUTTON (item))
         continue;
+      buttons++;
       widget = gtk_tool_button_get_icon_widget (GTK_TOOL_BUTTON (item));
-      if (widget != NULL && GTK_IS_IMAGE (widget) &&
-          gtk_image_get_storage_type (GTK_IMAGE (widget)) == GTK_IMAGE_GICON)
+      if (widget == NULL || !GTK_IS_IMAGE (widget) ||
+          gtk_image_get_storage_type (GTK_IMAGE (widget)) !=
+              GTK_IMAGE_SURFACE)
         {
-          gtk_image_get_gicon (GTK_IMAGE (widget), &icon, NULL);
-          g_object_ref (icon);
-        }
-      else
-        icon = g_themed_icon_new (
-            gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (item)));
-      info = gtk_icon_theme_lookup_by_gicon (gtk_icon_theme_get_default (),
-                                             icon, 24, 0);
-      if (info == NULL)
-        {
-          gchar *names = g_icon_to_string (icon);
-
-          g_printerr ("no icon in the theme for %s\n", names);
-          g_free (names);
+          g_printerr ("no drawing for the button \"%s\"\n",
+                      widget != NULL ? gtk_widget_get_name (widget) : "?");
           all = FALSE;
         }
-      g_clear_object (&info);
-      g_object_unref (icon);
     }
-  return all;
+  return all && buttons == 17;
 }
 
 static GtkWidget *
@@ -1064,7 +1050,9 @@ test_preview_box (void)
   if (pane == NULL)
     return;
   frame = gtk_widget_get_ancestor (pane, GTK_TYPE_FRAME);
-  check_box_height (frame, 200);
+  /* Never dragged: two fifths of the space the panels and the box share. */
+  check_box_height (frame, gtk_widget_get_allocated_height (
+                               gtk_widget_get_parent (frame)) * 2 / 5);
 
   mc_panel_select_name (panel (1), "foto.png");
   wait_ms (250);
