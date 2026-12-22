@@ -100,7 +100,8 @@ legacy_plugin = shared_module('legacy-v3', 'tests/plugins/legacy-v3.c',
 # Every plugin built here: "meson test" builds only what the tests depend
 # on, and the tests count and use them all.
 optional_plugins = (unix_plugins +
-  (libarchive.found() ? [compress_plugin, archive_preview_plugin] : []) +
+  (have_compress ? [compress_plugin] : []) +
+  (libarchive.found() ? [archive_preview_plugin] : []) +
   (poppler.found() ? [pdf_preview_plugin] : []) +
   (gstreamer.found() ? [media_preview_plugin] : []))
 
@@ -142,7 +143,7 @@ gui_snapshot = executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
 # window, Compress included where it is built: skipped without broadwayd.
 gui_env = environment()
 gui_env.set('GUI_SNAPSHOT_BUILD', meson.current_build_dir())
-if libarchive.found()
+if have_compress
   gui_env.set('MC_EXPECT_COMPRESS', '1')
 endif
 test('gui', find_program('tests' / 'gui-snapshot.sh'),

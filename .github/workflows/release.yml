@@ -65,7 +65,7 @@ jobs:
             mingw-w64-ucrt-x86_64-librsvg
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
       - name: Build
-        run: meson setup build && meson compile -C build
+        run: meson setup build && meson compile -C build -k 0
       - name: The tests that need no display
         run: meson test -C build --no-suite window --print-errorlogs
       - name: The package

@@ -22,9 +22,12 @@ if poppler.found()
   )
 endif
 
-# Compress…: zip and tar.gz through libarchive, where it is there.
+# Compress…: zip and tar.gz through libarchive, where it is there. Not on
+# Windows yet: it walks the folders with openat() and its family, which
+# Windows does not have.
 libarchive = dependency('libarchive', required: false)
-if libarchive.found()
+have_compress = libarchive.found() and not on_windows
+if have_compress
   compress_core = static_library('compress-core',
     'compress/compress-core.c',
     dependencies: [gtk, libarchive],
