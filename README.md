@@ -1,6 +1,7 @@
 # Manzolo Commander
 
-A two-panel file manager for Linux, after Midnight Commander but graphical,
+A two-panel file manager for Linux and Windows, after Midnight Commander
+but graphical,
 written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
@@ -256,10 +257,18 @@ every [release](https://github.com/manzolo/manzolo-commander/releases/latest):
 sudo apt install ./manzolo-commander_*_amd64.deb
 ```
 
+For Windows 10 and 11 (64 bit) the same release has
+`manzolo-commander-*-windows-x64.zip`: unzip it anywhere (a USB stick too)
+and start `bin\manzolo-commander.exe`. Nothing is installed; settings and
+bookmarks are kept in `%LOCALAPPDATA%\manzolo-commander`, and deleting the
+folder removes the program. What it lacks there is under
+[State and limits](#state-and-limits).
+
 Each one is built and tested by GitHub Actions
 (`.github/workflows/release.yml`): every test, the window test too, in a
 clean Debian 13, then the package installed and started on Debian 13 and
-Ubuntu 26.04.
+Ubuntu 26.04; on Windows, the same sources built with MSYS2 and the tests
+that hold there, then the zip (`packaging/windows/bundle.sh`).
 
 ## Build
 
@@ -287,6 +296,21 @@ At run time, network locations and archives need GVfs and its backends
 (`gvfs-backends` on Debian and Ubuntu, `gvfs-smb`, `gvfs-mtp`... elsewhere).
 Without them, SSH Places can still open SSH folders when `sshfs` is installed.
 Other network protocols still need their GVfs backends.
+
+### On Windows
+
+In an [MSYS2](https://www.msys2.org) UCRT64 shell:
+
+```sh
+pacman -S zip mingw-w64-ucrt-x86_64-{gcc,meson,ninja,pkgconf,gtk3,librsvg,adwaita-icon-theme,poppler,poppler-data,libarchive}
+meson setup build
+meson compile -C build
+meson test -C build --no-suite window --no-suite unix
+packaging/windows/bundle.sh build 0.0.0     # dist/manzolo-commander-0.0.0-windows-x64.zip
+```
+
+The `window` suite needs Broadway and a session bus, the `unix` one folders
+made of symbolic links and file modes: Linux only.
 
 ## Plugins
 
@@ -518,6 +542,12 @@ plugins.
 - No undo, beyond the wastebasket.
 - Not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).
+- On Windows: no network places (GVfs is Unix's: a share is reached as
+  `\\server\folder` or through a drive letter), no browsing of the Recycle
+  Bin (F8 moves there; restoring is done from Windows), no SSH Places, no
+  thumbnails of the system, no player for songs and videos, no Compress;
+  the Permissions column says little, as Windows has other rules. The zip
+  is not signed, so SmartScreen may ask once before the first start.
 
 ## License
 
