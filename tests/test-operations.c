@@ -1132,6 +1132,13 @@ test_trash_file_and_folder (Fixture *f, gconstpointer data)
   g_assert_false (exists (f, "src/alpha.txt"));
   g_assert_false (exists (f, "src/docs"));
   g_assert_true (exists (f, "src/.hidden"));
+#ifdef G_OS_WIN32
+  /* On Windows they went to the Recycle Bin, which is not a folder to
+   * look into: that they left is all that can be seen from here. */
+  (void) in_trash;
+  (void) info;
+  (void) content;
+#else
   in_trash = trash_path ("files", "alpha.txt");
   g_assert_true (g_file_get_contents (in_trash, &content, NULL, NULL));
   g_assert_cmpstr (content, ==, "alpha\n");
@@ -1151,6 +1158,7 @@ test_trash_file_and_folder (Fixture *f, gconstpointer data)
   g_assert_nonnull (strstr (content, "alpha.txt"));
   g_free (content);
   g_free (info);
+#endif
 
   g_free (alpha);
   g_free (docs);
