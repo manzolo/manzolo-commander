@@ -651,8 +651,13 @@ on_startup (GApplication *app, gpointer user_data)
   gtk_window_set_default_icon_name (APP_ID);
   /* The icons no standard theme has, last: installed, or in the sources
    * when the program runs from its build folder. */
-  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
-                                     ICONS_DIR);
+  {
+    gchar *dir = mc_installed_path (ICONS_DIR,
+                                    "share/manzolo-commander/icons");
+
+    gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (), dir);
+    g_free (dir);
+  }
   gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
                                      SOURCE_ICONS_DIR);
   apply_dark_theme ();

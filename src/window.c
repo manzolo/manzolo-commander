@@ -2847,7 +2847,9 @@ hex_colour (const GdkRGBA *c)
 static gchar *
 tool_icon_source (const gchar *name)
 {
-  const gchar *dirs[] = { TOOLBAR_ICONS_DIR, SOURCE_TOOLBAR_ICONS_DIR };
+  gchar       *installed = mc_installed_path (
+      TOOLBAR_ICONS_DIR, "share/manzolo-commander/icons/toolbar");
+  const gchar *dirs[] = { installed, SOURCE_TOOLBAR_ICONS_DIR };
   gchar       *file = g_strconcat (name, ".svg", NULL);
   gchar       *text = NULL;
   gsize        i;
@@ -2860,6 +2862,7 @@ tool_icon_source (const gchar *name)
       g_free (path);
     }
   g_free (file);
+  g_free (installed);
   return text;
 }
 

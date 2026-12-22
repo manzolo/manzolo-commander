@@ -9,7 +9,11 @@
 #include "panel.h"
 
 #include <gdk/gdkkeysyms.h>
+#ifdef G_OS_UNIX
 #include <gio/gunixmounts.h>
+#else
+#include <windows.h>
+#endif
 #include <string.h>
 
 enum {
@@ -978,6 +982,7 @@ mc_panel_set_location (McPanel *p, const gchar *uri)
   g_free (previous);
 }
 
+#ifdef G_OS_UNIX
 /* GLib 2.84 renamed the mount entries; Debian 13 has it, older ones not. */
 #if GLIB_CHECK_VERSION (2, 84, 0)
 #define mount_entries_get          g_unix_mount_entries_get
@@ -990,6 +995,7 @@ mc_panel_set_location (McPanel *p, const gchar *uri)
 #define mount_entry_get_fs_type    g_unix_mount_get_fs_type
 #define mount_entry_free           g_unix_mount_free
 #endif
+#endif
 
 /* Reading it might wait on the network: another protocol than the local
  * disk, or a local folder on a network or FUSE file system (sshfs, NFS,
@@ -998,8 +1004,10 @@ gboolean
 mc_panel_location_may_wait (const gchar *uri)
 {
   gchar    *path;
+#ifdef G_OS_UNIX
   GList    *mounts, *l;
   gsize     best = 0;
+#endif
   gboolean  slow = FALSE;
 
   /* Archives and the wastebasket are on this disk. */
@@ -1011,6 +1019,7 @@ mc_panel_location_may_wait (const gchar *uri)
   path = g_filename_from_uri (uri, NULL, NULL);
   if (path == NULL)
     return TRUE;
+#ifdef G_OS_UNIX
   mounts = mount_entries_get (NULL);
   for (l = mounts; l != NULL; l = l->next)
     {
@@ -1027,6 +1036,16 @@ mc_panel_location_may_wait (const gchar *uri)
              g_str_equal (type, "smb3") || g_str_equal (type, "9p");
     }
   g_list_free_full (mounts, (GDestroyNotify) mount_entry_free);
+#else
+  /* On Windows: a share (\\\\server\\folder) or a drive of the network. */
+  slow = g_str_has_prefix (path, "\\\\");
+  if (!slow && g_ascii_isalpha (path[0]) && path[1] == ':')
+    {
+      gchar root[] = { path[0], ':', '\\', '\0' };
+
+      slow = GetDriveTypeA (root) == DRIVE_REMOTE;
+    }
+#endif
   g_free (path);
   return slow;
 }

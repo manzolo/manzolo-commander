@@ -303,7 +303,13 @@ mc_plugins_load_default (void)
   mc_plugins_load_dir (user_dir);
   g_free (user_dir);
 
-  mc_plugins_load_dir (PLUGIN_DIR);
+  {
+    gchar *dir = mc_installed_path (PLUGIN_DIR,
+                                    "lib/manzolo-commander/plugins");
+
+    mc_plugins_load_dir (dir);
+    g_free (dir);
+  }
 }
 
 const GPtrArray *

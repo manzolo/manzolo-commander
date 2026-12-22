@@ -49,6 +49,10 @@ if libarchive.found()
   )
 endif
 
+# What only Unix has: the system's thumbnailers, sshfs and the SFTP of GVfs.
+unix_plugins = []
+
+if not on_windows
 # Videos, covers, fonts, e-books: the system's thumbnailers. Nothing to
 # build against: GIO runs them.
 thumbnailers_core = static_library('thumbnailers',
@@ -72,6 +76,8 @@ test('thumbnailers',
     dependencies: gtk,
   ),
 )
+unix_plugins += thumbnail_preview_plugin
+endif
 
 # What an archive holds, where libarchive is there.
 if libarchive.found()
@@ -100,7 +106,8 @@ endif
 
 # Songs and videos with a small player, where GStreamer is there to build
 # against (its GTK sink is looked for when the program runs).
-gstreamer = dependency('gstreamer-1.0', required: false)
+# (Not on Windows: GStreamer and its plugins would make the folder huge.)
+gstreamer = dependency(on_windows ? '' : 'gstreamer-1.0', required: false)
 if gstreamer.found()
   media_player_core = static_library('media-player',
     'media-preview/media-player.c',
@@ -123,9 +130,11 @@ if gstreamer.found()
       dependencies: [gtk, gstreamer],
     ),
     timeout: 120,
+    suite: 'window',
   )
 endif
 
+if not on_windows
 # Saved SSH folders, with sshfs where the GIO SFTP backend is missing.
 ssh_places_core = static_library('ssh-places-core',
   'ssh-places/ssh-places-core.c',
@@ -155,4 +164,7 @@ test('ssh-places-dialog', find_program('..' / 'tests' / 'ssh-places.sh'),
   env: ['MC_TEST_SSH_PLUGIN=' + meson.current_build_dir() / 'ssh-places.so'],
   depends: ssh_places_plugin,
   timeout: 60,
+  suite: 'window',
 )
+unix_plugins += ssh_places_plugin
+endif

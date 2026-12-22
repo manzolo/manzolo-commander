@@ -1,5 +1,6 @@
-# Tests every change; a version tag (v1.2.3) also builds the Debian
-# package and puts it in a GitHub release.
+# Tests every change, on Linux and on Windows; a version tag (v1.2.3) also
+# builds the Debian package and the Windows zip and puts them in a GitHub
+# release.
 #
 # A release made before this file existed, or to be made again: Actions >
 # "Test and release" > Run workflow, with its tag.
@@ -36,8 +37,48 @@ jobs:
           name: snapshots
           path: /out/snapshots
 
+  windows:
+    # The same sources built on Windows (MSYS2, UCRT64): the tests that
+    # need no display, then the folder that runs anywhere, zipped.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-poppler
+            mingw-w64-ucrt-x86_64-poppler-data
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+      - name: Build
+        run: meson setup build && meson compile -C build
+      - name: The tests that need no display
+        run: meson test -C build --no-suite window --print-errorlogs
+      - name: The package
+        run: |
+          version=$(sed -n "s/^  version: '\(.*\)',$/\1/p" meson.build)
+          packaging/windows/bundle.sh build "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+
   release:
-    needs: test
+    needs: [test, windows]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-24.04
     env:
@@ -49,6 +90,11 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
       - name: The package, built in a clean Debian 13
         run: packaging/build-deb.sh
+      - name: The Windows package, from the job above
+        uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
       - name: Installed and started on Debian 13 and Ubuntu 26.04
         run: |
           for image in debian:13 ubuntu:26.04; do
@@ -57,12 +103,16 @@ jobs:
       - name: The release, with the package
         run: |
           deb=$(ls dist/*.deb)
+          zip=$(ls dist/*-windows-x64.zip)
           notes="Debian package for Debian 13, Ubuntu 26.04 and newer (amd64).
 
-          Install it with: \`sudo apt install ./$(basename "$deb")\`"
+          Install it with: \`sudo apt install ./$(basename "$deb")\`
+
+          Windows 10 and 11 (64 bit): \`$(basename "$zip")\`, a folder that runs
+          wherever it is unzipped; start \`bin\\manzolo-commander.exe\`."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$deb" --clobber
+            gh release upload "$TAG" "$deb" "$zip" --clobber
           else
-            gh release create "$TAG" "$deb" --verify-tag \
+            gh release create "$TAG" "$deb" "$zip" --verify-tag \
               --title "Manzolo Commander ${TAG#v}" --notes "$notes"
           fi

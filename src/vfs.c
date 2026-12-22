@@ -281,3 +281,17 @@ mc_entry_get_icon (const McEntry *entry)
     }
   return icon;
 }
+
+gchar *
+mc_installed_path (const gchar *built_in, const gchar *beside)
+{
+#ifdef G_OS_WIN32
+  gchar *base = g_win32_get_package_installation_directory_of_module (NULL);
+  gchar *path = g_build_filename (base, beside, NULL);
+
+  g_free (base);
+  return path;
+#else
+  return g_strdup (built_in);
+#endif
+}

@@ -11,6 +11,9 @@ project('manzolo-commander', 'c',
 
 app_id = 'it.manzolo.Commander'
 
+# The same sources build on Windows (MSYS2); what only Unix has stays out.
+on_windows = host_machine.system() == 'windows'
+
 # GTK3 brings GLib and GIO; GModule (part of GLib) loads the plugins.
 gtk = dependency('gtk+-3.0', version: '>= 3.22')
 gmodule = dependency('gmodule-2.0')
@@ -64,8 +67,18 @@ core_dep = declare_dependency(
   dependencies: [gtk, gmodule],
 )
 
-executable('manzolo-commander', 'src/main.c',
+# On Windows: the icon inside the .exe, and no console window behind it.
+commander_sources = ['src/main.c']
+if on_windows
+  commander_sources += import('windows').compile_resources(
+    'data' / 'windows' / 'manzolo-commander.rc',
+    depend_files: 'data' / 'windows' / 'manzolo-commander.ico',
+  )
+endif
+
+executable('manzolo-commander', commander_sources,
   dependencies: core_dep,
+  win_subsystem: 'windows',
   install: true,
 )
 
@@ -86,7 +99,7 @@ legacy_plugin = shared_module('legacy-v3', 'tests/plugins/legacy-v3.c',
 
 # Every plugin built here: "meson test" builds only what the tests depend
 # on, and the tests count and use them all.
-optional_plugins = ([thumbnail_preview_plugin, ssh_places_plugin] +
+optional_plugins = (unix_plugins +
   (libarchive.found() ? [compress_plugin, archive_preview_plugin] : []) +
   (poppler.found() ? [pdf_preview_plugin] : []) +
   (gstreamer.found() ? [media_preview_plugin] : []))
@@ -94,9 +107,11 @@ optional_plugins = ([thumbnail_preview_plugin, ssh_places_plugin] +
 # None of the tests needs a display.
 test_env = environment()
 test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
-test_env.set('MC_TEST_LEGACY_PLUGIN', meson.current_build_dir() / 'legacy-v3.so')
+test_env.set('MC_TEST_LEGACY_PLUGIN', legacy_plugin.full_path())
 test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
 
+# The suite "window" holds the tests that need a display or a session bus:
+# on Windows they are left out (meson test --no-suite window).
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity',
              'dirsize', 'properties', 'preview',
              'checksums', 'filemanager1', 'drives']
@@ -106,6 +121,7 @@ foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activit
     ),
     env: test_env,
     depends: [example_plugin, broken_plugins, legacy_plugin] + optional_plugins,
+    suite: name == 'filemanager1' ? 'window' : 'core',
   )
 endforeach
 
@@ -113,6 +129,7 @@ endforeach
 test('trash-session', find_program('tests' / 'trash-session.sh'),
   args: [meson.current_build_dir()],
   depends: [example_plugin, broken_plugins],
+  suite: 'window',
 )
 
 # Not a test: opens the real window on a display that nobody sees and saves
@@ -134,6 +151,7 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
   depends: [gui_snapshot, example_plugin] + optional_plugins,
   timeout: 600,
   is_parallel: false,
+  suite: 'window',
 )
 
 # Icons the standard themes lack: the program's own, looked at last.

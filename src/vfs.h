@@ -60,4 +60,10 @@ gchar *mc_entry_get_content_type (const McEntry *entry);
  * place it is (home, Downloads...), with an arrow on links. */
 GIcon *mc_entry_get_icon (const McEntry *entry);
 
+/* Where files of the program's own are installed: `built_in` as it is
+ * on Unix (the prefix chosen at build time); on Windows `beside`, a path
+ * relative to the folder that holds bin/, wherever that folder was put.
+ * To be freed. */
+gchar *mc_installed_path (const gchar *built_in, const gchar *beside);
+
 #endif
