@@ -5,7 +5,7 @@ written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
 
-This is version 0.13.0: the two panels, the file operations and the plugin
+This is version 0.13.1: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -122,7 +122,9 @@ deleted, renamed or compressed, and what failed.
   remote or local, leaves the panel at home and a line in the activity log
 - *View › Columns*, or a right click on the headers: Ext, Size, Modified
   and Permissions shown or not, in both panels, remembered; a click on Ext
-  sorts by extension. Without the Ext column the names are whole again
+  sorts by extension. Without the Ext column the names are whole again. Every
+  column can be dragged wider or narrower, Name too; a double click on
+  the right edge of a title makes its column as wide as what is in it
 - The panels follow the folder: a file that another program adds, changes
   or removes shows by itself, and a folder that is deleted leaves the panel
   on the nearest one above. Coming back to the window from another program

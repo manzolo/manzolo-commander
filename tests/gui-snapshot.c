@@ -518,6 +518,27 @@ press_modified_key (gint side, guint keyval, GdkModifierType modifiers)
   gdk_event_free (event);
 }
 
+/* A key for the list itself, given to it and not to the window: where
+ * the display has no keymap (a container on a CI runner) the window's
+ * shortcuts are matched on a hardware code that is not there, and Shift+Up
+ * is taken for another key's shortcut. */
+static void
+press_list_key (gint side, guint keyval, GdkModifierType modifiers)
+{
+  GtkWidget *list = list_of (side);
+  GdkEvent  *event = gdk_event_new (GDK_KEY_PRESS);
+  GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+
+  gtk_widget_grab_focus (list);
+  event->any.window = g_object_ref (gtk_widget_get_window (list));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (seat));
+  event->key.keyval = keyval;
+  event->key.state = modifiers;
+  gtk_widget_event (list, event);
+  gdk_event_free (event);
+}
+
 static void
 press_key (gint side, guint keyval)
 {
@@ -3216,7 +3237,7 @@ test_bars (void)
     /* Space marks the row and stays there: it opens neither a file nor
      * a folder, as Enter does. */
     mc_panel_select_name (panel (0), "folder.d");
-    press_key (0, GDK_KEY_space);
+    press_list_key (0, GDK_KEY_space, 0);
     CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), uri) == 0);
     CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
            g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
@@ -3227,7 +3248,7 @@ test_bars (void)
     if (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 1 / 1 folder") != 0)
       g_printerr ("status: %s\n", text);
     g_free (text);
-    press_key (0, GDK_KEY_space);
+    press_list_key (0, GDK_KEY_space, 0);
     text = status_text (0);
     CHECK (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 0 / 1 folder")
            == 0);
@@ -3245,19 +3266,19 @@ test_bars (void)
     CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
            g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
                         "report.pdf"));
-    press_modified_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
-    press_key (0, GDK_KEY_KP_Multiply);         /* all, inverted: none */
+    press_list_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
+    press_list_key (0, GDK_KEY_KP_Multiply, 0);         /* all, inverted: none */
     mc_panel_select_name (panel (0), "report.pdf");
     mc_panel_mark_through (panel (0), "README");
     text = status_text (0);
     CHECK (g_strcmp0 (text, "7 bytes / 10 bytes in 2 / 3 files, 0 / 1 folder")
            == 0);
     g_free (text);
-    press_modified_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
-    press_key (0, GDK_KEY_KP_Multiply);
+    press_list_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
+    press_list_key (0, GDK_KEY_KP_Multiply, 0);
     mc_panel_select_name (panel (0), "archive.tar.gz");
-    press_modified_key (0, GDK_KEY_Down, GDK_SHIFT_MASK);
-    press_modified_key (0, GDK_KEY_Down, GDK_SHIFT_MASK);
+    press_list_key (0, GDK_KEY_Down, GDK_SHIFT_MASK);
+    press_list_key (0, GDK_KEY_Down, GDK_SHIFT_MASK);
     text = status_text (0);
     CHECK (g_strcmp0 (text, "5 bytes / 10 bytes in 2 / 3 files, 0 / 1 folder")
            == 0);
@@ -3265,7 +3286,7 @@ test_bars (void)
     CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
            g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
                         "report.pdf"));
-    press_modified_key (0, GDK_KEY_Up, GDK_SHIFT_MASK);
+    press_list_key (0, GDK_KEY_Up, GDK_SHIFT_MASK);
     text = status_text (0);
     CHECK (g_strcmp0 (text, "10 bytes / 10 bytes in 3 / 3 files, 0 / 1 folder")
            == 0);
@@ -3275,8 +3296,47 @@ test_bars (void)
     CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
            g_str_equal (mc_panel_get_cursor_entry (panel (0))->name,
                         "README"));
-    press_modified_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
-    press_key (0, GDK_KEY_KP_Multiply);
+    press_list_key (0, GDK_KEY_a, GDK_CONTROL_MASK);
+    press_list_key (0, GDK_KEY_KP_Multiply, 0);
+
+    /* The Name column can be dragged, and a double click on its edge
+     * makes it as wide as the longest name: wider than the panel for a
+     * name that does not fit, and Ext as narrow as its title allows. */
+    {
+      GtkTreeViewColumn *name_column = gtk_tree_view_get_column (view, 0);
+      GtkTreeViewColumn *ext_column = gtk_tree_view_get_column (view, 1);
+      gint               before_fit, ext_before;
+
+      CHECK (gtk_tree_view_column_get_resizable (name_column));
+      write_file ("look/a name so long that no panel of this window can "
+                  "show it whole without scrolling sideways, whatever the "
+                  "font and the theme, and then some more words to be "
+                  "sure.txt", "long");
+      mc_panel_reload (panel (0));
+      wait_ms (200);
+      before_fit = gtk_tree_view_column_get_width (name_column);
+      mc_panel_fit_column (panel (0), "Name");
+      wait_ms (200);
+      CHECK (gtk_tree_view_column_get_width (name_column) > before_fit + 100);
+      CHECK (gtk_tree_view_column_get_width (name_column) >
+             gtk_widget_get_allocated_width (GTK_WIDGET (view)));
+      gtk_tree_view_column_set_fixed_width (ext_column, 200);
+      wait_ms (200);
+      ext_before = gtk_tree_view_column_get_width (ext_column);
+      mc_panel_fit_column (panel (0), "Ext");
+      wait_ms (200);
+      CHECK (ext_before >= 200);
+      CHECK (gtk_tree_view_column_get_width (ext_column) < 100);
+      /* as it was: the long name gone, the columns sized by themselves */
+      g_unlink (path_of ("look/a name so long that no panel of this window "
+                         "can show it whole without scrolling sideways, "
+                         "whatever the font and the theme, and then some "
+                         "more words to be sure.txt"));
+      gtk_tree_view_column_set_fixed_width (name_column, -1);
+      gtk_tree_view_column_set_fixed_width (ext_column, -1);
+      mc_panel_reload (panel (0));
+      wait_ms (200);
+    }
 
     /* The menu of a right click on the column titles, and a choice of
      * "Size" in it: the column goes away, and comes back. The menu is

@@ -1815,6 +1815,82 @@ on_view_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
   return FALSE;
 }
 
+/* A column as wide as the widest thing in it, title included: what a
+ * double click on the edge of its title does. */
+static void
+fit_column (McPanel *p, GtkTreeViewColumn *column)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+  gint          widest = 0, title = 0;
+  /* The natural width of the cells, asked of the column's own area: a
+   * name that is cut short with "…" says how wide it would be whole. */
+  GtkCellArea        *area = gtk_cell_layout_get_area (GTK_CELL_LAYOUT (column));
+  GtkCellAreaContext *context = gtk_cell_area_create_context (area);
+
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        gint natural = 0;
+
+        gtk_tree_view_column_cell_set_cell_data (column, model, &iter,
+                                                 FALSE, FALSE);
+        gtk_cell_area_context_reset (context);
+        gtk_cell_area_get_preferred_width (area, context, p->view, NULL,
+                                           &natural);
+        widest = MAX (widest, natural);
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+  g_object_unref (context);
+  gtk_widget_get_preferred_width (gtk_tree_view_column_get_button (column),
+                                  NULL, &title);
+  gtk_tree_view_column_set_fixed_width (column, MAX (widest, title) + 2);
+}
+
+void
+mc_panel_fit_column (McPanel *p, const gchar *title)
+{
+  GList *all, *l;
+
+  g_return_if_fail (p != NULL && title != NULL);
+  all = gtk_tree_view_get_columns (GTK_TREE_VIEW (p->view));
+  for (l = all; l != NULL; l = l->next)
+    if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0)
+      fit_column (p, l->data);
+  g_list_free (all);
+}
+
+/* A double click on the edge between two titles, where a column is
+ * dragged wider or narrower: the column at its left fits its contents. */
+static gboolean
+fit_column_at_edge (McPanel *p, GdkEventButton *event)
+{
+  GtkAdjustment *h = gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (p->view));
+  GList         *all, *l;
+  gint           origin_x = 0, x;
+  gboolean       found = FALSE;
+
+  gdk_window_get_origin (gtk_widget_get_window (p->view), &origin_x, NULL);
+  x = (gint) event->x_root - origin_x + (gint) gtk_adjustment_get_value (h);
+  all = gtk_tree_view_get_columns (GTK_TREE_VIEW (p->view));
+  for (l = all; l != NULL && !found; l = l->next)
+    {
+      GtkAllocation title;
+
+      if (!gtk_tree_view_column_get_visible (l->data))
+        continue;
+      gtk_widget_get_allocation (gtk_tree_view_column_get_button (l->data),
+                                 &title);
+      if (ABS (title.x + title.width - x) <= 6)
+        {
+          fit_column (p, l->data);
+          found = TRUE;
+        }
+    }
+  g_list_free (all);
+  return found;
+}
+
 static gboolean
 on_view_button_press (GtkWidget *widget, GdkEventButton *event,
                       gpointer user_data)
@@ -1823,6 +1899,11 @@ on_view_button_press (GtkWidget *widget, GdkEventButton *event,
   GtkTreePath *path = NULL;
   GtkTreeIter  iter;
   gboolean     on_row;
+
+  if (event->type == GDK_2BUTTON_PRESS &&
+      event->button == GDK_BUTTON_PRIMARY &&
+      event->window != gtk_tree_view_get_bin_window (GTK_TREE_VIEW (widget)))
+    return fit_column_at_edge (p, event);
 
   if (event->type != GDK_BUTTON_PRESS ||
       event->window != gtk_tree_view_get_bin_window (GTK_TREE_VIEW (widget)))
@@ -2242,6 +2323,9 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->name_renderer = renderer;
   p->name_column = column;
   gtk_tree_view_column_set_expand (column, TRUE);
+  /* It takes the room the others leave, and can be dragged wider than
+   * that, for names that do not fit: the list then scrolls sideways. */
+  gtk_tree_view_column_set_resizable (column, TRUE);
   gtk_tree_view_column_set_min_width (column, 120);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
   make_sortable (p, column, MC_SORT_NAME);
