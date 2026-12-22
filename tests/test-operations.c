@@ -1180,7 +1180,9 @@ test_trash_refused (Fixture *f, gconstpointer data)
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
   g_clear_error (&error);
   g_assert_cmpuint (ctx.files_done, ==, 0);
+#ifdef G_OS_UNIX
   g_assert_false (g_file_test (files, G_FILE_TEST_EXISTS));  /* nothing went in */
+#endif
   g_assert_true (mc_op_in_trash ("trash:///"));
   g_assert_false (mc_op_in_trash ("file:///tmp"));
   g_assert_false (mc_op_in_trash (NULL));

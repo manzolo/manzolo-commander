@@ -680,7 +680,22 @@ mc_op_trash (const gchar *uri, McOpContext *ctx, GError **error)
   file = g_file_new_for_uri (uri);
   name = g_file_get_basename (file);
   report (ctx, name);
-  ok = g_file_trash (file, ctx->cancellable, error);
+  {
+    GError *problem = NULL;
+
+    ok = g_file_trash (file, ctx->cancellable, &problem);
+    /* Windows says only that it could not: a file that is not there is
+     * told the same way on both systems. */
+    if (!ok && g_error_matches (problem, G_IO_ERROR, G_IO_ERROR_FAILED) &&
+        !g_file_query_exists (file, NULL))
+      {
+        g_clear_error (&problem);
+        g_set_error (&problem, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                     "“%s” is no longer there", name);
+      }
+    if (problem != NULL)
+      g_propagate_error (error, problem);
+  }
   if (ok)
     ctx->files_done++;
   g_free (name);
