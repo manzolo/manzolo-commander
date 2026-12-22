@@ -3224,6 +3224,8 @@ test_bars (void)
     text = status_text (0);
     CHECK (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 1 / 1 folder")
            == 0);
+    if (g_strcmp0 (text, "0 bytes / 10 bytes in 0 / 3 files, 1 / 1 folder") != 0)
+      g_printerr ("status: %s\n", text);
     g_free (text);
     press_key (0, GDK_KEY_space);
     text = status_text (0);
