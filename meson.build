@@ -111,18 +111,25 @@ test_env.set('MC_TEST_EXAMPLE_DIR', meson.current_build_dir() / 'plugins')
 test_env.set('MC_TEST_LEGACY_PLUGIN', legacy_plugin.full_path())
 test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugins')
 
-# The suite "window" holds the tests that need a display or a session bus:
-# on Windows they are left out (meson test --no-suite window).
+# The suite "window" holds the tests that need a display or a session bus,
+# "unix" those whose folders are made of symbolic links and file modes: on
+# Windows both are left out (meson test --no-suite window --no-suite unix)
+# and the latter are not even built.
+unix_tests = ['vfs', 'dirsize']
+suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity',
              'dirsize', 'properties', 'preview',
              'checksums', 'filemanager1', 'drives']
+  if on_windows and name in unix_tests
+    continue
+  endif
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,
     ),
     env: test_env,
     depends: [example_plugin, broken_plugins, legacy_plugin] + optional_plugins,
-    suite: name == 'filemanager1' ? 'window' : 'core',
+    suite: suite_of.get(name, 'core'),
   )
 endforeach
 

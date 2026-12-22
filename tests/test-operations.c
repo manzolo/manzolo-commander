@@ -15,6 +15,21 @@
 
 #include "operations.h"
 
+/* Windows has no symbolic links a program can make without a privilege:
+ * the tests that are about them are skipped there. */
+#ifdef G_OS_WIN32
+static int
+symlink (const char *target, const char *path)
+{
+  return -1;
+}
+#define SKIP_WITHOUT_SYMLINKS() \
+  G_STMT_START { g_test_skip ("no symbolic links on Windows"); return; } \
+  G_STMT_END
+#else
+#define SKIP_WITHOUT_SYMLINKS() G_STMT_START { } G_STMT_END
+#endif
+
 typedef struct {
   gchar *root;
 } Fixture;
@@ -323,6 +338,8 @@ test_copy_symlinks (Fixture *f, gconstpointer data)
   gchar      *link_to_file = path_of (f, "src/docs/link-file");
   gchar      *link_to_dir = path_of (f, "src/docs/link-dir");
 
+  SKIP_WITHOUT_SYMLINKS ();
+
   g_assert_cmpint (symlink ("inner.txt", link_to_file), ==, 0);
   g_assert_cmpint (symlink ("deep", link_to_dir), ==, 0);
 
@@ -465,6 +482,8 @@ test_delete_symlink_spares_target (Fixture *f, gconstpointer data)
   GError     *error = NULL;
   gchar      *link = path_of (f, "dst/link-docs");
   gchar      *target = path_of (f, "src/docs");
+
+  SKIP_WITHOUT_SYMLINKS ();
 
   g_assert_cmpint (symlink (target, link), ==, 0);
   g_assert_true (run_delete (f, "dst/link-docs", &ctx, &error));
@@ -943,6 +962,8 @@ test_copy_into_itself_through_a_link (Fixture *f, gconstpointer data)
   GError     *error = NULL;
   gchar      *target = path_of (f, "src/docs");
   gchar      *link = path_of (f, "dst/scorciatoia");
+
+  SKIP_WITHOUT_SYMLINKS ();
 
   g_assert_cmpint (symlink (target, link), ==, 0);
 

@@ -67,7 +67,7 @@ jobs:
       - name: Build
         run: meson setup build && meson compile -C build --ninja-args=-k0
       - name: The tests that need no display
-        run: meson test -C build --no-suite window --print-errorlogs
+        run: meson test -C build --no-suite window --no-suite unix --print-errorlogs
       - name: The package
         run: |
           version=$(sed -n "s/^  version: '\(.*\)',$/\1/p" meson.build)
