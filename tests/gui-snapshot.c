@@ -66,6 +66,14 @@ uri_of (const gchar *relative)
   return uri;
 }
 
+static gboolean
+cursor_is_on (McPanel *p, const gchar *name)
+{
+  const McEntry *entry = mc_panel_get_cursor_entry (p);
+
+  return entry != NULL && g_strcmp0 (entry->name, name) == 0;
+}
+
 static void
 write_file (const gchar *relative, const gchar *content)
 {
@@ -653,6 +661,77 @@ has_accel (const gchar *action, const gchar *accel)
     found = g_str_equal (*a, accel);
   g_strfreev (accels);
   return found;
+}
+
+/* How many points of the drawings of the toolbar are as light as white
+ * lines: next to none if the lines took the colour of the paper. */
+static gint
+toolbar_light_points (void)
+{
+  GtkWidget *toolbar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  gint       i, x, y, light = 0;
+
+  for (i = 0; i < gtk_toolbar_get_n_items (GTK_TOOLBAR (toolbar)); i++)
+    {
+      GtkToolItem     *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (toolbar), i);
+      cairo_surface_t *surface = NULL, *copy;
+      cairo_t         *cr;
+
+      if (!GTK_IS_TOOL_BUTTON (item))
+        continue;
+      g_object_get (gtk_tool_button_get_icon_widget (GTK_TOOL_BUTTON (item)),
+                    "surface", &surface, NULL);
+      if (surface == NULL)
+        continue;
+      copy = cairo_image_surface_create (CAIRO_FORMAT_RGB24, 24, 24);
+      cr = cairo_create (copy);
+      cairo_set_source_surface (cr, surface, 0, 0);
+      cairo_paint (cr);
+      cairo_destroy (cr);
+      cairo_surface_flush (copy);
+      for (y = 0; y < 24; y++)
+        for (x = 0; x < 24; x++)
+          {
+            guint32 c = ((guint32 *) (cairo_image_surface_get_data (copy) +
+                y * cairo_image_surface_get_stride (copy)))[x];
+            gint    red = (c >> 16) & 255, green = (c >> 8) & 255,
+                    blue = c & 255;
+
+            /* grey, not the colour of what the command does */
+            if (red > 140 && ABS (red - green) < 12 && ABS (green - blue) < 12)
+              light++;
+          }
+      cairo_surface_destroy (copy);
+      cairo_surface_destroy (surface);
+    }
+  return light;
+}
+
+/* The colours of Yaru dark in a window without the focus: white text, a
+ * little transparent, on a dark paper. The lines must still be seen. */
+static gboolean
+toolbar_seen_in_white (void)
+{
+  GtkCssProvider *css = gtk_css_provider_new ();
+  gint            light;
+
+  gtk_css_provider_load_from_data (
+      css,
+      "@define-color theme_base_color #272727;"
+      "toolbar image { color: rgba(255,255,255,0.65); transition: none; }",
+      -1, NULL);
+  gtk_style_context_add_provider_for_screen (
+      gdk_screen_get_default (), GTK_STYLE_PROVIDER (css),
+      GTK_STYLE_PROVIDER_PRIORITY_USER + 10);
+  wait_ms (300);
+  light = toolbar_light_points ();
+  gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (),
+                                                GTK_STYLE_PROVIDER (css));
+  g_object_unref (css);
+  wait_ms (300);
+  if (light < 200)
+    g_printerr ("light points in the toolbar: %d\n", light);
+  return light >= 200;
 }
 
 /* Every button of the toolbar shows one of the program's own drawings,
@@ -1291,6 +1370,7 @@ test_look_and_activity (void)
               "manzolo-icons", g_variant_new_boolean (icons == 1));
           wait_ms (250);
           CHECK (toolbar_icons_found ());
+          CHECK (toolbar_seen_in_white ());
           CHECK (list_is_light () == (i == 0));
           if (icons == i)
             take_snapshot (i == 0 ? "20-look-light.png" : "21-look-dark.png");
@@ -2401,6 +2481,53 @@ next_step (gpointer user_data)
       }
       CHECK (mc_panel_get_n_entries (panel (0)) == 0);
       CHECK (has_content ("destra/beta.txt", "beta\n"));
+      /* What is deleted leaves the cursor on its neighbour: the one that
+       * comes up into its place, or the one above if it was the last; with
+       * more than one, the first left below. */
+      {
+        static const gchar *const names[] = { "k1", "k2", "k3", "k4", "k5",
+                                              "k6" };
+        guint i;
+
+        for (i = 0; i < G_N_ELEMENTS (names); i++)
+          {
+            gchar *path = g_strconcat ("sinistra/", names[i], NULL);
+
+            write_file (path, "x\n");
+            g_free (path);
+          }
+        mc_panel_grab_focus (panel (0));
+        mc_panel_reload (panel (0));
+        mc_panel_select_name (panel (0), "k3");
+        answer_later (300, GTK_RESPONSE_YES);
+        win_action ("delete");
+        wait_ms (900);
+        CHECK (!exists ("sinistra/k3"));
+        CHECK (cursor_is_on (panel (0), "k4"));
+        mc_panel_select_name (panel (0), "k6");
+        answer_later (300, GTK_RESPONSE_YES);
+        win_action ("delete");
+        wait_ms (900);
+        CHECK (!exists ("sinistra/k6"));
+        CHECK (cursor_is_on (panel (0), "k5"));
+        /* Deleted by another program: the folder reads itself again. */
+        mc_panel_select_name (panel (0), "k2");
+        {
+          gchar *path = path_of ("sinistra/k2");
+
+          g_unlink (path);
+          g_free (path);
+        }
+        wait_ms (900);
+        CHECK (cursor_is_on (panel (0), "k4"));
+        mc_panel_select_all (panel (0));
+        answer_later (300, GTK_RESPONSE_YES);
+        win_action ("delete");
+        wait_ms (900);
+        CHECK (mc_panel_get_n_entries (panel (0)) == 0);
+        mc_panel_grab_focus (panel (1));
+        mc_panel_select_name (panel (1), "beta.txt");
+      }
       /* F7 and a rename. */
       answer_later (300, GTK_RESPONSE_OK);
       win_action ("make-directory");      /* the box is empty: no folder */

@@ -622,6 +622,43 @@ update_disk (McPanel *p)
   g_object_unref (file);
 }
 
+/* Where the cursor goes when `entries` replace the rows shown: the name it
+ * is on or, if that is gone (deleted, moved away), the nearest one below
+ * that is still there, else the nearest above. NULL: the first row. */
+static gchar *
+name_to_keep (McPanel *p, GPtrArray *entries)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   at, iter;
+  GHashTable   *there;
+  gchar        *name = NULL;
+  gboolean      more;
+  guint         i;
+
+  if (!cursor_iter (p, &at) || entry_at (p, &at) == NULL)
+    return NULL;
+  there = g_hash_table_new (g_str_hash, g_str_equal);
+  for (i = 0; i < entries->len; i++)
+    {
+      McEntry *entry = g_ptr_array_index (entries, i);
+
+      if (p->show_hidden || !entry->is_hidden)
+        g_hash_table_add (there, entry->name);
+    }
+  iter = at;
+  for (more = TRUE; more && name == NULL;
+       more = gtk_tree_model_iter_next (model, &iter))
+    if (g_hash_table_contains (there, entry_at (p, &iter)->name))
+      name = g_strdup (entry_at (p, &iter)->name);
+  iter = at;
+  while (name == NULL && gtk_tree_model_iter_previous (model, &iter) &&
+         entry_at (p, &iter) != NULL)
+    if (g_hash_table_contains (there, entry_at (p, &iter)->name))
+      name = g_strdup (entry_at (p, &iter)->name);
+  g_hash_table_unref (there);
+  return name;
+}
+
 /* Shows `entries`, the listing of `uri`, which the panel now owns. */
 static void
 show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
@@ -1065,20 +1102,27 @@ mc_panel_get_location (McPanel *p)
 void
 mc_panel_reload (McPanel *p)
 {
-  GtkTreeIter iter;
-  GError     *error = NULL;
-  gchar      *name = NULL;
+  GtkAdjustment *scroll;
+  GPtrArray     *entries;
+  GError        *error = NULL;
+  gchar         *name;
+  gdouble        offset;
 
   if (p->uri == NULL)
     return;
-  if (cursor_iter (p, &iter) && entry_at (p, &iter) != NULL)
-    name = g_strdup (entry_at (p, &iter)->name);
-
-  if (!load (p, p->uri, NULL, name, &error))
+  entries = mc_vfs_for_uri (p->uri)->list (p->uri, NULL, &error);
+  if (entries == NULL)
     {
       set_error (p, error->message);
       g_error_free (error);
+      return;
     }
+  g_ptr_array_sort_with_data (entries, compare_entries, p);
+  name = name_to_keep (p, entries);
+  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
+  offset = gtk_adjustment_get_value (scroll);
+  show_listing (p, p->uri, entries, NULL, name);
+  gtk_adjustment_set_value (scroll, offset);
   g_free (name);
 }
 
@@ -1307,7 +1351,7 @@ apply_listing (McPanel *p, GPtrArray *entries)
   GtkAdjustment *scroll;
   GtkTreeIter    iter;
   GHashTable    *marked;
-  gchar         *name = NULL;
+  gchar         *name;
   gdouble        offset;
 
   g_ptr_array_sort_with_data (entries, compare_entries, p);
@@ -1323,8 +1367,7 @@ apply_listing (McPanel *p, GPtrArray *entries)
       if (is_marked (p, &iter))
         g_hash_table_add (marked, g_strdup (entry_at (p, &iter)->name));
     while (gtk_tree_model_iter_next (model, &iter));
-  if (cursor_iter (p, &iter) && entry_at (p, &iter) != NULL)
-    name = g_strdup (entry_at (p, &iter)->name);
+  name = name_to_keep (p, entries);
   scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
   offset = gtk_adjustment_get_value (scroll);
 

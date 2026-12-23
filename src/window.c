@@ -2890,6 +2890,31 @@ tool_icon_source (const gchar *name)
   return text;
 }
 
+/* The three colours of the drawing replaced in one go. One after the other,
+ * lines that become white (Yaru dark, in a window without the focus) would
+ * then be taken for the white of the paper and vanish into it. */
+static GString *
+recolour (const gchar *svg, const gchar *const *drawn, gchar **hex)
+{
+  GString *text = g_string_new (NULL);
+  gsize    i;
+
+  while (*svg != '\0')
+    {
+      for (i = 0; i < 3; i++)
+        if (g_str_has_prefix (svg, drawn[i]))
+          break;
+      if (i < 3)
+        {
+          g_string_append (text, hex[i]);
+          svg += strlen (drawn[i]);
+        }
+      else
+        g_string_append_c (text, *svg++);
+    }
+  return text;
+}
+
 static void
 paint_tool_icon (GtkWidget *image)
 {
@@ -2905,6 +2930,12 @@ paint_tool_icon (GtkWidget *image)
   if (!gtk_style_context_lookup_color (context, "theme_base_color",
                                        &colours[1]))
     gdk_rgba_parse (&colours[1], drawn[1]);
+  /* A theme can fade the text with transparency: a drawing has none. */
+  colours[0].red += (colours[1].red - colours[0].red) * (1 - colours[0].alpha);
+  colours[0].green +=
+      (colours[1].green - colours[0].green) * (1 - colours[0].alpha);
+  colours[0].blue +=
+      (colours[1].blue - colours[0].blue) * (1 - colours[0].alpha);
   if (!gtk_style_context_lookup_color (context, "theme_selected_bg_color",
                                        &colours[2]))
     gdk_rgba_parse (&colours[2], drawn[2]);
@@ -2923,12 +2954,10 @@ paint_tool_icon (GtkWidget *image)
   if (g_strcmp0 (key, g_object_get_data (G_OBJECT (image), "mc-painted")) != 0
       && (svg = tool_icon_source (name)) != NULL)
     {
-      GString      *text = g_string_new (svg);
+      GString      *text = recolour (svg, drawn, hex);
       GInputStream *in;
       GdkPixbuf    *pixbuf;
 
-      for (i = 0; i < 3; i++)
-        g_string_replace (text, drawn[i], hex[i], 0);
       in = g_memory_input_stream_new_from_data (text->str, text->len, NULL);
       pixbuf = gdk_pixbuf_new_from_stream_at_scale (
           in, MC_TOOL_ICON_SIZE * scale, MC_TOOL_ICON_SIZE * scale, TRUE,
