@@ -4008,7 +4008,7 @@ test_bars (void)
      * name that does not fit, and Ext as narrow as its title allows. */
     {
       GtkTreeViewColumn *name_column = gtk_tree_view_get_column (view, 0);
-      GtkTreeViewColumn *ext_column = gtk_tree_view_get_column (view, 1);
+      GtkTreeViewColumn *ext_column = gtk_tree_view_get_column (view, 2);
       gint               before_fit, ext_before;
 
       CHECK (gtk_tree_view_column_get_resizable (name_column));
@@ -4090,7 +4090,7 @@ test_bars (void)
 
     /* A click on Ext sorts by extension: the file without one first,
      * then gz, then pdf; by name it is archive, README, report. */
-    gtk_tree_view_column_clicked (gtk_tree_view_get_column (view, 1));
+    gtk_tree_view_column_clicked (gtk_tree_view_get_column (view, 2));
     if (gtk_tree_model_iter_nth_child (model, &iter, NULL, 2))
       gtk_tree_model_get (model, &iter, 1, &first, -1);
     CHECK (g_strcmp0 (first, "README") == 0);
