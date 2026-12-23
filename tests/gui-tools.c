@@ -309,13 +309,132 @@ test_filter (void)
   CHECK (mc_panel_get_n_entries (panel (0)) == 1);
 }
 
+/* ---- many names at once --------------------------------------------------------------- */
+
+/* The dialog in front, that waits for an answer. */
+static GtkWidget *
+open_dialog (void)
+{
+  GList     *all = gtk_window_list_toplevels (), *l;
+  GtkWidget *found = NULL;
+
+  for (l = all; l != NULL; l = l->next)
+    if (GTK_IS_DIALOG (l->data) && gtk_widget_get_mapped (l->data))
+      found = l->data;
+  g_list_free (all);
+  return found;
+}
+
+/* What is done in the next dialog: gtk_dialog_run() is waiting meanwhile. */
+typedef void (*InDialog) (GtkWidget *dialog);
+
+static gboolean
+when_open (gpointer data)
+{
+  GtkWidget *dialog = open_dialog ();
+
+  if (dialog == NULL)
+    return G_SOURCE_CONTINUE;
+  ((InDialog) data) (dialog);
+  return G_SOURCE_REMOVE;
+}
+
+/* The field that a label with this text is for. */
+static GtkWidget *
+field_of (GtkWidget *widget, const gchar *text)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if (GTK_IS_LABEL (widget) &&
+      g_strcmp0 (gtk_label_get_text (GTK_LABEL (widget)), text) == 0)
+    return gtk_label_get_mnemonic_widget (GTK_LABEL (widget));
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = field_of (l->data, text);
+  g_list_free (children);
+  return found;
+}
+
+static gboolean
+can_answer_ok (GtkWidget *dialog)
+{
+  return gtk_widget_get_sensitive (gtk_dialog_get_widget_for_response (
+      GTK_DIALOG (dialog), GTK_RESPONSE_OK));
+}
+
+static gboolean
+exists (const gchar *relative)
+{
+  gchar   *path = path_of (relative);
+  gboolean result = g_file_test (path, G_FILE_TEST_EXISTS);
+
+  g_free (path);
+  return result;
+}
+
+static void
+number_them (GtkWidget *dialog)
+{
+  GtkEntry *name = GTK_ENTRY (field_of (dialog, "Name:"));
+
+  CHECK (!can_answer_ok (dialog));              /* nothing changes yet */
+  gtk_entry_set_text (name, "same");
+  CHECK (!can_answer_ok (dialog));              /* two with one name */
+  take_picture (dialog, "tools-rename-problem.png");
+  gtk_entry_set_text (name, "sea [C] [D]");
+  gtk_entry_set_text (name, "sea [C]");
+  CHECK (can_answer_ok (dialog));
+  take_picture (dialog, "tools-rename.png");
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+}
+
+static void
+change_ones_mind (GtkWidget *dialog)
+{
+  gtk_entry_set_text (GTK_ENTRY (field_of (dialog, "Name:")), "other [C]");
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+}
+
+static void
+test_multi_rename (void)
+{
+  write_file ("many/IMG_1.jpg", "x");
+  write_file ("many/IMG_2.jpg", "x");
+  write_file ("many/notes.txt", "x");
+  show (0, "many");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_set_filter (panel (0), "*.jpg");
+  mc_panel_select_all (panel (0));
+
+  g_timeout_add (50, when_open, change_ones_mind);
+  win_action ("multi-rename");
+  CHECK (exists ("many/IMG_1.jpg") && !exists ("many/other 01.jpg"));
+
+  g_timeout_add (50, when_open, number_them);
+  win_action ("multi-rename");
+  CHECK (exists ("many/sea 01.jpg") && exists ("many/sea 02.jpg"));
+  CHECK (exists ("many/notes.txt"));
+  CHECK (!exists ("many/IMG_1.jpg") && !exists ("many/IMG_2.jpg"));
+
+  /* Ctrl+Z: they have their names again */
+  win_action ("undo-delete");
+  CHECK (exists ("many/IMG_1.jpg") && exists ("many/IMG_2.jpg"));
+  CHECK (!exists ("many/sea 01.jpg"));
+  CHECK (cursor_is_on (0, "IMG_1.jpg"));
+  CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (window ()),
+                                             "undo-delete"));
+}
+
 /* ---- running it --------------------------------------------------------------------- */
 
 static gboolean
 run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
-    test_find, test_filter,
+    test_find, test_filter, test_multi_rename,
   };
   guint i;
 

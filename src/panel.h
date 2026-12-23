@@ -119,6 +119,10 @@ GtkWidget *mc_panel_columns_popup (McPanel *panel);
  * caller frees with g_ptr_array_unref(). */
 GPtrArray *mc_panel_get_selection (McPanel *panel);
 
+/* Everything in the folder shown, hidden files too: McEntry*, the panel's
+ * own, until it reloads. */
+const GPtrArray *mc_panel_get_entries (McPanel *panel);
+
 /* How many rows the panel shows, ".." excluded. */
 guint mc_panel_get_n_entries (McPanel *panel);
 

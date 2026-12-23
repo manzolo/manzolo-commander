@@ -49,6 +49,7 @@ core = static_library('commander-core',
   'src/dirsize.c',
   'src/drives.c',
   'src/filemanager1.c',
+  'src/multirename.c',
   'src/namematch.c',
   'src/operations.c',
   'src/panel.c',
@@ -57,6 +58,7 @@ core = static_library('commander-core',
   'src/plugin.c',
   'src/preview.c',
   'src/properties.c',
+  'src/renamedialog.c',
   'src/search.c',
   'src/searchdialog.c',
   'src/settings.c',
@@ -125,7 +127,7 @@ unix_tests = ['vfs', 'dirsize']
 suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhints', 'activity',
              'dirsize', 'properties', 'preview',
-             'checksums', 'filemanager1', 'drives', 'search']
+             'checksums', 'filemanager1', 'drives', 'search', 'multirename']
   if on_windows and name in unix_tests
     continue
   endif
@@ -173,11 +175,13 @@ gui_tools = executable('gui-tools', 'tests' / 'gui-tools.c',
   dependencies: core_dep,
   build_by_default: false,
 )
-gui_env.set('GUI_PROGRAM', gui_tools.full_path())
-gui_env.set('GUI_DISPLAY', ':97')
+gui_tools_env = environment()        # its own: one object given to two tests is one
+gui_tools_env.set('GUI_SNAPSHOT_BUILD', meson.current_build_dir())
+gui_tools_env.set('GUI_PROGRAM', gui_tools.full_path())
+gui_tools_env.set('GUI_DISPLAY', ':97')
 test('gui-tools', find_program('tests' / 'gui-snapshot.sh'),
   args: [meson.current_build_dir() / 'snapshots'],
-  env: gui_env,
+  env: gui_tools_env,
   depends: [gui_tools, example_plugin] + optional_plugins,
   timeout: 300,
   is_parallel: false,

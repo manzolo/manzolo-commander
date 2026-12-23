@@ -189,6 +189,13 @@ deleted, renamed or compressed, and what failed.
   move the cursor meanwhile, Enter goes to the list, Esc shows every row
   again; so does going to another folder. A marked row that is filtered out
   loses its mark: commands never touch what is not shown
+- Rename Many Files (Ctrl+M, *Tools*): new names for the marked files from a
+  rule: `[N]` the name, `[C]` a counter (from, by, digits), `[D]` and `[T]`
+  the date and the time of the file, `[N1-3]` some of the letters; find and
+  replace, with regular expressions too; small letters or capitals. The list
+  shows every name as it is and as it will be, and nothing can be done until
+  all of them are good. All or nothing: if one fails the others take their
+  names back. Ctrl+Z takes back the whole lot
 - Properties (Alt+Enter, *File › Properties*, the right button): name,
   kind, location, exact size, when it was modified, last read, created
   (where the file system records it) and when its details changed,
@@ -265,9 +272,10 @@ deleted, renamed or compressed, and what failed.
 | F5 / F6 | Copy / move to the other panel |
 | F7 | New folder |
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
-| Ctrl+Z | Put back what was last moved to the wastebasket |
+| Ctrl+Z | Put back what was last moved to the wastebasket, or renamed all at once |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | Ctrl+F | Show only the names that contain… (Esc ends it) |
+| Ctrl+M | Rename many files |
 | Alt+F7 or Ctrl+Shift+F | Find files |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
@@ -557,6 +565,7 @@ src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move, delete and the wastebasket, on any pair of providers
 src/search.c, src/searchdialog.c   finding files, and its window
 src/namematch.c       names chosen by what one types
+src/multirename.c, src/renamedialog.c   new names for many files
 src/untrash.c         Ctrl+Z: reads the wastebasket on the disk, Windows' too
 src/drives.c          the disks of the bar, from GIO's volumes and mounts
 src/filemanager1.c    org.freedesktop.FileManager1 on the session bus
@@ -593,8 +602,8 @@ plugins.
   coming back to the window.
 - The bar of a move inside one disk only pulses: it is a rename, with no
   bytes to count.
-- Undo (Ctrl+Z) is for the wastebasket only: not for copies, moves and
-  renames.
+- Undo (Ctrl+Z) is for the wastebasket and for many files renamed at once:
+  not for copies, moves and the renaming of one.
 - Not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).
 - On Windows: no network places (GVfs is Unix's: a share is reached as

@@ -1877,6 +1877,12 @@ mc_panel_get_selection (McPanel *p)
   return selection;
 }
 
+const GPtrArray *
+mc_panel_get_entries (McPanel *p)
+{
+  return p->entries;
+}
+
 guint
 mc_panel_get_n_entries (McPanel *p)
 {

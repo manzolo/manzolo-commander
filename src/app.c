@@ -573,7 +573,7 @@ setup_menubar (GtkApplication *app)
     { "Delete for _Good…", "win.delete-for-good" },
     { "Res_tore from Wastebasket", "win.restore" },
     { "Empt_y Wastebasket…", "win.empty-trash" },
-    { "_Undo Move to Wastebasket", "win.undo-delete", "<Primary>z" },
+    { "_Undo Delete or Rename", "win.undo-delete", "<Primary>z" },
     { NULL },
     { "New _Folder…", "win.make-directory" },
     { "New F_ile…", "win.new-file" },
@@ -622,6 +622,7 @@ setup_menubar (GtkApplication *app)
   };
   static const MenuItem tools_items[] = {
     { "_Find Files…", "win.find" },
+    { "_Rename Many Files…", "win.multi-rename" },
   };
   static const MenuItem help_items[] = {
     { "Loaded _Plugins", "app.plugins" },
@@ -656,6 +657,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.move", { "F6" } },
     { "win.make-directory", { "F7" } },
     { "win.delete", { "F8" } },
+    { "win.multi-rename", { "<Primary>m" } },
     { "win.filter", { "<Primary>f" } },
     { "win.find", { "<Alt>F7", "<Primary><Shift>f" } },
     { "win.delete-for-good", { "<Shift>F8" } },

@@ -19,6 +19,7 @@
 #define MC_TOOL_ICON_SIZE 24
 #define MC_PREVIEW_BOX_SHARE 0.4
 #include "properties.h"
+#include "renamedialog.h"
 #include "searchdialog.h"
 #include "settings.h"
 #include "untrash.h"
@@ -26,14 +27,17 @@
 
 #define WINDOW_DATA_KEY "mc-window"
 
-/* How many moves to the wastebasket Ctrl+Z goes back through. */
+/* How many commands Ctrl+Z goes back through. */
 #define UNDO_LIMIT 50
 
-/* One move to the wastebasket, as Ctrl+Z undoes it. */
+/* What Ctrl+Z takes back: a move to the wastebasket, or the new names of
+ * many files. */
 typedef struct {
   GPtrArray *uris;            /* gchar*, where the items were */
   gint64     since;           /* when it started, in seconds */
-} Trashed;
+  gchar     *folder;          /* of the new names, or NULL */
+  GPtrArray *renames;         /* McRenameStep*, the way back */
+} Undo;
 
 typedef struct {
   GtkWidget *window;
@@ -102,7 +106,7 @@ typedef struct {
   McSearchDialog *search;     /* made the first time it is asked for */
 
   GtkWidget  *toolbar;
-  GQueue      trashed;        /* Trashed*, the last one first */
+  GQueue      undos;          /* Undo*, the last one first */
   GHashTable *why_not;        /* action name → why it is off now */
 } McWindow;
 
@@ -732,12 +736,42 @@ offer_delete_for_good (McWindow *w, Job *job)
 }
 
 static void
-trashed_free (gpointer data)
+undo_free (gpointer data)
 {
-  Trashed *trashed = data;
+  Undo *undo = data;
 
-  g_ptr_array_unref (trashed->uris);
-  g_free (trashed);
+  g_clear_pointer (&undo->uris, g_ptr_array_unref);
+  g_clear_pointer (&undo->renames, g_ptr_array_unref);
+  g_free (undo->folder);
+  g_free (undo);
+}
+
+static void
+remember (McWindow *w, Undo *undo)
+{
+  g_queue_push_head (&w->undos, undo);
+  if (g_queue_get_length (&w->undos) > UNDO_LIMIT)
+    undo_free (g_queue_pop_tail (&w->undos));
+}
+
+/* The wastebasket was emptied: only the names can still go back. */
+static void
+forget_trashed (McWindow *w)
+{
+  GList *l = w->undos.head;
+
+  while (l != NULL)
+    {
+      GList *next = l->next;
+      Undo  *undo = l->data;
+
+      if (undo->uris != NULL)
+        {
+          undo_free (undo);
+          g_queue_delete_link (&w->undos, l);
+        }
+      l = next;
+    }
 }
 
 /* What did go to the wastebasket can come back with Ctrl+Z: also when the
@@ -748,11 +782,11 @@ remember_trashed (Job *job)
   McWindow *w = job->w;
 
   if (job->kind == JOB_EMPTY_TRASH && job->error == NULL)
-    g_queue_clear_full (&w->trashed, trashed_free);
+    forget_trashed (w);
   if (job->kind == JOB_TRASH && job->context.files_done > 0)
     {
-      Trashed *trashed = g_new0 (Trashed, 1);
-      guint    i;
+      Undo *trashed = g_new0 (Undo, 1);
+      guint i;
 
       trashed->since = job->since;
       trashed->uris = g_ptr_array_new_with_free_func (g_free);
@@ -762,9 +796,7 @@ remember_trashed (Job *job)
 
           g_ptr_array_add (trashed->uris, g_strdup (item->uri));
         }
-      g_queue_push_head (&w->trashed, trashed);
-      if (g_queue_get_length (&w->trashed) > UNDO_LIMIT)
-        trashed_free (g_queue_pop_tail (&w->trashed));
+      remember (w, trashed);
     }
 }
 
@@ -1397,6 +1429,39 @@ show_in_panels (McWindow *w, const gchar *uri)
   return shown;
 }
 
+/* The new names given to many files at once, taken back. */
+static void
+undo_renames (McWindow *w, Undo *undo)
+{
+  GError *error = NULL;
+  guint   changes, problems;
+
+  mc_rename_count (undo->renames, &changes, &problems);
+  if (mc_rename_apply (undo->folder, undo->renames, &error))
+    log_activity (w, "Took back the names of %u %s", changes,
+                  changes == 1 ? "item" : "items");
+  reload_both (w);
+  if (error != NULL)
+    {
+      log_activity (w, "Error — Taking back the names stopped: %s",
+                    error->message);
+      show_error_dialog (w, "The names could not be taken back",
+                         error->message);
+      g_error_free (error);
+    }
+  else if (undo->renames->len > 0)
+    {
+      const McRenameStep *step = g_ptr_array_index (undo->renames, 0);
+      gchar *uri = mc_vfs_for_uri (undo->folder)->get_child (undo->folder,
+                                                             step->to);
+
+      if (!show_in_panels (w, uri))
+        notify (w, GTK_MESSAGE_INFO, "Took back the names of %u %s", changes,
+                changes == 1 ? "item" : "items");
+      g_free (uri);
+    }
+}
+
 /* Ctrl+Z in a panel: the last move to the wastebasket is undone, then the
  * one before. What finds its place taken stays to be undone: pressing it
  * again, with the place free, puts it back. */
@@ -1404,15 +1469,23 @@ static void
 on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   McWindow     *w = user_data;
-  Trashed      *trashed;
+  Undo         *trashed;
   McTrashIndex *index;
   GString      *failed;
   gchar        *first = NULL;
   guint         i = 0, done = 0;
 
-  if (w->busy || g_queue_is_empty (&w->trashed))
+  if (w->busy || g_queue_is_empty (&w->undos))
     return;
-  trashed = g_queue_peek_head (&w->trashed);
+  trashed = g_queue_peek_head (&w->undos);
+  if (trashed->renames != NULL)
+    {
+      g_queue_pop_head (&w->undos);
+      undo_renames (w, trashed);
+      undo_free (trashed);
+      update_commands (w);
+      return;
+    }
   index = mc_trash_index_new (trashed->uris, trashed->since);
   failed = g_string_new (NULL);
   while (i < trashed->uris->len)
@@ -1446,7 +1519,7 @@ on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
     }
   mc_trash_index_free (index);
   if (trashed->uris->len == 0)
-    trashed_free (g_queue_pop_head (&w->trashed));
+    undo_free (g_queue_pop_head (&w->undos));
 
   reload_both (w);
   if (done > 0)
@@ -1495,6 +1568,75 @@ on_go_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
   if (mc_op_trash_browsable ())
     mc_panel_set_location (active_panel (w), "trash:///");
+}
+
+/* Ctrl+M: new names for the marked files, all at once. */
+static void
+on_multi_rename (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  McWindow  *w = user_data;
+  McPanel   *panel = active_panel (w);
+  GPtrArray *items, *steps;
+  gchar     *folder;
+  GError    *error = NULL;
+  guint      changes, problems, i;
+
+  if (w->busy || mc_panel_get_location (panel) == NULL)
+    return;
+  items = mc_panel_get_selection (panel);
+  folder = g_strdup (mc_panel_get_location (panel));
+  if (items->len == 0)
+    steps = NULL;
+  else
+    {
+      /* A copy: the panel may read its folder again meanwhile. */
+      const GPtrArray *here = mc_panel_get_entries (panel);
+      GPtrArray       *all = g_ptr_array_new_with_free_func (
+          (GDestroyNotify) mc_entry_free);
+
+      for (i = 0; i < here->len; i++)
+        g_ptr_array_add (all, mc_entry_copy (g_ptr_array_index (here, i)));
+      steps = mc_rename_dialog_run (GTK_WINDOW (w->window), items, all);
+      g_ptr_array_unref (all);
+    }
+  if (steps != NULL)
+    {
+      GPtrArray *back;
+      gchar     *shown = mc_vfs_for_uri (folder)->display_name (folder);
+
+      mc_rename_apply (folder, steps, &error);
+      back = mc_rename_reverse (steps);
+      mc_rename_count (back, &changes, &problems);
+      if (changes > 0)
+        log_activity (w, "Renamed %u %s in %s", changes,
+                      changes == 1 ? "item" : "items", shown);
+      reload_both (w);
+      if (back->len > 0)
+        {
+          Undo *undo = g_new0 (Undo, 1);
+
+          undo->folder = g_strdup (folder);
+          mc_panel_select_name (panel, ((McRenameStep *) g_ptr_array_index (
+              back, 0))->from);
+          undo->renames = g_ptr_array_ref (back);
+          remember (w, undo);
+        }
+      update_commands (w);
+      if (error != NULL)
+        {
+          log_activity (w, "Error — Renaming stopped: %s", error->message);
+          show_error_dialog (w, back->len > 0 ? "Not every file was renamed"
+                                              : "No file was renamed",
+                             error->message);
+          g_error_free (error);
+        }
+      g_free (shown);
+      g_ptr_array_unref (back);
+      g_ptr_array_unref (steps);
+    }
+  g_free (folder);
+  g_ptr_array_unref (items);
 }
 
 /* Alt+F7: find files under the active panel's folder. */
@@ -2857,6 +2999,7 @@ static const GActionEntry window_actions[] = {
   { "drive-unmount", on_drive_unmount, "u" },
   { "delete-for-good", on_delete_for_good },
   { "restore", on_restore },
+  { "multi-rename", on_multi_rename },
   { "undo-delete", on_undo_delete },
   { "find", on_find },
   { "filter", on_filter },
@@ -2988,6 +3131,7 @@ update_commands (McWindow *w)
   set_command (w, "copy", transfer_why);
   set_command (w, "move", move_why != NULL ? move_why : transfer_why);
   set_command (w, "rename", item_why);
+  set_command (w, "multi-rename", item_why);
   set_command (w, "delete", item_why);
   set_command (w, "delete-for-good", item_why);
   set_command (w, "restore",
@@ -2998,9 +3142,9 @@ update_commands (McWindow *w)
                    : NULL);
   set_command (w, "undo-delete",
                w->busy ? busy
-               : g_queue_is_empty (&w->trashed)
-                   ? "Nothing to undo: no file was moved to the wastebasket "
-                     "from this window"
+               : g_queue_is_empty (&w->undos)
+                   ? "Nothing to undo: no file was moved to the wastebasket, "
+                     "nor many renamed at once, from this window"
                    : NULL);
   set_command (w, "empty-trash", w->busy ? busy : trash_why ());
   set_command (w, "go-trash", trash_why ());
@@ -3320,7 +3464,7 @@ mc_window_free (gpointer data)
     g_ptr_array_unref (w->drives);
   if (w->notice_timer != 0)
     g_source_remove (w->notice_timer);
-  g_queue_clear_full (&w->trashed, trashed_free);
+  g_queue_clear_full (&w->undos, undo_free);
   g_hash_table_unref (w->why_not);
   g_free (w);
 }
