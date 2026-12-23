@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "plugin.h"
+#include "localcopy.h"
 #include "preview.h"
 #include "settings.h"
 #include "panel.h"
@@ -744,6 +745,7 @@ on_startup (GApplication *app, gpointer user_data)
   mc_plugins_set_refresh_func (refresh_panels);
   mc_plugins_load_default ();
   mc_preview_register_builtin ();
+  mc_local_copy_sweep ();
 
   g_action_map_add_action_entries (G_ACTION_MAP (app), app_actions,
                                    G_N_ELEMENTS (app_actions), app);

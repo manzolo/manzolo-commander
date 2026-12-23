@@ -117,6 +117,10 @@ crumb_text (const gchar *uri, const gchar *parent)
   while (above != NULL && G_IS_DIR_SEPARATOR (*start))
     start++;
   text = g_strdup (*start != '\0' ? start : whole);
+  /* The top of an archive is shown with one at the end. */
+  n = strlen (text);
+  while (above != NULL && n > 1 && G_IS_DIR_SEPARATOR (text[n - 1]))
+    text[--n] = '\0';
   g_free (whole);
   g_free (above);
   return text;

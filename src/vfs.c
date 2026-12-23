@@ -9,6 +9,7 @@
 #endif
 
 static GPtrArray *providers;    /* const McVfs*, the first asked last */
+static GPtrArray *batches;      /* const McVfsBatch*, or NULL, one for each */
 
 void
 mc_vfs_init (void)
@@ -17,6 +18,8 @@ mc_vfs_init (void)
     return;
   providers = g_ptr_array_new ();
   g_ptr_array_add (providers, (gpointer) mc_vfs_gio ());
+  batches = g_ptr_array_new ();
+  g_ptr_array_add (batches, NULL);
 }
 
 void
@@ -26,6 +29,68 @@ mc_vfs_register (const McVfs *vfs)
 
   mc_vfs_init ();
   g_ptr_array_add (providers, (gpointer) vfs);
+  g_ptr_array_add (batches, NULL);
+}
+
+void
+mc_vfs_register_batch (const McVfs *vfs, const McVfsBatch *batch)
+{
+  guint i;
+
+  g_return_if_fail (vfs != NULL && batch != NULL && batch->begin != NULL &&
+                    batch->changed != NULL && batch->end != NULL);
+  mc_vfs_init ();
+  for (i = 1; i < providers->len; i++)
+    if (g_ptr_array_index (providers, i) == vfs)
+      g_ptr_array_index (batches, i) = (gpointer) batch;
+}
+
+const McVfsBatch *
+mc_vfs_get_batch (const McVfs *vfs)
+{
+  guint i;
+
+  mc_vfs_init ();
+  for (i = 0; i < providers->len; i++)
+    if (g_ptr_array_index (providers, i) == vfs)
+      return g_ptr_array_index (batches, i);
+  return NULL;
+}
+
+void
+mc_vfs_batch_begin (void)
+{
+  guint i;
+
+  mc_vfs_init ();
+  for (i = 0; i < batches->len; i++)
+    if (g_ptr_array_index (batches, i) != NULL)
+      ((const McVfsBatch *) g_ptr_array_index (batches, i))->begin ();
+}
+
+gboolean
+mc_vfs_batch_changed (void)
+{
+  guint i;
+
+  for (i = 0; i < batches->len; i++)
+    if (g_ptr_array_index (batches, i) != NULL &&
+        ((const McVfsBatch *) g_ptr_array_index (batches, i))->changed ())
+      return TRUE;
+  return FALSE;
+}
+
+gboolean
+mc_vfs_batch_end (gboolean commit, GCancellable *cancellable, GError **error)
+{
+  gboolean ok = TRUE;
+  guint    i;
+
+  for (i = 0; i < batches->len; i++)
+    if (g_ptr_array_index (batches, i) != NULL)
+      ok = ((const McVfsBatch *) g_ptr_array_index (batches, i))->end (
+               commit && ok, cancellable, ok ? error : NULL) && ok;
+  return ok;
 }
 
 guint
@@ -40,7 +105,10 @@ mc_vfs_forget_providers_after (guint n_providers)
 {
   mc_vfs_init ();
   if (n_providers >= 1 && n_providers < providers->len)
-    g_ptr_array_set_size (providers, n_providers);
+    {
+      g_ptr_array_set_size (providers, n_providers);
+      g_ptr_array_set_size (batches, n_providers);
+    }
 }
 
 const McVfs *
@@ -57,6 +125,51 @@ mc_vfs_for_uri (const gchar *uri)
         return vfs;
     }
   return mc_vfs_gio ();
+}
+
+/* "/home/me/a.zip/folder", or "/home/me/a.zip/": a path that goes on after a
+ * file which can be entered. NULL for any other. */
+static gchar *
+uri_inside_file (GFile *file, gboolean ends_with_slash)
+{
+  GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
+  GFile     *at = g_object_ref (file);
+  gchar     *uri = NULL;
+  GFileType  type;
+
+  while (at != NULL &&
+         (type = g_file_query_file_type (at, G_FILE_QUERY_INFO_NONE, NULL))
+             == G_FILE_TYPE_UNKNOWN)
+    {
+      GFile *up = g_file_get_parent (at);
+
+      g_ptr_array_add (names, g_file_get_basename (at));
+      g_object_unref (at);
+      at = up;
+    }
+  if (at != NULL && type == G_FILE_TYPE_REGULAR &&
+      (names->len > 0 || ends_with_slash))
+    {
+      gchar   *file_uri = g_file_get_uri (at);
+      McEntry *entry = mc_vfs_gio ()->stat (file_uri, NULL, NULL);
+      guint    i;
+
+      if (entry != NULL)
+        uri = mc_vfs_enter (entry);
+      for (i = names->len; uri != NULL && i-- > 0;)
+        {
+          gchar *child = mc_vfs_for_uri (uri)->get_child (
+              uri, g_ptr_array_index (names, i));
+
+          g_free (uri);
+          uri = child;
+        }
+      mc_entry_free (entry);
+      g_free (file_uri);
+    }
+  g_clear_object (&at);
+  g_ptr_array_unref (names);
+  return uri;
 }
 
 gchar *
@@ -83,7 +196,10 @@ mc_vfs_uri_from_input (const gchar *text)
 
   file = g_file_new_for_commandline_arg (expanded != NULL ? expanded
                                                            : trimmed);
-  uri = g_file_get_uri (file);
+  uri = g_file_is_native (file)
+      ? uri_inside_file (file, g_str_has_suffix (trimmed, "/")) : NULL;
+  if (uri == NULL)
+    uri = g_file_get_uri (file);
   g_object_unref (file);
   g_free (expanded);
   g_free (trimmed);

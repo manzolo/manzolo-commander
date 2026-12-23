@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "localcopy.h"
 #include "plugin.h"
 #include "preview.h"
 #include "vfs.h"
@@ -19,6 +20,9 @@ struct _McPreview {
   guint      resize_timer;
   McEntry   *current;     /* what is on show, NULL for the hint */
   gdouble    zoom;        /* of a picture; 1 is made to fit */
+  McEntry   *copy;        /* on this disk, of a file in an archive */
+  McEntry   *copy_of;
+  GCancellable *copying;  /* while it is being made */
   McEntry   *pending;     /* to be shown when the timer fires */
   guint      timer;
   gboolean   passive;     /* the preview box must not take keyboard focus */
@@ -374,6 +378,81 @@ same_file (const McEntry *a, const McEntry *b)
 
 static void show_entry (McPreview *p, const McEntry *entry);
 
+/* ---- files in an archive: a copy on this disk is shown */
+
+static void
+drop_copy (McPreview *p)
+{
+  if (p->copying != NULL)
+    g_cancellable_cancel (p->copying);
+  g_clear_object (&p->copying);
+  g_clear_pointer (&p->copy, mc_local_copy_drop);
+  g_clear_pointer (&p->copy_of, mc_entry_free);
+}
+
+/* What the previewers are given. */
+static const McEntry *
+readable (McPreview *p, const McEntry *entry)
+{
+  return p->copy != NULL && same_file (p->copy_of, entry) ? p->copy : entry;
+}
+
+static void
+copy_in_thread (GTask *task, gpointer source, gpointer data,
+                GCancellable *cancellable)
+{
+  GError  *error = NULL;
+  McEntry *copy = mc_local_copy_make (data, cancellable, &error);
+
+  if (copy != NULL)
+    g_task_return_pointer (task, copy, (GDestroyNotify) mc_local_copy_drop);
+  else
+    g_task_return_error (task, error);
+}
+
+static void
+on_copied (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  McPreview *p = user_data;     /* gone if this was cancelled */
+  GTask     *task = G_TASK (result);
+  gboolean   cancelled = g_cancellable_is_cancelled (
+      g_task_get_cancellable (task));
+  McEntry   *copy = g_task_propagate_pointer (task, NULL);
+
+  if (cancelled)
+    {
+      mc_local_copy_drop (copy);
+      return;
+    }
+  g_clear_object (&p->copying);
+  if (copy == NULL)             /* the card stays */
+    return;
+  p->copy = copy;
+  p->copy_of = mc_entry_copy (g_task_get_task_data (task));
+  if (p->current != NULL && same_file (p->copy_of, p->current))
+    {
+      McEntry *entry = mc_entry_copy (p->current);
+
+      show_entry (p, entry);
+      mc_entry_free (entry);
+    }
+}
+
+/* The card is shown meanwhile. */
+static void
+copy_later (McPreview *p, const McEntry *entry)
+{
+  GTask *task;
+
+  p->copying = g_cancellable_new ();
+  task = g_task_new (NULL, p->copying, on_copied, p);
+  g_task_set_check_cancellable (task, FALSE);
+  g_task_set_task_data (task, mc_entry_copy (entry),
+                        (GDestroyNotify) mc_entry_free);
+  g_task_run_in_thread (task, copy_in_thread);
+  g_object_unref (task);
+}
+
 /* Pictures: made to fit, so made again when the room changes. The rest
  * adapts by itself: a song must not start over, nor a book from page one. */
 static gboolean
@@ -465,16 +544,22 @@ show_entry (McPreview *p, const McEntry *entry)
   p->height = gtk_widget_get_allocated_height (p->scroller);
   width = MAX (p->width - 2, 64);
   height = MAX (p->height - 2, 64);
-  previewer = mc_preview_choose (entry);
+  if (!same_file (p->copy_of, entry))
+    {
+      drop_copy (p);
+      if (mc_local_copy_needed (entry) && entry->size <= MC_PREVIEW_COPY_BYTES)
+        copy_later (p, entry);
+    }
+  previewer = mc_preview_choose (readable (p, entry));
   if (drawn_to_measure (previewer))
     p->shown = mc_entry_copy (entry);
   if (previewer == &image_previewer && p->zoom != 1)
-    shown = image_zoomed (entry, width, height, p->zoom, &error);
+    shown = image_zoomed (readable (p, entry), width, height, p->zoom, &error);
   else if (previewer != NULL)
     {
       gchar *type = mc_entry_get_mime_type (entry);
 
-      shown = previewer->create (entry, type, width, height, &error,
+      shown = previewer->create (readable (p, entry), type, width, height, &error,
                                  previewer->user_data);
       g_free (type);
     }
@@ -547,7 +632,7 @@ zoom_picture (McPreview *p, guint keyval)
   gdouble  zoom = p->zoom;
   McEntry *entry;
 
-  if (p->shown == NULL || mc_preview_choose (p->shown) != &image_previewer)
+  if (p->shown == NULL || mc_preview_choose (readable (p, p->shown)) != &image_previewer)
     return FALSE;
   if (keyval == GDK_KEY_plus || keyval == GDK_KEY_equal
       || keyval == GDK_KEY_KP_Add)
@@ -655,6 +740,7 @@ mc_preview_free (McPreview *p)
     g_source_remove (p->timer);
   if (p->resize_timer != 0)
     g_source_remove (p->resize_timer);
+  drop_copy (p);
   mc_entry_free (p->pending);
   mc_entry_free (p->shown);
   mc_entry_free (p->current);

@@ -1,0 +1,1240 @@
+/* archive-store.c - an archive as a tree of files that can be changed. See
+ * archive-store.h. */
+#define _GNU_SOURCE             /* newlocale() */
+#include "archive-store.h"
+
+#include <archive.h>
+#include <archive_entry.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <glib/gstdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#ifdef G_OS_WIN32
+#include <io.h>
+#define fsync _commit
+#else
+#include <langinfo.h>
+#include <locale.h>
+#include <unistd.h>
+#define O_BINARY 0
+#endif
+
+#define BLOCK (64 * 1024)
+
+/* Which file it is: size, date and, where there is one, inode. */
+typedef struct {
+  guint64 size;
+  gint64  mtime;
+  gint64  nanoseconds;
+  guint64 inode;
+} Identity;
+
+struct _Store {
+  gint      refs;
+  gchar    *path;
+  Identity  identity;
+  Node     *top;
+  gchar    *read_only;
+  gboolean  changed;
+  int       format;             /* ARCHIVE_FORMAT_*, the family */
+  int       filter;             /* ARCHIVE_FILTER_* */
+};
+
+/* ---- names ----------------------------------------------------------------- */
+
+/* libarchive goes through the language of the system for the names, and
+ * where that is not UTF-8 it loses those with an accent. So for this thread,
+ * while it works, it is UTF-8. */
+#ifdef G_OS_UNIX
+static locale_t
+utf8_begin (void)
+{
+  static gsize    once;
+  static locale_t utf8;
+
+  if (g_once_init_enter (&once))
+    {
+      utf8 = newlocale (LC_CTYPE_MASK, "C.UTF-8", (locale_t) 0);
+      g_once_init_leave (&once, 1);
+    }
+  if (utf8 == (locale_t) 0 || g_str_equal (nl_langinfo (CODESET), "UTF-8"))
+    return (locale_t) 0;
+  return uselocale (utf8);
+}
+
+static void
+utf8_end (locale_t before)
+{
+  if (before != (locale_t) 0)
+    uselocale (before);
+}
+#define WITH_UTF8(result, call) \
+  G_STMT_START { \
+    locale_t before_ = utf8_begin (); \
+    result = call; \
+    utf8_end (before_); \
+  } G_STMT_END
+#else
+#define WITH_UTF8(result, call) result = call
+#endif
+
+/* ---- nodes ----------------------------------------------------------------- */
+
+static void
+node_free (gpointer data)
+{
+  Node *node = data;
+
+  if (node->file != NULL)
+    g_unlink (node->file);
+  g_clear_pointer (&node->children, g_hash_table_unref);
+  g_free (node->file);
+  g_free (node->target);
+  g_free (node->name);
+  g_free (node);
+}
+
+static Node *
+node_new (const gchar *name, gboolean folder)
+{
+  Node *node = g_new0 (Node, 1);
+
+  node->name = g_strdup (name);
+  node->index = -1;
+  if (folder)
+    {
+      node->children = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
+                                              node_free);
+      node->mode = 0755;
+    }
+  else
+    node->mode = 0644;
+  return node;
+}
+
+/* In place of the one with that name, if there is one. */
+static void
+node_adopt (Node *folder, Node *node)
+{
+  node->parent = folder;
+  g_hash_table_replace (folder->children, node->name, node);
+}
+
+/* Takes it out without freeing it. A folder left empty must not vanish: it
+ * gets an entry of its own. */
+static void
+node_detach (Node *node)
+{
+  Node *folder = node->parent;
+
+  g_hash_table_steal (folder->children, node->name);
+  node->parent = NULL;
+  if (folder->implied && g_hash_table_size (folder->children) == 0)
+    folder->implied = FALSE;
+}
+
+gchar *
+store_node_path (const Node *node)
+{
+  GString *path = g_string_new (node->name);
+
+  for (node = node->parent; node != NULL && node->parent != NULL;
+       node = node->parent)
+    {
+      g_string_prepend_c (path, '/');
+      g_string_prepend (path, node->name);
+    }
+  return g_string_free (path, FALSE);
+}
+
+/* "./a//b/" as "a/b"; NULL for a name that goes up, or that says nothing. */
+static gchar *
+clean_path (const gchar *raw)
+{
+  gchar  **parts = g_strsplit (raw, "/", -1);
+  GString *path = g_string_new (NULL);
+  gboolean ok = TRUE;
+  guint    i;
+
+  for (i = 0; parts[i] != NULL && ok; i++)
+    {
+      if (*parts[i] == '\0' || g_str_equal (parts[i], "."))
+        continue;
+      ok = !g_str_equal (parts[i], "..");
+#ifdef G_OS_WIN32
+      /* There a name with one of these is a way to somewhere else. */
+      ok = ok && strpbrk (parts[i], "\\:") == NULL;
+#endif
+      if (path->len > 0)
+        g_string_append_c (path, '/');
+      g_string_append (path, parts[i]);
+    }
+  g_strfreev (parts);
+  return g_string_free (path, !ok);
+}
+
+Node *
+store_find (Store *store, const gchar *path)
+{
+  gchar **parts = g_strsplit (path, "/", -1);
+  Node   *node = store->top;
+  guint   i;
+
+  for (i = 0; parts[i] != NULL && node != NULL; i++)
+    if (*parts[i] != '\0')
+      node = node->children != NULL
+          ? g_hash_table_lookup (node->children, parts[i]) : NULL;
+  g_strfreev (parts);
+  return node;
+}
+
+Node *
+store_follow (Store *store, Node *node)
+{
+  guint hops;
+
+  for (hops = 0; node != NULL && node->is_symlink; hops++)
+    {
+      gchar **parts;
+      Node   *at = node->parent;
+      guint   i;
+
+      if (hops > 16 || node->target == NULL || node->target[0] == '/')
+        return NULL;
+      parts = g_strsplit (node->target, "/", -1);
+      for (i = 0; parts[i] != NULL && at != NULL; i++)
+        {
+          if (*parts[i] == '\0' || g_str_equal (parts[i], "."))
+            continue;
+          if (g_str_equal (parts[i], ".."))
+            at = at->parent;
+          else
+            at = at->children != NULL
+                ? g_hash_table_lookup (at->children, parts[i]) : NULL;
+        }
+      g_strfreev (parts);
+      node = at;
+    }
+  return node;
+}
+
+/* ---- opening ------------------------------------------------------------------ */
+
+static gboolean
+identify (const gchar *path, Identity *identity)
+{
+  GStatBuf s;
+
+  if (g_stat (path, &s) != 0)
+    return FALSE;
+  identity->size = s.st_size;
+  identity->mtime = s.st_mtime;
+#ifdef __linux__
+  identity->nanoseconds = s.st_mtim.tv_nsec;
+#else
+  identity->nanoseconds = 0;
+#endif
+  identity->inode = s.st_ino;
+  return TRUE;
+}
+
+gboolean
+store_is_fresh (const Store *store)
+{
+  Identity now;
+
+  return identify (store->path, &now) && now.size == store->identity.size &&
+         now.mtime == store->identity.mtime &&
+         now.nanoseconds == store->identity.nanoseconds &&
+         now.inode == store->identity.inode;
+}
+
+static void
+set_archive_error (GError **error, struct archive *a, const gchar *otherwise)
+{
+  const gchar *why = archive_error_string (a);
+
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "%s",
+               why != NULL ? why : otherwise);
+}
+
+static struct archive *
+open_for_reading (const gchar *path, int *fd, GError **error)
+{
+  struct archive *a;
+
+  *fd = g_open (path, O_RDONLY | O_BINARY, 0);
+  if (*fd < 0)
+    {
+      int why = errno;
+
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (why), "%s",
+                   g_strerror (why));
+      return NULL;
+    }
+  a = archive_read_new ();
+  archive_read_support_filter_all (a);
+  archive_read_support_format_all (a);
+  if (archive_read_open_fd (a, *fd, BLOCK) != ARCHIVE_OK)
+    {
+      set_archive_error (error, a, "It is not an archive");
+      archive_read_free (a);
+      close (*fd);
+      return NULL;
+    }
+  return a;
+}
+
+static void
+make_read_only (Store *store, const gchar *why)
+{
+  if (store->read_only == NULL)
+    store->read_only = g_strdup (why);
+}
+
+/* The folder of `path`, made if nothing said it was there. */
+static Node *
+folder_for (Store *store, const gchar *path, const gchar **name)
+{
+  gchar **parts = g_strsplit (path, "/", -1);
+  Node   *at = store->top;
+  guint   i;
+
+  for (i = 0; parts[i] != NULL && parts[i + 1] != NULL; i++)
+    {
+      Node *next = g_hash_table_lookup (at->children, parts[i]);
+
+      if (next == NULL || next->children == NULL)
+        {
+          next = node_new (parts[i], TRUE);
+          next->implied = TRUE;
+          node_adopt (at, next);
+        }
+      at = next;
+    }
+  g_strfreev (parts);
+  *name = strrchr (path, '/') != NULL ? strrchr (path, '/') + 1 : path;
+  return at;
+}
+
+static void
+add_entry (Store *store, struct archive_entry *entry, gint64 index)
+{
+  const gchar *raw = archive_entry_pathname_utf8 (entry);
+  mode_t       type = archive_entry_filetype (entry);
+  gchar       *path;
+  const gchar *name;
+  Node        *folder, *node, *old;
+
+  if (raw == NULL)
+    {
+      /* Shown as it is written, but nobody knows how to write it again. */
+      raw = archive_entry_pathname (entry);
+      make_read_only (store, "it has names in an unknown encoding");
+    }
+  path = raw != NULL ? clean_path (raw) : NULL;
+  if (path == NULL)
+    {
+      make_read_only (store, "it has names that lead out of it");
+      return;
+    }
+  if (*path == '\0')            /* "./": the top itself */
+    {
+      store->top->index = index;
+      g_free (path);
+      return;
+    }
+  folder = folder_for (store, path, &name);
+  old = g_hash_table_lookup (folder->children, name);
+  /* A folder said twice, or named before by what is in it. */
+  if (type == AE_IFDIR && old != NULL && old->children != NULL)
+    {
+      node = old;
+      node->implied = FALSE;
+    }
+  else
+    {
+      node = node_new (name, type == AE_IFDIR);
+      node_adopt (folder, node);
+    }
+  node->index = index;
+  node->size = type == AE_IFREG && archive_entry_size (entry) > 0
+      ? archive_entry_size (entry) : 0;
+  node->mtime = archive_entry_mtime_is_set (entry) ? archive_entry_mtime (entry)
+                                                   : 0;
+  node->mode = archive_entry_perm (entry);
+  if (type == AE_IFLNK)
+    {
+      const gchar *target = archive_entry_symlink_utf8 (entry);
+
+      node->is_symlink = TRUE;
+      node->target = g_strdup (target != NULL ? target
+                                              : archive_entry_symlink (entry));
+    }
+  if (archive_entry_is_encrypted (entry))
+    {
+      node->encrypted = TRUE;
+      make_read_only (store, "it is protected by a password");
+    }
+  if (archive_entry_hardlink (entry) != NULL)
+    make_read_only (store, "it has files that share their contents");
+  g_free (path);
+}
+
+/* What libarchive can write again as it was. A ".zip" only by that name:
+ * the documents and the programs that are zips inside want a form of their
+ * own. */
+static void
+check_format (Store *store, struct archive *a)
+{
+  gchar *lower = g_ascii_strdown (store->path, -1);
+  int    n = archive_filter_count (a);
+
+  store->format = archive_format (a) & ARCHIVE_FORMAT_BASE_MASK;
+  store->filter = archive_filter_code (a, 0);
+  if (store->format == ARCHIVE_FORMAT_ZIP)
+    {
+      if (!g_str_has_suffix (lower, ".zip") || n > 1)
+        make_read_only (store, "only a plain .zip can be changed");
+    }
+  else if (store->format == ARCHIVE_FORMAT_TAR)
+    {
+      if (n > 2 || (store->filter != ARCHIVE_FILTER_NONE &&
+                    store->filter != ARCHIVE_FILTER_GZIP &&
+                    store->filter != ARCHIVE_FILTER_BZIP2 &&
+                    store->filter != ARCHIVE_FILTER_XZ &&
+                    store->filter != ARCHIVE_FILTER_ZSTD))
+        make_read_only (store, "it is compressed in a way that is only read");
+    }
+  else if (store->format != ARCHIVE_FORMAT_7ZIP)
+    make_read_only (store, "archives of this kind are only read");
+  g_free (lower);
+}
+
+static Store *
+open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
+{
+  Store                *store;
+  struct archive       *a;
+  struct archive_entry *entry;
+  gint64                index = 0;
+  int                   fd, r;
+
+  store = g_new0 (Store, 1);
+  store->refs = 1;
+#ifdef G_OS_UNIX
+  {
+    /* Not the link: that would be replaced by a file. */
+    char *real = realpath (path, NULL);
+
+    store->path = g_strdup (real != NULL ? real : path);
+    free (real);
+  }
+#else
+  store->path = g_strdup (path);
+#endif
+  store->top = node_new ("", TRUE);
+  identify (store->path, &store->identity);
+  a = open_for_reading (store->path, &fd, error);
+  if (a == NULL)
+    {
+      store_free (store);
+      return NULL;
+    }
+  while ((r = archive_read_next_header (a, &entry)) == ARCHIVE_OK ||
+         r == ARCHIVE_WARN)
+    {
+      if (g_cancellable_set_error_if_cancelled (cancellable, error))
+        break;
+      if (index == 0)
+        check_format (store, a);
+      add_entry (store, entry, index++);
+      if (archive_read_data_skip (a) == ARCHIVE_FATAL)
+        {
+          r = ARCHIVE_FATAL;
+          break;
+        }
+    }
+  if (r == ARCHIVE_EOF && index == 0)
+    check_format (store, a);
+  /* A damaged end still leaves what was read worth showing. */
+  if (r != ARCHIVE_EOF)
+    make_read_only (store, "it is damaged, or cut short");
+  if (g_cancellable_is_cancelled (cancellable) ||
+      (r == ARCHIVE_FATAL && index == 0))
+    {
+      if (error != NULL && *error == NULL)
+        set_archive_error (error, a, "The archive cannot be read");
+      g_clear_pointer (&store, store_free);
+    }
+  archive_read_free (a);
+  close (fd);
+  if (store != NULL && store->read_only == NULL)
+    {
+      gchar *dir = g_path_get_dirname (store->path);
+
+      if (g_access (store->path, W_OK) != 0 || g_access (dir, W_OK) != 0)
+        make_read_only (store, "you may not write there");
+      g_free (dir);
+    }
+  return store;
+}
+
+Store *
+store_open (const gchar *path, GCancellable *cancellable, GError **error)
+{
+  Store *store;
+
+  WITH_UTF8 (store, open_utf8 (path, cancellable, error));
+  return store;
+}
+
+void
+store_free (Store *store)
+{
+  if (store == NULL || !g_atomic_int_dec_and_test (&store->refs))
+    return;
+  node_free (store->top);
+  g_free (store->read_only);
+  g_free (store->path);
+  g_free (store);
+}
+
+Store *
+store_ref (Store *store)
+{
+  g_atomic_int_inc (&store->refs);
+  return store;
+}
+
+static Node *
+node_clone (const Node *node)
+{
+  Node *copy = g_new0 (Node, 1);
+
+  *copy = *node;
+  copy->name = g_strdup (node->name);
+  copy->target = g_strdup (node->target);
+  copy->file = NULL;
+  copy->parent = NULL;
+  if (node->children != NULL)
+    {
+      GHashTableIter iter;
+      gpointer       child;
+
+      copy->children = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
+                                              node_free);
+      g_hash_table_iter_init (&iter, node->children);
+      while (g_hash_table_iter_next (&iter, NULL, &child))
+        node_adopt (copy, node_clone (child));
+    }
+  return copy;
+}
+
+Store *
+store_clone (const Store *store)
+{
+  Store *copy = g_new0 (Store, 1);
+
+  g_assert (!store->changed);   /* what was put there has one owner */
+  *copy = *store;
+  copy->refs = 1;
+  copy->path = g_strdup (store->path);
+  copy->read_only = g_strdup (store->read_only);
+  copy->top = node_clone (store->top);
+  return copy;
+}
+
+const gchar *
+store_path (const Store *store)
+{
+  return store->path;
+}
+
+const gchar *
+store_read_only (const Store *store)
+{
+  return store->read_only;
+}
+
+gboolean
+store_is_changed (const Store *store)
+{
+  return store->changed;
+}
+
+/* ---- the changes ---------------------------------------------------------------- */
+
+static gboolean
+check_writable (Store *store, GError **error)
+{
+  if (store->read_only == NULL)
+    return TRUE;
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_READ_ONLY,
+               "This archive cannot be changed: %s", store->read_only);
+  return FALSE;
+}
+
+/* The folder where `path` is to be, which must be there, and the name. */
+static Node *
+place_for (Store *store, const gchar *path, const gchar **name, GError **error)
+{
+  const gchar *slash = strrchr (path, '/');
+  gchar       *above = slash != NULL ? g_strndup (path, slash - path)
+                                     : g_strdup ("");
+  Node        *folder = store_find (store, above);
+
+  g_free (above);
+  *name = slash != NULL ? slash + 1 : path;
+  if (folder == NULL || folder->children == NULL || **name == '\0')
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "There is no such folder in the archive");
+      return NULL;
+    }
+  return folder;
+}
+
+static void
+set_exists_error (GError **error, const gchar *name)
+{
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
+               "“%s” is already in the archive", name);
+}
+
+gboolean
+store_make_folder (Store *store, const gchar *path, GError **error)
+{
+  const gchar *name;
+  Node        *folder, *node;
+
+  if (!check_writable (store, error) ||
+      (folder = place_for (store, path, &name, error)) == NULL)
+    return FALSE;
+  if (g_hash_table_contains (folder->children, name))
+    {
+      set_exists_error (error, name);
+      return FALSE;
+    }
+  node = node_new (name, TRUE);
+  node->mtime = g_get_real_time () / G_USEC_PER_SEC;
+  node_adopt (folder, node);
+  store->changed = TRUE;
+  return TRUE;
+}
+
+gboolean
+store_put_file (Store *store, const gchar *path, const gchar *file,
+                gboolean overwrite, GError **error)
+{
+  const gchar *name;
+  Node        *folder, *node, *old;
+  GStatBuf     s;
+
+  if (!check_writable (store, error) ||
+      (folder = place_for (store, path, &name, error)) == NULL)
+    return FALSE;
+  old = g_hash_table_lookup (folder->children, name);
+  if (old != NULL && (!overwrite || old->children != NULL))
+    {
+      set_exists_error (error, name);
+      return FALSE;
+    }
+  if (g_stat (file, &s) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), "%s",
+                   g_strerror (errno));
+      return FALSE;
+    }
+  node = node_new (name, FALSE);
+  node->file = g_strdup (file);
+  node->size = s.st_size;
+  node->mtime = g_get_real_time () / G_USEC_PER_SEC;
+  node_adopt (folder, node);
+  store->changed = TRUE;
+  return TRUE;
+}
+
+gboolean
+store_remove (Store *store, const gchar *path, GError **error)
+{
+  Node *node;
+
+  if (!check_writable (store, error))
+    return FALSE;
+  node = store_find (store, path);
+  if (node == NULL || node == store->top)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "It is not in the archive");
+      return FALSE;
+    }
+  if (node->children != NULL && g_hash_table_size (node->children) > 0)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY,
+                   "“%s” is not empty", node->name);
+      return FALSE;
+    }
+  node_detach (node);
+  node_free (node);
+  store->changed = TRUE;
+  return TRUE;
+}
+
+static void
+set_renamed (Node *node)
+{
+  GHashTableIter iter;
+  gpointer       child;
+
+  node->renamed = TRUE;
+  if (node->children == NULL)
+    return;
+  g_hash_table_iter_init (&iter, node->children);
+  while (g_hash_table_iter_next (&iter, NULL, &child))
+    set_renamed (child);
+}
+
+gboolean
+store_move (Store *store, const gchar *from, const gchar *to,
+            gboolean overwrite, GError **error)
+{
+  Node        *node, *folder, *old, *at;
+  const gchar *name;
+
+  if (!check_writable (store, error))
+    return FALSE;
+  node = store_find (store, from);
+  if (node == NULL || node == store->top)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "It is not in the archive");
+      return FALSE;
+    }
+  folder = place_for (store, to, &name, error);
+  if (folder == NULL)
+    return FALSE;
+  for (at = folder; at != NULL; at = at->parent)
+    if (at == node)
+      {
+        g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                     "“%s” cannot go inside itself", node->name);
+        return FALSE;
+      }
+  old = g_hash_table_lookup (folder->children, name);
+  if (old == node)
+    return TRUE;
+  if (old != NULL && (!overwrite || old->children != NULL))
+    {
+      set_exists_error (error, name);
+      return FALSE;
+    }
+  node_detach (node);
+  g_free (node->name);
+  node->name = g_strdup (name);
+  node_adopt (folder, node);
+  set_renamed (node);
+  store->changed = TRUE;
+  return TRUE;
+}
+
+void
+store_set_details (Store *store, const gchar *path, gint64 mtime,
+                   guint32 mode)
+{
+  Node *node = store_find (store, path);
+
+  if (node == NULL || node->index >= 0)
+    return;
+  if (mtime != 0)
+    node->mtime = mtime;
+  if (mode != 0)
+    node->mode = mode & 0777;
+}
+
+/* ---- writing -------------------------------------------------------------------------- */
+
+typedef struct {
+  struct archive *out;
+  gchar          *buffer;
+  GCancellable   *cancellable;
+  GError        **error;
+} Writing;
+
+static gboolean
+write_header (Writing *w, struct archive_entry *entry)
+{
+  /* A warning is something that would not be as it was. */
+  if (archive_write_header (w->out, entry) == ARCHIVE_OK)
+    return TRUE;
+  set_archive_error (w->error, w->out, "An entry could not be written");
+  return FALSE;
+}
+
+static gboolean
+write_block (Writing *w, gsize n)
+{
+  if (g_cancellable_set_error_if_cancelled (w->cancellable, w->error))
+    return FALSE;
+  if (archive_write_data (w->out, w->buffer, n) == (la_ssize_t) n)
+    return TRUE;
+  set_archive_error (w->error, w->out, "The contents could not be written");
+  return FALSE;
+}
+
+static void
+collect_kept (Node *node, GHashTable *kept)
+{
+  GHashTableIter iter;
+  gpointer       child;
+
+  if (node->index >= 0)
+    g_hash_table_insert (kept, &node->index, node);
+  if (node->children == NULL)
+    return;
+  g_hash_table_iter_init (&iter, node->children);
+  while (g_hash_table_iter_next (&iter, NULL, &child))
+    collect_kept (child, kept);
+}
+
+/* The entries that stay, in the order they were, as they were. */
+static gboolean
+copy_kept (Store *store, Writing *w)
+{
+  GHashTable           *kept = g_hash_table_new (g_int64_hash, g_int64_equal);
+  struct archive       *in;
+  struct archive_entry *entry;
+  gint64                index = 0;
+  gboolean              ok = TRUE;
+  int                   fd, r = ARCHIVE_OK;
+
+  collect_kept (store->top, kept);
+  in = open_for_reading (store->path, &fd, w->error);
+  if (in == NULL)
+    {
+      g_hash_table_unref (kept);
+      return FALSE;
+    }
+  while (ok && ((r = archive_read_next_header (in, &entry)) == ARCHIVE_OK ||
+                r == ARCHIVE_WARN))
+    {
+      const Node *node = g_hash_table_lookup (kept, &index);
+      gint64      left;
+
+      index++;
+      if (node == NULL)
+        continue;
+      if (node->renamed)
+        {
+          gchar *path = store_node_path (node);
+          gchar *named = node->children != NULL
+              ? g_strconcat (path, "/", NULL) : g_strdup (path);
+
+          archive_entry_set_pathname_utf8 (entry, named);
+          g_free (named);
+          g_free (path);
+        }
+      archive_entry_sparse_clear (entry);
+      ok = write_header (w, entry);
+      left = archive_entry_filetype (entry) == AE_IFREG
+          ? archive_entry_size (entry) : 0;
+      while (ok && left > 0)
+        {
+          la_ssize_t n = archive_read_data (in, w->buffer, BLOCK);
+
+          if (n <= 0)
+            {
+              set_archive_error (w->error, in, "The archive is cut short");
+              ok = FALSE;
+              break;
+            }
+          ok = write_block (w, n);
+          left -= n;
+        }
+    }
+  if (ok && r != ARCHIVE_EOF)
+    {
+      set_archive_error (w->error, in, "The archive could not be read again");
+      ok = FALSE;
+    }
+  archive_read_free (in);
+  close (fd);
+  g_hash_table_unref (kept);
+  return ok;
+}
+
+static gint
+by_name (gconstpointer a, gconstpointer b)
+{
+  return strcmp ((*(Node *const *) a)->name, (*(Node *const *) b)->name);
+}
+
+static gboolean
+write_contents (const Node *node, Writing *w)
+{
+  gint64   left = node->size;
+  gboolean ok = TRUE;
+  int      fd = g_open (node->file, O_RDONLY | O_BINARY, 0);
+
+  while (ok && fd >= 0 && left > 0)
+    {
+      gssize n = read (fd, w->buffer, MIN (left, BLOCK));
+
+      if (n <= 0)
+        break;
+      ok = write_block (w, n);
+      left -= n;
+    }
+  if (fd >= 0)
+    close (fd);
+  if (ok && (fd < 0 || left > 0))
+    {
+      g_set_error (w->error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                   "“%s” could not be read", node->name);
+      ok = FALSE;
+    }
+  return ok;
+}
+
+/* Then the new ones, in the order of their names. */
+static gboolean
+write_new (Node *folder, Writing *w)
+{
+  GPtrArray     *nodes = g_ptr_array_new ();
+  GHashTableIter iter;
+  gpointer       child;
+  gboolean       ok = TRUE;
+  guint          i;
+
+  g_hash_table_iter_init (&iter, folder->children);
+  while (g_hash_table_iter_next (&iter, NULL, &child))
+    g_ptr_array_add (nodes, child);
+  g_ptr_array_sort (nodes, by_name);
+  for (i = 0; i < nodes->len && ok; i++)
+    {
+      Node *node = g_ptr_array_index (nodes, i);
+
+      if (node->index < 0 && !node->implied)
+        {
+          struct archive_entry *entry = archive_entry_new ();
+          gchar                *path = store_node_path (node);
+          gchar                *named = node->children != NULL
+              ? g_strconcat (path, "/", NULL) : g_strdup (path);
+
+          archive_entry_set_pathname_utf8 (entry, named);
+          archive_entry_set_filetype (entry, node->children != NULL ? AE_IFDIR
+                                                                    : AE_IFREG);
+          archive_entry_set_perm (entry, node->mode);
+          archive_entry_set_size (entry, node->size);
+          archive_entry_set_mtime (entry, node->mtime, 0);
+          ok = write_header (w, entry) &&
+               (node->file == NULL || write_contents (node, w));
+          archive_entry_free (entry);
+          g_free (named);
+          g_free (path);
+        }
+      if (ok && node->children != NULL)
+        ok = write_new (node, w);
+    }
+  g_ptr_array_unref (nodes);
+  return ok;
+}
+
+/* The same kind of archive as the one that was read. */
+static struct archive *
+writer_like (const Store *store)
+{
+  struct archive *out = archive_write_new ();
+
+  if (store->format == ARCHIVE_FORMAT_ZIP)
+    {
+      archive_write_set_format_zip (out);
+      archive_write_set_options (out, "zip:hdrcharset=UTF-8");
+    }
+  else if (store->format == ARCHIVE_FORMAT_7ZIP)
+    archive_write_set_format_7zip (out);
+  else
+    {
+      archive_write_set_format_pax_restricted (out);
+      switch (store->filter)
+        {
+        case ARCHIVE_FILTER_GZIP:
+          archive_write_add_filter_gzip (out);
+          break;
+        case ARCHIVE_FILTER_BZIP2:
+          archive_write_add_filter_bzip2 (out);
+          break;
+        case ARCHIVE_FILTER_XZ:
+          archive_write_add_filter_xz (out);
+          break;
+        case ARCHIVE_FILTER_ZSTD:
+          archive_write_add_filter_zstd (out);
+          break;
+        default:
+          break;
+        }
+    }
+  return out;
+}
+
+static gboolean
+commit_utf8 (Store *store, GCancellable *cancellable, GError **error)
+{
+  gchar   *dir, *part;
+  int      fd;
+  gboolean ok;
+  GStatBuf old;
+  Writing  w = { NULL, NULL, cancellable, error };
+
+  if (!store->changed)
+    return TRUE;
+  if (!check_writable (store, error))
+    return FALSE;
+  if (!store_is_fresh (store) || g_stat (store->path, &old) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
+                   "The archive was changed by another program meanwhile");
+      return FALSE;
+    }
+
+  dir = g_path_get_dirname (store->path);
+  part = g_build_filename (dir, ".mc-part-XXXXXX", NULL);
+  fd = g_mkstemp_full (part, O_RDWR | O_BINARY, 0600);
+  if (fd < 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), "%s",
+                   g_strerror (errno));
+      g_free (part);
+      g_free (dir);
+      return FALSE;
+    }
+  w.out = writer_like (store);
+  w.buffer = g_malloc (BLOCK);
+  ok = archive_write_open_fd (w.out, fd) == ARCHIVE_OK;
+  if (!ok)
+    set_archive_error (error, w.out, "The new archive could not be started");
+  ok = ok && copy_kept (store, &w) && write_new (store->top, &w);
+  if (ok && archive_write_close (w.out) != ARCHIVE_OK)
+    {
+      set_archive_error (error, w.out, "The new archive could not be finished");
+      ok = FALSE;
+    }
+  if (!ok)
+    archive_write_fail (w.out);
+  archive_write_free (w.out);
+  g_free (w.buffer);
+  if (ok && fsync (fd) != 0)
+    {
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), "%s",
+                   g_strerror (errno));
+      ok = FALSE;
+    }
+  close (fd);
+  if (ok && (g_cancellable_set_error_if_cancelled (cancellable, error)))
+    ok = FALSE;
+  if (ok && !store_is_fresh (store))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
+                   "The archive was changed by another program meanwhile");
+      ok = FALSE;
+    }
+  if (ok)
+    {
+      g_chmod (part, old.st_mode & 07777);
+      if (g_rename (part, store->path) != 0)
+        {
+          g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), "%s",
+                       g_strerror (errno));
+          ok = FALSE;
+        }
+    }
+  if (!ok)
+    g_unlink (part);
+  else
+    store->changed = FALSE;
+  g_free (part);
+  g_free (dir);
+  return ok;
+}
+
+gboolean
+store_commit (Store *store, GCancellable *cancellable, GError **error)
+{
+  gboolean ok;
+
+  WITH_UTF8 (ok, commit_utf8 (store, cancellable, error));
+  return ok;
+}
+
+/* ---- reading a file ----------------------------------------------------------------- */
+
+struct _Reader {
+  struct archive *a;
+  int             fd;
+  gchar          *path;
+  Identity        identity;
+  gint64          next;         /* the entry that comes next */
+};
+
+void
+reader_free (Reader *reader)
+{
+  if (reader == NULL)
+    return;
+  archive_read_free (reader->a);
+  close (reader->fd);
+  g_free (reader->path);
+  g_free (reader);
+}
+
+typedef struct {
+  GInputStream parent;
+  Reader      *reader;
+  Reader     **kept;
+} EntryStream;
+
+typedef struct {
+  GInputStreamClass parent_class;
+} EntryStreamClass;
+
+G_DEFINE_TYPE (EntryStream, entry_stream, G_TYPE_INPUT_STREAM)
+
+static gssize
+entry_stream_read (GInputStream *stream, void *buffer, gsize count,
+                   GCancellable *cancellable, GError **error)
+{
+  EntryStream *s = (EntryStream *) stream;
+  la_ssize_t   n;
+
+  if (g_cancellable_set_error_if_cancelled (cancellable, error))
+    return -1;
+  do
+    n = archive_read_data (s->reader->a, buffer, count);
+  while (n == ARCHIVE_RETRY);
+  if (n < 0)
+    {
+      set_archive_error (error, s->reader->a, "The contents cannot be read");
+      return -1;
+    }
+  return n;
+}
+
+static gboolean
+entry_stream_close (GInputStream *stream, GCancellable *cancellable,
+                    GError **error)
+{
+  EntryStream *s = (EntryStream *) stream;
+
+  if (s->kept != NULL && s->reader != NULL)
+    {
+      reader_free (*s->kept);
+      *s->kept = g_steal_pointer (&s->reader);
+    }
+  g_clear_pointer (&s->reader, reader_free);
+  return TRUE;
+}
+
+static void
+entry_stream_class_init (EntryStreamClass *class)
+{
+  GInputStreamClass *stream_class = G_INPUT_STREAM_CLASS (class);
+
+  stream_class->read_fn = entry_stream_read;
+  stream_class->close_fn = entry_stream_close;
+}
+
+static void
+entry_stream_init (EntryStream *stream)
+{
+}
+
+static GInputStream *
+read_utf8 (Store *store, const Node *node, Reader **kept,
+           GCancellable *cancellable, GError **error)
+{
+  Reader               *reader = NULL;
+  struct archive_entry *entry;
+  EntryStream          *stream;
+
+  if (node->file != NULL)
+    {
+      GFile            *file = g_file_new_for_path (node->file);
+      GFileInputStream *in = g_file_read (file, cancellable, error);
+
+      g_object_unref (file);
+      return in != NULL ? G_INPUT_STREAM (in) : NULL;
+    }
+  if (node->encrypted)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                   "“%s” is protected by a password", node->name);
+      return NULL;
+    }
+  if (kept != NULL && *kept != NULL && (*kept)->next <= node->index &&
+      g_str_equal ((*kept)->path, store->path) &&
+      memcmp (&(*kept)->identity, &store->identity, sizeof (Identity)) == 0)
+    reader = g_steal_pointer (kept);
+  if (reader == NULL)
+    {
+      int             fd;
+      struct archive *a = open_for_reading (store->path, &fd, error);
+
+      if (a == NULL)
+        return NULL;
+      reader = g_new0 (Reader, 1);
+      reader->a = a;
+      reader->fd = fd;
+      reader->path = g_strdup (store->path);
+      reader->identity = store->identity;
+    }
+  while (reader->next <= node->index)
+    {
+      int r = archive_read_next_header (reader->a, &entry);
+
+      if (g_cancellable_set_error_if_cancelled (cancellable, error))
+        {
+          reader_free (reader);
+          return NULL;
+        }
+      if (r != ARCHIVE_OK && r != ARCHIVE_WARN)
+        {
+          set_archive_error (error, reader->a, "The archive cannot be read");
+          reader_free (reader);
+          return NULL;
+        }
+      /* The contents of a file that shares them are with the first. */
+      if (reader->next++ == node->index &&
+          archive_entry_hardlink (entry) != NULL)
+        {
+          gchar *path = clean_path (archive_entry_hardlink (entry));
+          Node  *first = path != NULL ? store_find (store, path) : NULL;
+
+          g_free (path);
+          reader_free (reader);
+          if (first == NULL || first == node || first->index >= node->index)
+            {
+              g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                           "The contents of “%s” are not in the archive",
+                           node->name);
+              return NULL;
+            }
+          return read_utf8 (store, first, kept, cancellable, error);
+        }
+    }
+  stream = g_object_new (entry_stream_get_type (), NULL);
+  stream->reader = reader;
+  stream->kept = kept;
+  return G_INPUT_STREAM (stream);
+}
+
+GInputStream *
+store_read (Store *store, const Node *node, Reader **kept,
+            GCancellable *cancellable, GError **error)
+{
+  GInputStream *stream;
+
+  WITH_UTF8 (stream, read_utf8 (store, node, kept, cancellable, error));
+  return stream;
+}

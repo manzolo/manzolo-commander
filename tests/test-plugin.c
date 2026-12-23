@@ -151,7 +151,8 @@ optional_plugins (void)
          (has_plugin ("media-preview") ? 1 : 0) +
          (has_plugin ("thumbnail-preview") ? 1 : 0) +
          (has_plugin ("ssh-places") ? 1 : 0) +
-         (has_plugin ("git-status") ? 1 : 0);
+         (has_plugin ("git-status") ? 1 : 0) +
+         (has_plugin ("archives") ? 1 : 0);
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and

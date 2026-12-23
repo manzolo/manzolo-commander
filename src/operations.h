@@ -23,7 +23,19 @@ typedef struct {
   guint         files_done;
   guint         files_skipped;
   guint64       bytes_done;
+
+  /* Between mc_op_begin() and mc_op_end(): of this module. */
+  guint         depth;
+  GPtrArray    *leaving;
 } McOpContext;
+
+/* Around many operations that go together, in one thread. Where every change
+ * costs much (an archive, see McVfsBatch) they are written all at the end,
+ * or none if `ok` is FALSE or it cannot be done; what is moved there leaves
+ * its place only then. Elsewhere there is nothing to wait for. The end gives
+ * `ok`, or FALSE with `error`. */
+void     mc_op_begin (McOpContext *context);
+gboolean mc_op_end   (McOpContext *context, gboolean ok, GError **error);
 
 /* How far a copy is, for the progress bar: "12.0 MB of 40.0 MB", and the
  * fraction done in `fraction` (0 to 1). NULL, with 0, when `total` is not

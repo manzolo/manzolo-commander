@@ -1251,7 +1251,14 @@ open_later (Wait *w)
 {
   GTask *task = g_task_new (NULL, w->cancel, on_opened, NULL);
 
-  set_error (w->panel, "Connecting…");
+  if (mc_vfs_get_batch (mc_vfs_for_uri (w->uri)) != NULL)
+    {
+      /* An archive of this disk: a large one takes the time it takes. */
+      set_error (w->panel, "Reading…");
+      wait_clock_stop (w);
+    }
+  else
+    set_error (w->panel, "Connecting…");
   g_task_set_task_data (task, w, wait_free);
   /* Cancelled (the clock ran out, the panel went), the answer is given at
    * once: the thread may stay stuck in a mount that never answers. */
@@ -2149,11 +2156,21 @@ mc_panel_go_up (McPanel *p)
   if (p->uri == NULL)
     return;
   parent = mc_vfs_for_uri (p->uri)->get_parent (p->uri);
-  if (parent != NULL)
+  if (parent != NULL && mc_vfs_for_uri (parent) != mc_vfs_for_uri (p->uri))
     {
-      mc_panel_set_location (p, parent);
-      g_free (parent);
+      /* Out of an archive: the cursor on its file, which has a location of
+       * another kind. */
+      gchar *shown = mc_vfs_for_uri (p->uri)->display_name (p->uri);
+      gchar *name = g_path_get_basename (shown);
+
+      forget_coming (p);
+      open_folder (p, parent, NULL, name);
+      g_free (name);
+      g_free (shown);
     }
+  else if (parent != NULL)
+    mc_panel_set_location (p, parent);
+  g_free (parent);
 }
 
 /* Back (forward = FALSE) or Forward: the folder of the step, with the

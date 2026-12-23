@@ -39,6 +39,9 @@ void mc_preview_register_builtin (void);
 /* The largest image the image previewer opens. */
 #define MC_PREVIEW_IMAGE_BYTES (64 * 1024 * 1024)
 
+/* The largest file taken out of an archive to be shown. */
+#define MC_PREVIEW_COPY_BYTES (32 * 1024 * 1024)
+
 /* How much of a file of unknown kind is read to tell whether it is text. */
 #define MC_PREVIEW_SNIFF_BYTES 4096
 

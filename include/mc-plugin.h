@@ -11,6 +11,7 @@
  *
  *   - a McVfs: a kind of location the panels can browse (a network
  *     protocol, the inside of an archive...);
+ *   - a McVfsBatch: for such a location, many changes written at once;
  *   - a McAction: an entry of the context menu, for the selected files.
  *
  * Everything a plugin registers must stay valid until the program ends:
@@ -111,6 +112,27 @@ typedef struct {
    * the location to browse, or NULL if the file is not one of them. */
   gchar *(*enter) (const McEntry *entry);
 } McVfs;
+
+/* ---- many changes at once (API 5) ---------------------------------------- */
+
+/* For a provider where every change costs much, such as an archive, which is
+ * written again whole. Between begin() and end() the changes are only kept
+ * aside, for the calling thread, which sees them as if they were made;
+ * end() makes them all, or none.
+ *
+ * The program calls it around each copy, move or delete. A file moved into
+ * such a location is removed from where it was only after end() has said
+ * that all went well. */
+typedef struct {
+  void (*begin) (void);
+  /* Is there anything for end() to write? */
+  gboolean (*changed) (void);
+  /* The date and the rights (0: not known) of a file just written there. */
+  void (*set_details) (const gchar *uri, gint64 mtime, guint32 mode);
+  /* FALSE, with `error`, if nothing was changed though it was to be. */
+  gboolean (*end) (gboolean commit, GCancellable *cancellable,
+                   GError **error);
+} McVfsBatch;
 
 /* ---- actions ------------------------------------------------------------ */
 
@@ -224,6 +246,8 @@ typedef struct {
 
   /* API 5. */
   void (*register_decorator) (const McDecorator *decorator);
+  /* `vfs` is one that was registered. */
+  void (*register_vfs_batch) (const McVfs *vfs, const McVfsBatch *batch);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

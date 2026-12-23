@@ -18,6 +18,18 @@ void mc_vfs_init (void);
  * before the built-in one, which accepts everything. */
 void mc_vfs_register (const McVfs *vfs);
 
+/* That a provider writes many changes at once: see McVfsBatch. */
+void mc_vfs_register_batch (const McVfs *vfs, const McVfsBatch *batch);
+/* NULL for one that does not. */
+const McVfsBatch *mc_vfs_get_batch (const McVfs *vfs);
+
+/* For all of them, in the calling thread. The end tells whether every change
+ * was written. */
+void     mc_vfs_batch_begin   (void);
+gboolean mc_vfs_batch_changed (void);
+gboolean mc_vfs_batch_end     (gboolean commit, GCancellable *cancellable,
+                               GError **error);
+
 /* For taking back what a plugin registered before failing to start: how
  * many providers there are, and dropping those registered after that. */
 guint mc_vfs_get_n_providers        (void);
@@ -30,7 +42,7 @@ const McVfs *mc_vfs_for_uri (const gchar *uri);
 const McVfs *mc_vfs_gio (void);
 
 /* What the user typed in the path bar, as a location: a path ("/tmp",
- * "~/Documenti") or a URI ("sftp://host/"). Free with g_free(). */
+ * "~/Documenti", "/tmp/a.zip/inside") or a URI ("sftp://host/"). Free with g_free(). */
 gchar *mc_vfs_uri_from_input (const gchar *text);
 
 /* If a provider can open this file like a folder, the location to browse;

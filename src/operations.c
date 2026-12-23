@@ -69,8 +69,11 @@ uri_is_inside (const gchar *uri, const gchar *folder_uri)
 }
 
 static gboolean
-check_destination (const McEntry *src, const gchar *dst_uri, GError **error)
+check_destination (const McEntry *src, const gchar *dst_uri,
+                   gboolean removes_source, GError **error)
 {
+  gchar *inside;
+
   if (g_str_equal (src->uri, dst_uri))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
@@ -83,6 +86,38 @@ check_destination (const McEntry *src, const gchar *dst_uri, GError **error)
                    "The folder “%s” cannot go inside itself",
                    src->name);
       return FALSE;
+    }
+  /* An archive into itself; or the folder that holds it, which would go
+   * away with it. */
+  inside = src->is_dir ? NULL : mc_vfs_enter (src);
+  if (inside != NULL && uri_is_inside (dst_uri, inside))
+    {
+      g_free (inside);
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                   "“%s” cannot go inside itself", src->name);
+      return FALSE;
+    }
+  g_free (inside);
+  if (removes_source && is_folder (src) &&
+      mc_vfs_get_batch (mc_vfs_for_uri (dst_uri)) != NULL)
+    {
+      gchar *at = g_strdup (dst_uri);
+
+      while (at != NULL && !g_str_equal (at, src->uri))
+        {
+          gchar *up = mc_vfs_for_uri (at)->get_parent (at);
+
+          g_free (at);
+          at = up;
+        }
+      if (at != NULL)
+        {
+          g_free (at);
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                       "The archive is in the folder “%s”, which cannot be "
+                       "moved into it", src->name);
+          return FALSE;
+        }
     }
   return TRUE;
 }
@@ -214,12 +249,26 @@ on_copy_progress (goffset current, goffset total, gpointer user_data)
 static void
 keep_date (const McEntry *src, const gchar *dst_uri, McOpContext *ctx)
 {
-  GFile *file;
+  const McVfsBatch *batch = mc_vfs_get_batch (mc_vfs_for_uri (dst_uri));
+  GFile            *file;
 
-  if (src->mtime == 0 || src->is_symlink ||
-      mc_vfs_for_uri (dst_uri) != mc_vfs_gio ())
+  if (src->is_symlink)
+    return;
+  if (batch != NULL && batch->set_details != NULL)
+    batch->set_details (dst_uri, src->mtime, src->mode);
+  if (mc_vfs_for_uri (dst_uri) != mc_vfs_gio ())
     return;
   file = g_file_new_for_uri (dst_uri);
+#ifdef G_OS_UNIX
+  /* A program that comes out of an archive can still be run. */
+  if (mc_vfs_get_batch (mc_vfs_for_uri (src->uri)) != NULL &&
+      (src->mode & 0111) != 0)
+    g_file_set_attribute_uint32 (file, G_FILE_ATTRIBUTE_UNIX_MODE,
+                                 (src->mode & 0755) | 0600,
+                                 G_FILE_QUERY_INFO_NONE, ctx->cancellable,
+                                 NULL);
+#endif
+  if (src->mtime != 0)
   g_file_set_attribute_uint64 (file, G_FILE_ATTRIBUTE_TIME_MODIFIED,
                                src->mtime, G_FILE_QUERY_INFO_NONE,
                                ctx->cancellable, NULL);
@@ -273,6 +322,30 @@ copy_file (const McEntry *src, const gchar *dst_uri, gboolean overwrite,
     return FALSE;
   keep_date (src, dst_uri, ctx);
   return TRUE;
+}
+
+/* A link that cannot be copied as what it leads to, which is a folder, or
+ * nothing. Between local files links stay links, and are not asked. */
+static gboolean
+leads_to_no_file (const McEntry *src, const McVfs *src_vfs,
+                  const McVfs *dst_vfs, McOpContext *ctx)
+{
+  GInputStream *in;
+  GError       *error = NULL;
+  gboolean      nothing;
+
+  if (!src->is_symlink || (src_vfs == mc_vfs_gio () && dst_vfs == src_vfs))
+    return FALSE;
+  in = src_vfs->open_read (src->uri, ctx->cancellable, &error);
+  if (in != NULL)
+    {
+      g_input_stream_close (in, NULL, NULL);
+      g_object_unref (in);
+    }
+  nothing = g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) ||
+            g_error_matches (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY);
+  g_clear_error (&error);
+  return nothing;
 }
 
 /* ---- copy --------------------------------------------------------------- */
@@ -371,6 +444,11 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
         }
     }
 
+  if (leads_to_no_file (src, src_vfs, dst_vfs, ctx))
+    {
+      ctx->files_skipped++;
+      return TRUE;
+    }
   if (!copy_file (src, dst_uri, replaces, ctx, error))
     return FALSE;
   ctx->files_done++;
@@ -407,6 +485,92 @@ delete_entry (const McEntry *entry, McOpContext *ctx, GError **error)
     return FALSE;
   ctx->files_done++;
   return TRUE;
+}
+
+/* ---- all together -------------------------------------------------------- */
+
+void
+mc_op_begin (McOpContext *ctx)
+{
+  if (ctx->depth++ > 0)
+    return;
+  ctx->leaving = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  mc_vfs_batch_begin ();
+}
+
+/* `src` was copied where nothing is written before the end. */
+static void
+leave_later (McOpContext *ctx, const McEntry *src)
+{
+  g_ptr_array_add (ctx->leaving, mc_entry_copy (src));
+}
+
+/* The files that are now safe elsewhere, and the folders they were in, which
+ * come after them. One that was written meanwhile is not what was copied. */
+static gboolean
+leave_now (McOpContext *ctx, GPtrArray *leaving, GError **error)
+{
+  gboolean ok = TRUE;
+  guint    i;
+
+  for (i = 0; i < leaving->len && ok; i++)
+    {
+      const McEntry *src = g_ptr_array_index (leaving, i);
+      const McVfs   *vfs = mc_vfs_for_uri (src->uri);
+      McEntry       *now = is_folder (src) ? NULL
+                                           : vfs->stat (src->uri, NULL, NULL);
+      GError        *local_error = NULL;
+
+      if (now != NULL && (now->size != src->size || now->mtime != src->mtime))
+        g_set_error (&local_error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
+                     "“%s” changed while it was being moved: it was copied, "
+                     "and left where it is", src->name);
+      else
+        vfs->remove (src->uri, NULL, &local_error);
+      mc_entry_free (now);
+      if (is_folder (src) && ctx->files_skipped > 0 &&
+          g_error_matches (local_error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY))
+        g_clear_error (&local_error);
+      if (local_error != NULL)
+        {
+          g_propagate_error (error, local_error);
+          ok = FALSE;
+        }
+    }
+  return ok;
+}
+
+gboolean
+mc_op_end (McOpContext *ctx, gboolean ok, GError **error)
+{
+  GPtrArray *leaving;
+  gboolean   dropped;
+
+  g_return_val_if_fail (ctx->depth > 0, FALSE);
+  if (--ctx->depth > 0)
+    return ok;
+  leaving = g_steal_pointer (&ctx->leaving);
+  dropped = mc_vfs_batch_changed ();
+  if (ok && dropped)
+    report (ctx, "Writing the archive…");
+  if (ok)
+    ok = mc_vfs_batch_end (TRUE, ctx->cancellable, error);
+  else
+    mc_vfs_batch_end (FALSE, NULL, NULL);
+  if (!ok && dropped)
+    ctx->files_done = 0;        /* none of it was, after all */
+  if (ok && leaving->len > 0)
+    {
+      /* They may be in an archive themselves. */
+      mc_vfs_batch_begin ();
+      ok = leave_now (ctx, leaving, error);
+      if (ok)
+        ok = mc_vfs_batch_end (TRUE, NULL, error);
+      else
+        mc_vfs_batch_end (TRUE, NULL, NULL);
+    }
+  g_ptr_array_unref (leaving);
+  return ok;
 }
 
 /* ---- move --------------------------------------------------------------- */
@@ -479,7 +643,9 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
 
       /* The source folder is empty by now, unless something was skipped
        * and stayed behind: then the folder stays with it. */
-      if (!src_vfs->remove (src->uri, ctx->cancellable, &local_error))
+      if (mc_vfs_get_batch (dst_vfs) != NULL)
+        leave_later (ctx, src);
+      else if (!src_vfs->remove (src->uri, ctx->cancellable, &local_error))
         {
           if (ctx->files_skipped > 0 &&
               g_error_matches (local_error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY))
@@ -529,8 +695,16 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
     }
 
   /* The long way: the source goes only once the copy is complete. */
-  if (!copy_file (src, dst_uri, replaces, ctx, error) ||
-      !src_vfs->remove (src->uri, ctx->cancellable, error))
+  if (leads_to_no_file (src, src_vfs, dst_vfs, ctx))
+    {
+      ctx->files_skipped++;
+      return TRUE;
+    }
+  if (!copy_file (src, dst_uri, replaces, ctx, error))
+    return FALSE;
+  if (mc_vfs_get_batch (dst_vfs) != NULL)
+    leave_later (ctx, src);
+  else if (!src_vfs->remove (src->uri, ctx->cancellable, error))
     return FALSE;
   ctx->files_done++;
   return TRUE;
@@ -569,8 +743,13 @@ transfer (const gchar *src_uri, const gchar *dst_dir_uri,
 
   dst_uri = dst_vfs->get_child (dst_dir_uri,
                                 new_name != NULL ? new_name : src->name);
-  ok = check_destination (src, dst_uri, error) &&
-       func (src, dst_uri, ctx, error);
+  ok = check_destination (src, dst_uri, removes_source, error);
+  if (ok)
+    {
+      mc_op_begin (ctx);
+      ok = func (src, dst_uri, ctx, error);
+      ok = mc_op_end (ctx, ok, error);
+    }
 
   g_free (dst_uri);
   mc_entry_free (src);
@@ -656,7 +835,9 @@ mc_op_delete (const gchar *uri, McOpContext *ctx, GError **error)
   entry = vfs->stat (uri, ctx->cancellable, error);
   if (entry == NULL)
     return FALSE;
+  mc_op_begin (ctx);
   ok = delete_entry (entry, ctx, error);
+  ok = mc_op_end (ctx, ok, error);
   mc_entry_free (entry);
   return ok;
 }

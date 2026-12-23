@@ -10,6 +10,7 @@
 #include "bookmarks.h"
 #include "drives.h"
 #include "dirsize.h"
+#include "localcopy.h"
 #include "operations.h"
 #include "panel.h"
 #include "pathhints.h"
@@ -114,6 +115,7 @@ typedef struct {
 
   GtkWidget  *toolbar;
   GQueue      undos;          /* Undo*, the last one first */
+  GPtrArray  *copies;         /* McEntry*, opened from an archive */
   GHashTable *why_not;        /* action name → why it is off now */
 } McWindow;
 
@@ -502,15 +504,36 @@ ask_choice (McWindow *w, const gchar *question, const gchar *detail, ...)
   return response;
 }
 
+/* Is it one of those taken out of an archive to be opened? */
+static gboolean
+is_a_copy (McWindow *w, const McEntry *entry)
+{
+  guint i;
+
+  for (i = 0; i < w->copies->len; i++)
+    if (g_str_equal (((McEntry *) g_ptr_array_index (w->copies, i))->uri,
+                     entry->uri))
+      return TRUE;
+  return FALSE;
+}
+
 /* ---- jobs: copy, move and delete in a worker thread ---------------------- */
 
 typedef enum {
-  JOB_COPY, JOB_MOVE, JOB_DELETE, JOB_TRASH, JOB_EMPTY_TRASH, JOB_SYNC
+  JOB_COPY, JOB_MOVE, JOB_DELETE, JOB_TRASH, JOB_EMPTY_TRASH, JOB_SYNC,
+  JOB_FETCH
 } JobKind;
+
+/* What to do with a file that had to be copied to this disk first. */
+typedef void (*WithFile) (McWindow *w, const McEntry *entry, gpointer data);
 
 typedef struct {
   McWindow   *w;
   JobKind     kind;
+  McEntry    *copy;           /* JOB_FETCH: what it made, and for whom */
+  WithFile    then;
+  gpointer    then_data;
+  GDestroyNotify then_free;
   GPtrArray  *items;          /* McEntry*, what to work on */
   GPtrArray  *copies;         /* McSyncCopy*, one for each: the comparison's */
   gchar      *dst_dir;        /* copy and move: the folder to put them in */
@@ -545,6 +568,8 @@ job_title (JobKind kind)
       return "Copying";
     case JOB_MOVE:
       return "Moving";
+    case JOB_FETCH:
+      return "Taking out of the archive";
     case JOB_TRASH:
       return "Moving to the wastebasket";
     case JOB_EMPTY_TRASH:
@@ -595,6 +620,7 @@ job_thread (gpointer user_data)
       job->bytes_total = total;
       g_mutex_unlock (&job->lock);
     }
+  mc_op_begin (&job->context);
   for (i = 0; i < job->items->len && job->error == NULL; i++)
     {
       job->stopped_at = i;
@@ -620,10 +646,16 @@ job_thread (gpointer user_data)
           mc_sync_copy_run (g_ptr_array_index (job->copies, i), &job->context,
                             &job->error);
           break;
+        case JOB_FETCH:
+          job->copy = mc_local_copy_make (item, job->context.cancellable,
+                                          &job->error);
+          break;
         case JOB_EMPTY_TRASH:
           break;
         }
     }
+  mc_op_end (&job->context, job->error == NULL,
+             job->error == NULL ? &job->error : NULL);
 
   g_mutex_lock (&job->lock);
   job->finished = TRUE;
@@ -635,6 +667,8 @@ static void
 job_free (Job *job)
 {
   g_ptr_array_unref (job->items);
+  if (job->then_free != NULL)
+    job->then_free (job->then_data);
   g_clear_pointer (&job->copies, g_ptr_array_unref);
   g_object_unref (job->context.cancellable);
   g_clear_error (&job->error);
@@ -651,6 +685,13 @@ static void log_job_result_general (Job *job);
 static void
 log_job_result (Job *job)
 {
+  if (job->kind == JOB_FETCH)
+    {
+      if (job->error != NULL)
+        log_activity (job->w, "Error — Not taken out of the archive: %s",
+                      job->error->message);
+      return;
+    }
   if (job->kind == JOB_EMPTY_TRASH)
     {
       if (job->error != NULL)
@@ -856,6 +897,11 @@ job_finish (Job *job)
   else if (job->error != NULL &&
       !g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     show_error_dialog (w, "The operation stopped", job->error->message);
+  if (job->copy != NULL)
+    {
+      g_ptr_array_add (w->copies, job->copy);
+      job->then (w, job->copy, job->then_data);
+    }
   job_free (job);
 }
 
@@ -1005,6 +1051,140 @@ job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
   job->new_name = g_strdup (new_name);
   job->context.overwrite = overwrite;
   job_begin (job);
+}
+
+/* TRUE if `entry` is in an archive: a copy of it is made on this disk, and
+ * given to `then`. Otherwise nothing is done, not even with `data`. */
+static gboolean
+fetch_first (McWindow *w, const McEntry *entry, WithFile then, gpointer data,
+             GDestroyNotify free_data)
+{
+  GPtrArray *items;
+  Job       *job;
+
+  if (!mc_local_copy_needed (entry) || w->busy)
+    return FALSE;
+  items = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  g_ptr_array_add (items, mc_entry_copy (entry));
+  job = job_new (w, JOB_FETCH, items);
+  job->then = then;
+  job->then_data = data;
+  job->then_free = free_data;
+  job_begin (job);
+  return TRUE;
+}
+
+/* A small change, made at once; but in an archive, which is written again
+ * whole, from a thread, with the window alive. */
+typedef struct {
+  void     (*work) (gpointer data);
+  gpointer   data;
+  GMainLoop *loop;
+  GtkWidget *dialog;
+  GtkWidget *bar;
+  guint      ticks;
+} Waiting;
+
+static gboolean
+waiting_over (gpointer user_data)
+{
+  g_main_loop_quit (((Waiting *) user_data)->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer
+waiting_thread (gpointer user_data)
+{
+  Waiting *waiting = user_data;
+
+  waiting->work (waiting->data);
+  g_idle_add (waiting_over, waiting);
+  return NULL;
+}
+
+static gboolean
+waiting_tick (gpointer user_data)
+{
+  Waiting *waiting = user_data;
+
+  gtk_progress_bar_pulse (GTK_PROGRESS_BAR (waiting->bar));
+  if (++waiting->ticks == 4)
+    gtk_widget_show (waiting->dialog);
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+do_change (McWindow *w, const gchar *uri, void (*work) (gpointer data),
+           gpointer data)
+{
+  Waiting   waiting = { work, data };
+  GtkWidget *content, *label;
+  GThread   *thread;
+  guint      timer;
+
+  if (mc_vfs_get_batch (mc_vfs_for_uri (uri)) == NULL)
+    {
+      work (data);
+      return;
+    }
+  w->busy = TRUE;
+  update_commands (w);
+  waiting.loop = g_main_loop_new (NULL, FALSE);
+  waiting.dialog = gtk_dialog_new ();
+  gtk_window_set_title (GTK_WINDOW (waiting.dialog), "Archive");
+  gtk_window_set_transient_for (GTK_WINDOW (waiting.dialog),
+                                GTK_WINDOW (w->window));
+  gtk_window_set_modal (GTK_WINDOW (waiting.dialog), TRUE);
+  g_signal_connect (waiting.dialog, "delete-event", G_CALLBACK (gtk_true),
+                    NULL);
+  content = gtk_dialog_get_content_area (GTK_DIALOG (waiting.dialog));
+  g_object_set (content, "margin", 12, "spacing", 8, NULL);
+  label = gtk_label_new ("Writing the archive…");
+  waiting.bar = gtk_progress_bar_new ();
+  gtk_widget_set_size_request (waiting.bar, 420, -1);
+  gtk_box_pack_start (GTK_BOX (content), label, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (content), waiting.bar, FALSE, FALSE, 0);
+  gtk_widget_show_all (content);
+  timer = g_timeout_add (100, waiting_tick, &waiting);
+  thread = g_thread_new ("mc-change", waiting_thread, &waiting);
+  g_main_loop_run (waiting.loop);
+  g_thread_join (thread);
+  g_source_remove (timer);
+  gtk_widget_destroy (waiting.dialog);
+  g_main_loop_unref (waiting.loop);
+  w->busy = FALSE;
+  update_commands (w);
+}
+
+typedef struct {
+  enum { NEW_FOLDER, NEW_FILE, RENAME_ONE, RENAME_MANY } what;
+  const gchar *uri;             /* of the folder; for RENAME_ONE, of the item */
+  const gchar *name;
+  GPtrArray   *steps;
+  gboolean     ok;
+  GError      *error;
+} Change;
+
+static void
+make_change (gpointer data)
+{
+  Change *c = data;
+
+  switch (c->what)
+    {
+    case NEW_FOLDER:
+      c->ok = mc_op_make_directory (c->uri, c->name, &c->error);
+      break;
+    case NEW_FILE:
+      c->ok = mc_op_create_file (c->uri, c->name, &c->error);
+      break;
+    case RENAME_ONE:
+      c->ok = mc_op_rename (c->uri, c->name, &c->error);
+      break;
+    case RENAME_MANY:
+      c->ok = mc_rename_apply (c->uri, c->steps, &c->error);
+      break;
+    }
 }
 
 /* ---- copy and move ------------------------------------------------------ */
@@ -1376,7 +1556,10 @@ on_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       g_ptr_array_unref (items);
       return;
     }
-  if (mc_op_in_trash (mc_panel_get_location (active_panel (w))))
+  /* An archive has no wastebasket. */
+  if (mc_op_in_trash (mc_panel_get_location (active_panel (w))) ||
+      mc_vfs_for_uri (((const McEntry *) g_ptr_array_index (items, 0))->uri)
+          != mc_vfs_gio ())
     delete_for_good (w, items);
   else
     move_to_wastebasket (w, items);
@@ -1489,8 +1672,12 @@ undo_renames (McWindow *w, Undo *undo)
   GError *error = NULL;
   guint   changes, problems;
 
+  Change  change = { RENAME_MANY, undo->folder, NULL, undo->renames };
+
   mc_rename_count (undo->renames, &changes, &problems);
-  if (mc_rename_apply (undo->folder, undo->renames, &error))
+  do_change (w, undo->folder, make_change, &change);
+  error = change.error;
+  if (change.ok)
     log_activity (w, "Took back the names of %u %s", changes,
                   changes == 1 ? "item" : "items");
   reload_both (w);
@@ -1658,7 +1845,10 @@ on_multi_rename (GSimpleAction *action, GVariant *parameter,
       GPtrArray *back;
       gchar     *shown = mc_vfs_for_uri (folder)->display_name (folder);
 
-      mc_rename_apply (folder, steps, &error);
+      Change     change = { RENAME_MANY, folder, NULL, steps };
+
+      do_change (w, folder, make_change, &change);
+      error = change.error;
       back = mc_rename_reverse (steps);
       mc_rename_count (back, &changes, &problems);
       if (changes > 0)
@@ -1783,23 +1973,29 @@ on_find (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 static void
 create_item (McWindow *w, gboolean folder)
 {
-  const gchar *location = mc_panel_get_location (active_panel (w));
-  GError      *error = NULL;
-  gchar       *name;
-  gboolean     ok;
+  gchar *location = g_strdup (mc_panel_get_location (active_panel (w)));
+  gchar *name;
+  Change change = { folder ? NEW_FOLDER : NEW_FILE };
 
   if (w->busy || location == NULL)
-    return;
+    {
+      g_free (location);
+      return;
+    }
   name = ask_text (w, folder ? "New Folder" : "New File",
                    folder ? "Name of the new folder:"
                           : "Name of the new file:",
                    NULL, "C_reate");
   if (name == NULL)
-    return;
+    {
+      g_free (location);
+      return;
+    }
 
-  ok = folder ? mc_op_make_directory (location, name, &error)
-              : mc_op_create_file (location, name, &error);
-  if (ok)
+  change.uri = location;
+  change.name = name;
+  do_change (w, location, make_change, &change);
+  if (change.ok)
     {
       gchar *shown = mc_vfs_for_uri (location)->display_name (location);
 
@@ -1813,10 +2009,11 @@ create_item (McWindow *w, gboolean folder)
     {
       show_error (w, folder ? "Cannot create the folder"
                             : "Cannot create the file",
-                  error->message);
-      g_error_free (error);
+                  change.error->message);
+      g_error_free (change.error);
     }
   g_free (name);
+  g_free (location);
 }
 
 static void
@@ -1838,7 +2035,6 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   McWindow      *w = user_data;
   GPtrArray     *items;
   const McEntry *item;
-  GError        *error = NULL;
   gchar         *old_name, *new_name;
 
   if (w->busy)
@@ -1857,7 +2053,10 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   new_name = ask_text (w, "Rename", "New name:", old_name, "_Rename");
   if (new_name != NULL && !g_str_equal (new_name, old_name))
     {
-      if (mc_op_rename (item->uri, new_name, &error))
+      Change change = { RENAME_ONE, item->uri, new_name };
+
+      do_change (w, item->uri, make_change, &change);
+      if (change.ok)
         {
           gchar *shown = mc_vfs_for_uri (item->uri)->display_name (item->uri);
 
@@ -1868,8 +2067,8 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
         }
       else
         {
-          show_error (w, "Cannot rename", error->message);
-          g_error_free (error);
+          show_error (w, "Cannot rename", change.error->message);
+          g_error_free (change.error);
         }
     }
   g_free (new_name);
@@ -1993,14 +2192,40 @@ content_type_of (const McEntry *entry)
 }
 
 static void
+say_it_is_a_copy (McWindow *w, const McEntry *entry)
+{
+  gchar *name = g_filename_display_name (entry->name);
+
+  notify (w, GTK_MESSAGE_INFO, "A copy of “%s” is open, only to be read: to "
+          "change it, copy it out of the archive", name);
+  g_free (name);
+}
+
+static void
+open_with_default (McWindow *w, const McEntry *entry);
+
+static void
+open_the_copy (McWindow *w, const McEntry *entry, gpointer data)
+{
+  open_with_default (w, entry);
+}
+
+static void
 open_with_default (McWindow *w, const McEntry *entry)
 {
-  gchar       *type = content_type_of (entry);
-  GAppInfo    *app = g_app_info_get_default_for_type (type, FALSE);
+  gchar       *type;
+  GAppInfo    *app;
   gchar       *name = g_filename_display_name (entry->name);
   GError      *error = NULL;
   gboolean     ok;
 
+  if (fetch_first (w, entry, open_the_copy, NULL, NULL))
+    {
+      g_free (name);
+      return;
+    }
+  type = content_type_of (entry);
+  app = g_app_info_get_default_for_type (type, FALSE);
   if (app == NULL)
     {
       gchar *description = g_content_type_get_description (type);
@@ -2016,7 +2241,9 @@ open_with_default (McWindow *w, const McEntry *entry)
   ok = launch_hooks.open_with != NULL
            ? launch_hooks.open_with (app, entry->uri, &error)
            : real_open_with (app, entry->uri, &error);
-  if (ok)
+  if (ok && is_a_copy (w, entry))
+    say_it_is_a_copy (w, entry);
+  else if (ok)
     notify (w, GTK_MESSAGE_INFO, "Opening “%s” with %s", name,
             g_app_info_get_display_name (app));
   else
@@ -2029,17 +2256,34 @@ open_with_default (McWindow *w, const McEntry *entry)
   g_free (name);
 }
 
+static void open_entry_with (McWindow *w, const McEntry *entry, GAppInfo *app);
+
+static void
+open_the_copy_with (McWindow *w, const McEntry *entry, gpointer app)
+{
+  open_entry_with (w, entry, app);
+}
+
 /* Launches `app` on the file at the cursor, and says so. */
 static void
 open_entry_with (McWindow *w, const McEntry *entry, GAppInfo *app)
 {
-  gchar   *name = g_filename_display_name (entry->name);
+  gchar   *name;
   GError  *error = NULL;
-  gboolean ok = launch_hooks.open_with != NULL
+  gboolean ok;
+
+  g_object_ref (app);
+  if (fetch_first (w, entry, open_the_copy_with, app, g_object_unref))
+    return;
+  g_object_unref (app);
+  name = g_filename_display_name (entry->name);
+  ok = launch_hooks.open_with != NULL
                     ? launch_hooks.open_with (app, entry->uri, &error)
                     : real_open_with (app, entry->uri, &error);
 
-  if (ok)
+  if (ok && is_a_copy (w, entry))
+    say_it_is_a_copy (w, entry);
+  else if (ok)
     notify (w, GTK_MESSAGE_INFO, "Opening “%s” with %s", name,
             g_app_info_get_display_name (app));
   else
@@ -2094,16 +2338,18 @@ on_open_with_other (GSimpleAction *action, GVariant *parameter,
 {
   McWindow      *w = user_data;
   const McEntry *entry = mc_panel_get_cursor_entry (active_panel (w));
-  GFile         *file;
+  McEntry       *copy;
+  gchar         *type;
   GtkWidget     *dialog;
 
   if (entry == NULL)
     return;
-  file = g_file_new_for_uri (entry->uri);
-  dialog = gtk_app_chooser_dialog_new (GTK_WINDOW (w->window),
+  copy = mc_entry_copy (entry);
+  type = content_type_of (entry);
+  dialog = gtk_app_chooser_dialog_new_for_content_type (GTK_WINDOW (w->window),
                                        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-                                       file);
-  g_object_unref (file);
+                                       type);
+  g_free (type);
   gtk_widget_set_name (dialog, "open-with-dialog");
   if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
     {
@@ -2111,11 +2357,12 @@ on_open_with_other (GSimpleAction *action, GVariant *parameter,
 
       if (app != NULL)
         {
-          open_entry_with (w, entry, app);
+          open_entry_with (w, copy, app);
           g_object_unref (app);
         }
     }
   gtk_widget_destroy (dialog);
+  mc_entry_free (copy);
 }
 
 /* F3, Open: a folder (or an archive a plugin reads) is entered, ".." goes
@@ -2144,6 +2391,8 @@ on_view (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   mc_entry_free (entry);
 }
 
+static void edit_entry (McWindow *w, const McEntry *at, gpointer data);
+
 /* F4: the editor of the settings, which is given the path of a local file
  * and the location of any other. Without that program, the default one. */
 static void
@@ -2151,16 +2400,19 @@ on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   McWindow      *w = user_data;
   const McEntry *at = mc_panel_get_cursor_entry (active_panel (w));
-  McEntry       *entry;
-  const gchar   *editor = settings_get ()->editor;
-  gchar         *program;
 
   if (at == NULL || at->is_dir)
-    {
-      notify (w, GTK_MESSAGE_WARNING, "%s", why_not_edit (w));
-      return;
-    }
-  entry = mc_entry_copy (at);
+    notify (w, GTK_MESSAGE_WARNING, "%s", why_not_edit (w));
+  else if (!fetch_first (w, at, edit_entry, NULL, NULL))
+    edit_entry (w, at, NULL);
+}
+
+static void
+edit_entry (McWindow *w, const McEntry *at, gpointer data)
+{
+  McEntry     *entry = mc_entry_copy (at);
+  const gchar *editor = settings_get ()->editor;
+  gchar       *program;
 
   program = editor != NULL ? g_find_program_in_path (editor) : NULL;
   if (program == NULL)
@@ -2177,7 +2429,9 @@ on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
                         ? launch_hooks.spawn (argv, NULL, &error)
                         : real_spawn (argv, NULL, &error);
 
-      if (ok)
+      if (ok && is_a_copy (w, entry))
+        say_it_is_a_copy (w, entry);
+      else if (ok)
         notify (w, GTK_MESSAGE_INFO, "Editing “%s” with %s", name, editor);
       else
         {
@@ -3649,6 +3903,7 @@ mc_window_free (gpointer data)
   if (w->notice_timer != 0)
     g_source_remove (w->notice_timer);
   g_queue_clear_full (&w->undos, undo_free);
+  g_ptr_array_unref (w->copies);
   g_hash_table_unref (w->why_not);
   g_free (w);
 }
@@ -4625,6 +4880,7 @@ mc_window_new (GtkApplication *app)
   gchar           *path;
   gint             i;
 
+  w->copies = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_local_copy_drop);
   w->window = gtk_application_window_new (app);
   g_object_set_data_full (G_OBJECT (w->window), WINDOW_DATA_KEY, w,
                           mc_window_free);

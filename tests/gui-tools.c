@@ -755,6 +755,153 @@ test_terminal (void)
   g_free (path);
 }
 
+/* ---- inside an archive -------------------------------------------------------------- */
+
+static gchar *opened;
+
+static gboolean
+record_the_file (GAppInfo *program, const gchar *uri, GError **error)
+{
+  g_free (opened);
+  opened = g_filename_from_uri (uri, NULL, NULL);
+  return TRUE;
+}
+
+/* Answers the next dialog: with `text` in its field, or as it is. */
+static gboolean
+answer (gpointer text)
+{
+  GList *all = gtk_window_list_toplevels (), *l;
+  gboolean done = FALSE;
+
+  for (l = all; l != NULL && !done; l = l->next)
+    if (GTK_IS_DIALOG (l->data) && gtk_widget_get_mapped (l->data))
+      {
+        GtkWidget *field = find_child (l->data, GTK_TYPE_ENTRY, NULL);
+
+        if (field != NULL && text != NULL)
+          gtk_entry_set_text (GTK_ENTRY (field), text);
+        gtk_dialog_response (l->data, field != NULL ? GTK_RESPONSE_OK
+                                                    : GTK_RESPONSE_YES);
+        done = TRUE;
+      }
+  g_list_free (all);
+  return done ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+}
+
+static gboolean
+text_is_shown (GtkWidget *widget, const gchar *text)
+{
+  GtkWidget     *view = find_child (widget, GTK_TYPE_TEXT_VIEW, NULL);
+  GtkTextIter    start, end;
+  GtkTextBuffer *buffer;
+  gchar         *shown;
+  gboolean       same;
+
+  if (view == NULL)
+    return FALSE;
+  buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  shown = gtk_text_buffer_get_text (buffer, &start, &end, FALSE);
+  same = g_str_equal (shown, text);
+  g_free (shown);
+  return same;
+}
+
+static void
+test_archive (void)
+{
+  static const guchar         empty[22] = { 'P', 'K', 5, 6 };
+  static const McLaunchHooks  recorders = { record_the_file, record_spawn };
+  gchar                      *path = path_of ("zip/box.zip"), *content = NULL;
+  gchar                      *here;
+  GList                      *plugins = NULL;
+  guint                       i;
+  const GPtrArray            *all = mc_plugins_get_all ();
+
+  for (i = 0; i < all->len; i++)
+    if (g_str_equal (((McPlugin *) g_ptr_array_index (all, i))->name,
+                     "archives"))
+      plugins = g_list_prepend (plugins, NULL);
+  if (plugins == NULL)
+    {
+      g_print ("no plugin for the archives: not tried\n");
+      g_free (path);
+      return;
+    }
+  g_list_free (plugins);
+  write_file ("zip/a folder/x", "");
+  write_file ("zip/letter.txt", "dear all");
+  g_assert_true (g_file_set_contents (path, (const gchar *) empty,
+                                      sizeof empty, NULL));
+  mc_window_set_launch_hooks (&recorders);
+  show (0, "zip");
+  show (1, "zip");
+  mc_panel_grab_focus (panel (1));
+  mc_panel_select_name (panel (1), "box.zip");
+  win_action ("view");
+  WAIT_FOR (g_str_has_prefix (mc_panel_get_location (panel (1)),
+                              "mcarchive://"));
+
+  /* a folder in there, a file into it */
+  g_timeout_add (50, answer, (gpointer) "papers");
+  win_action ("make-directory");
+  WAIT_FOR (cursor_is_on (1, "papers"));
+  win_action ("view");
+  WAIT_FOR (g_str_has_suffix (mc_panel_get_location (panel (1)), "/papers"));
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "letter.txt");
+  g_timeout_add (50, answer, NULL);
+  win_action ("copy");
+  WAIT_FOR (!mc_window_is_busy (window ()));
+  mc_panel_grab_focus (panel (1));
+  mc_panel_select_name (panel (1), "letter.txt");
+  CHECK (cursor_is_on (1, "letter.txt"));
+  take_picture (window (), "tools-archive.png");
+
+  /* opened: a copy, only to be read */
+  win_action ("view");
+  WAIT_FOR (opened != NULL);
+  CHECK (opened != NULL &&
+         g_file_get_contents (opened, &content, NULL, NULL));
+  CHECK (g_strcmp0 (content, "dear all") == 0);
+  CHECK (mc_window_get_notice (window ()) != NULL &&
+         strstr (mc_window_get_notice (window ()), "only to be read") != NULL);
+  g_free (content);
+#ifdef G_OS_UNIX
+  {
+    GStatBuf s;
+
+    CHECK (g_stat (opened, &s) == 0 && (s.st_mode & 0222) == 0);
+  }
+#endif
+
+  /* and seen in the preview */
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preview", NULL);
+  WAIT_FOR (text_is_shown (window (), "dear all"));
+  take_picture (window (), "tools-archive-preview.png");
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preview", NULL);
+
+  /* deleted, after asking once */
+  g_timeout_add (50, answer, NULL);
+  win_action ("delete");
+  WAIT_FOR (!mc_window_is_busy (window ()));
+  mc_panel_select_name (panel (1), "letter.txt");
+  CHECK (!cursor_is_on (1, "letter.txt"));
+  /* up, and out of it, on the archive */
+  mc_panel_go_up (panel (1));
+  WAIT_FOR (cursor_is_on (1, "papers"));
+  mc_panel_go_up (panel (1));
+  WAIT_FOR (shows (1, "zip"));
+  here = g_strdup (mc_panel_get_cursor_entry (panel (1)) != NULL
+      ? mc_panel_get_cursor_entry (panel (1))->name : "");
+  CHECK (g_str_equal (here, "box.zip"));
+  g_free (here);
+  g_clear_pointer (&opened, g_free);
+  mc_window_set_launch_hooks (NULL);
+  g_free (path);
+}
+
 /* The settings of main(): three tabs on the right, the second in front. */
 static void
 test_last_time (void)
@@ -796,7 +943,7 @@ run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
     test_last_time, test_find, test_filter, test_multi_rename, test_compare,
-    test_tabs, test_git, test_terminal,
+    test_tabs, test_git, test_archive, test_terminal,
   };
   guint i;
 

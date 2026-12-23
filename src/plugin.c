@@ -40,6 +40,12 @@ host_register_vfs (const McVfs *vfs)
 }
 
 static void
+host_register_vfs_batch (const McVfs *vfs, const McVfsBatch *batch)
+{
+  mc_vfs_register_batch (vfs, batch);
+}
+
+static void
 register_action (GPtrArray *list, const McAction *action)
 {
   g_return_if_fail (action != NULL && action->id != NULL &&
@@ -147,6 +153,7 @@ static const McHostApi host_api = {
   host_open_location,
   host_leave_location,
   host_register_decorator,
+  host_register_vfs_batch,
 };
 
 /* ---- loading ------------------------------------------------------------ */

@@ -6,7 +6,7 @@ written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
 
-This is version 0.14.0: the two panels, the file operations and the plugin
+This is version 0.17.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -270,6 +270,17 @@ deleted, renamed or compressed, and what failed.
   of the status line the branch with how far it is from the remote's. git is
   only asked, in the background: nothing is written and no program named by
   the repository is run
+- Archives are folders (the `archives` plugin, built where libarchive is
+  installed; on Windows too): Enter goes in, F5 and F6 take out and put in,
+  F7, F2, F8 and Rename Many work in there, and `/home/me/a.zip/folder` can
+  be typed as a path. zip, tar (plain, gz, bz2, xz, zst) and 7z can be
+  changed; rar, iso, cpio, jar and any archive that could not be written
+  again exactly as it was (with a password, with files that share their
+  contents, with names that lead out of it) are only read, and say why.
+  A change writes a new archive that takes the place of the old one at the
+  end: stopped or failed, the old one is untouched, and what F6 was moving
+  in is still where it was. A file opened from in there (Enter, F3, F4) is a
+  copy that can only be read
 - *Compress…* in the context menu (the `compress` plugin, built where
   libarchive is installed): the selection into a zip or a tar.gz next to
   it, in the background with a progress bar and Cancel. The name is
@@ -374,7 +385,7 @@ sudo meson install -C build        # default prefix: /usr/local
 The `Makefile` wraps the same commands: `make build`, `make run`,
 `make test`, `make install`, `make clean` (`make help` lists them).
 
-At run time, network locations and archives need GVfs and its backends
+At run time, network locations need GVfs and its backends
 (`gvfs-backends` on Debian and Ubuntu, `gvfs-smb`, `gvfs-mtp`... elsewhere).
 Without them, SSH Places can still open SSH folders when `sshfs` is installed.
 Other network protocols still need their GVfs backends.
@@ -470,6 +481,9 @@ model, but not installed: the checksums are in *Properties*.
   for the status line. Its `read` runs in a worker thread each time a folder
   of a local disk is shown or read again;
   [`plugins/git-status/`](plugins/git-status/git-status.c) is one.
+- A `McVfsBatch` (API 5), beside a `McVfs` where every change costs much: the
+  changes of a whole operation are kept aside and written together, or not at
+  all. [`plugins/archives/`](plugins/archives/archives.c) has both.
 - A `McVfs`: a provider of locations named by URI. It lists a folder, opens
   files for reading and, if it can, for writing. A provider without
   `open_write` is read-only, and the program refuses to write to it. With
@@ -509,7 +523,7 @@ model, but not installed: the checksums are in *Properties*.
 meson test -C build        # or: make test
 ```
 
-Seven groups, none of which needs a display (Compress needs libarchive):
+None of these needs a display (Compress and the archives need libarchive):
 
 - `test-operations`: copy, move and delete on a small known tree, including
   merges, links, a provider without short cuts and a read-only one, and the
@@ -523,6 +537,10 @@ Seven groups, none of which needs a display (Compress needs libarchive):
 - `test-settings`: the preferences, including the activity-log default and
   saved toggle
 - `test-bookmarks`: bookmark storage and ordering
+- `test-archive-store`, `test-archives`: archives of each kind changed and read
+  back, alone and through the operations of the program: what is refused, what
+  is left when it fails, and that nothing leaves its place too early
+- `test-git-status`: the signs, against real repositories
 - `test-compress`: archive contents and failure cleanup
 - `ssh-places`: saved connections, validation, URI encoding, backend choice,
   sshfs arguments, askpass fallback, failure cleanup and cancellation using
@@ -615,11 +633,12 @@ plugins.
   location the window waits for that listing. Reading again (coming back to
   the window, a change seen by the panel) and copy, move and delete run in
   worker threads.
-- **No plugins for protocols or archives yet.** Network and archives come
-  from GVfs, which is not installed everywhere, and archives are read-only:
-  there is no creating a zip. The provider interface is there and tested
-  with two test providers, but a plugin over libarchive or libssh2 is still
-  to be written.
+- **No plugins for network protocols yet**: they come from GVfs, which is not
+  installed everywhere.
+- In an archive: links to folders, and links to nothing, are left out of a
+  copy, and counted as skipped; an archive inside another is opened as a
+  file; no passwords; files cannot be dragged from there to other programs.
+  Changing one file writes the whole archive again, and needs the room for it
 - A copy that replaces a file writes the new one next to it and swaps them
   at the end, so a copy that fails half way leaves the old file whole. That
   needs a provider that can move files: one that cannot is written to
@@ -632,8 +651,8 @@ plugins.
   bytes to count.
 - Undo (Ctrl+Z) is for the wastebasket and for many files renamed at once:
   not for copies, moves and the renaming of one.
-- Copies into a plugin's location, or to a server that does not take them, do
-  not keep the dates: Compare Folders then sees them as newer, unless by
+- Copies to a server that does not take dates do
+  not keep them: Compare Folders then sees them as newer, unless by
   content.
 - Not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).

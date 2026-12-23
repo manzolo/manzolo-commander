@@ -284,8 +284,8 @@ rename_in (const gchar *folder_uri, const gchar *from, const gchar *to,
   return ok;
 }
 
-gboolean
-mc_rename_apply (const gchar *folder_uri, GPtrArray *steps, GError **error)
+static gboolean
+rename_all (const gchar *folder_uri, GPtrArray *steps, GError **error)
 {
   GHashTable *wanted = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
                                               NULL);
@@ -356,6 +356,24 @@ mc_rename_apply (const gchar *folder_uri, GPtrArray *steps, GError **error)
     g_free (aside[i]);
   g_free (aside);
   g_hash_table_unref (wanted);
+  return ok;
+}
+
+/* In an archive they are written once, all together. */
+gboolean
+mc_rename_apply (const gchar *folder_uri, GPtrArray *steps, GError **error)
+{
+  gboolean ok;
+  guint    i;
+
+  mc_vfs_batch_begin ();
+  ok = rename_all (folder_uri, steps, error);
+  if (!mc_vfs_batch_end (ok, NULL, ok ? error : NULL))
+    {
+      ok = FALSE;
+      for (i = 0; i < steps->len; i++)
+        ((McRenameStep *) g_ptr_array_index (steps, i))->done = FALSE;
+    }
   return ok;
 }
 

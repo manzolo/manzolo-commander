@@ -107,6 +107,38 @@ if libarchive.found()
   )
 endif
 
+# Archives as folders, to be changed too, where libarchive is there.
+if libarchive.found()
+  archive_store_core = static_library('archive-store',
+    'archives/archive-store.c',
+    dependencies: [gtk, libarchive],
+    pic: true,
+  )
+  archives_plugin = shared_module('archives',
+    'archives/archives.c',
+    include_directories: public_inc,
+    link_with: archive_store_core,
+    dependencies: [gtk, libarchive],
+    name_prefix: '',
+    install: true,
+    install_dir: plugin_dir,
+  )
+  test('archives',
+    executable('test-archives', '..' / 'tests' / 'test-archives.c',
+      dependencies: core_dep,
+    ),
+    env: ['MC_TEST_ARCHIVES_PLUGIN=' + meson.current_build_dir() / 'archives.' + (on_windows ? 'dll' : 'so')],
+    depends: archives_plugin,
+  )
+  test('archive-store',
+    executable('test-archive-store', '..' / 'tests' / 'test-archive-store.c',
+      include_directories: include_directories('archives'),
+      link_with: archive_store_core,
+      dependencies: [gtk, libarchive],
+    ),
+  )
+endif
+
 # Songs and videos with a small player, where GStreamer is there to build
 # against (its GTK sink is looked for when the program runs).
 # (Not on Windows: GStreamer and its plugins would make the folder huge.)
