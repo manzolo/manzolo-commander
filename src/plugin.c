@@ -15,6 +15,7 @@ static GPtrArray *plugins;      /* McPlugin* */
 static GPtrArray *actions;      /* const McAction* */
 static GPtrArray *menu_actions; /* const McAction* */
 static GPtrArray *previewers;   /* const McPreviewer* */
+static GPtrArray *decorators;   /* const McDecorator* */
 static void     (*refresh_func) (void);
 
 static void
@@ -26,6 +27,7 @@ ensure_lists (void)
       actions = g_ptr_array_new ();
       menu_actions = g_ptr_array_new ();
       previewers = g_ptr_array_new ();
+      decorators = g_ptr_array_new ();
     }
 }
 
@@ -98,6 +100,15 @@ host_register_previewer (const McPreviewer *previewer)
 }
 
 static void
+host_register_decorator (const McDecorator *decorator)
+{
+  g_return_if_fail (decorator != NULL && decorator->id != NULL &&
+                    decorator->read != NULL);
+  ensure_lists ();
+  g_ptr_array_add (decorators, (gpointer) decorator);
+}
+
+static void
 host_show_message (GtkWindow *parent, const gchar *title, const gchar *text)
 {
   GtkWidget *dialog = gtk_message_dialog_new (
@@ -135,6 +146,7 @@ static const McHostApi host_api = {
   host_register_menu_action,
   host_open_location,
   host_leave_location,
+  host_register_decorator,
 };
 
 /* ---- loading ------------------------------------------------------------ */
@@ -153,8 +165,9 @@ mc_plugin_load (const gchar *path, GError **error)
   McPluginInitFunc    init = NULL;
   gpointer            symbol = NULL;
   McPlugin           *plugin;
-  static McHostApi     legacy_host;
+  static McHostApi    legacy_host[MC_PLUGIN_API_VERSION + 1];
   guint               i, n_actions, n_previewers, n_providers, n_menu;
+  guint               n_decorators;
 
   ensure_lists ();
 
@@ -182,7 +195,7 @@ mc_plugin_load (const gchar *path, GError **error)
 
   /* Checked before running any of its code: a plugin built against other
    * structs would read ours wrongly. */
-  if (info->api_version != MC_PLUGIN_API_VERSION && info->api_version != 3)
+  if (info->api_version < 3 || info->api_version > MC_PLUGIN_API_VERSION)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                    "%s: made for version %u of the plugin interface, "
@@ -209,11 +222,13 @@ mc_plugin_load (const gchar *path, GError **error)
   n_menu = menu_actions->len;
   n_actions = actions->len;
   n_previewers = previewers->len;
+  n_decorators = decorators->len;
   n_providers = mc_vfs_get_n_providers ();
-  /* API 4 only appends host callbacks: API 3 keeps its exact prefix. */
-  legacy_host = host_api;
-  legacy_host.api_version = 3;
-  if (!init (info->api_version == 3 ? &legacy_host : &host_api))
+  /* Versions 4 and 5 only append host callbacks: a plugin made for one
+   * before finds the part it knows, exactly as it was. */
+  legacy_host[info->api_version] = host_api;
+  legacy_host[info->api_version].api_version = info->api_version;
+  if (!init (&legacy_host[info->api_version]))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
                    "%s: the plugin “%s” did not start", path, info->name);
@@ -223,6 +238,7 @@ mc_plugin_load (const gchar *path, GError **error)
       g_ptr_array_set_size (menu_actions, n_menu);
       g_ptr_array_set_size (actions, n_actions);
       g_ptr_array_set_size (previewers, n_previewers);
+      g_ptr_array_set_size (decorators, n_decorators);
       mc_vfs_forget_providers_after (n_providers);
       g_module_make_resident (module);
       return FALSE;
@@ -354,6 +370,13 @@ mc_plugins_get_menu_actions (void)
 {
   ensure_lists ();
   return menu_actions;
+}
+
+const GPtrArray *
+mc_plugins_get_decorators (void)
+{
+  ensure_lists ();
+  return decorators;
 }
 
 void

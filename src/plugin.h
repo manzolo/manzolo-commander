@@ -37,6 +37,9 @@ const GPtrArray *mc_plugins_get_menu_actions (void);
 
 const McAction *mc_plugins_find_action (const gchar *id);
 
+/* The decorators (const McDecorator*). */
+const GPtrArray *mc_plugins_get_decorators (void);
+
 /* What the "refresh_panels" function given to plugins calls. */
 void mc_plugins_set_refresh_func (void (*func) (void));
 

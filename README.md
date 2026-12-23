@@ -264,6 +264,12 @@ deleted, renamed or compressed, and what failed.
   or iso goes inside (read-only)
 - F4 opens the file in an editor, [manzolo-notepad](https://github.com/manzolo/manzolo-notepad) by
   default
+- In a git repository (the `git-status` plugin, not on Windows): a sign beside
+  what changed (`M` modified, `?` new, `!` in conflict, green what is ready
+  to be committed, a folder the most serious of those inside), and at the end
+  of the status line the branch with how far it is from the remote's. git is
+  only asked, in the background: nothing is written and no program named by
+  the repository is run
 - *Compress…* in the context menu (the `compress` plugin, built where
   libarchive is installed): the selection into a zip or a tar.gz next to
   it, in the background with a progress bar and Cancel. The name is
@@ -460,6 +466,10 @@ model, but not installed: the checksums are in *Properties*.
   `leave_location(window, uri)` moves both panels out before unmounting and
   refuses while a file operation is running. These callbacks run on the main
   thread. The SSH Places plugin uses them without adding another VFS provider.
+- A `McDecorator` (API 5): signs beside the files of a folder and a few words
+  for the status line. Its `read` runs in a worker thread each time a folder
+  of a local disk is shown or read again;
+  [`plugins/git-status/`](plugins/git-status/git-status.c) is one.
 - A `McVfs`: a provider of locations named by URI. It lists a folder, opens
   files for reading and, if it can, for writing. A provider without
   `open_write` is read-only, and the program refuses to write to it. With
@@ -478,9 +488,9 @@ model, but not installed: the checksums are in *Properties*.
 
 - What a plugin registers must stay valid until the program ends: use
   static data. A loaded plugin is never unloaded.
-- The current `MC_PLUGIN_API_VERSION` is 4. It only appends three host
-  callbacks, so API 3 binaries still load with their original host layout
-  and version. Other API versions are refused before their code runs.
+- The current `MC_PLUGIN_API_VERSION` is 5. Versions 4 and 5 only append
+  host callbacks, so API 3 and 4 binaries still load, with the version they
+  were made for. Other API versions are refused before their code runs.
   Existing plugins also build unchanged against `include/mc-plugin.h`.
   A second plugin with the same name is refused. API 3's
   `log_activity(parent, message)` callback remains available.
@@ -622,8 +632,9 @@ plugins.
   bytes to count.
 - Undo (Ctrl+Z) is for the wastebasket and for many files renamed at once:
   not for copies, moves and the renaming of one.
-- Copies that go through a plugin's location or between two machines do not
-  keep the dates: Compare Folders then sees them as newer, unless by content.
+- Copies into a plugin's location, or to a server that does not take them, do
+  not keep the dates: Compare Folders then sees them as newer, unless by
+  content.
 - Not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).
 - On Windows: no network places (GVfs is Unix's: a share is reached as

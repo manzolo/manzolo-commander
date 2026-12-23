@@ -7,6 +7,7 @@
 
 #include "app.h"
 #include "panel.h"
+#include "plugin.h"
 #include "searchdialog.h"
 #include "settings.h"
 #include "vfs.h"
@@ -633,6 +634,88 @@ test_tabs (void)
   CHECK (mc_panel_get_n_tabs (p) == 1 && shows (0, "tabs/one"));
 }
 
+/* ---- the signs of git ---------------------------------------------------------------------- */
+
+static void
+git (const gchar *arguments)
+{
+  gchar *repository = path_of ("repo");
+  gchar *line = g_strdup_printf (
+      "git -C \"%s\" -c user.name=x -c user.email=x@example.org "
+      "-c init.defaultBranch=main %s", repository, arguments);
+  gint   status = 1;
+
+  CHECK (g_spawn_command_line_sync (line, NULL, NULL, &status, NULL) &&
+         status == 0);
+  g_free (line);
+  g_free (repository);
+}
+
+static const gchar *
+summary_text (void)
+{
+  GtkWidget *status = find_child (mc_panel_get_widget (panel (0)),
+                                  GTK_TYPE_LABEL, "mc-status");
+  GList     *both = gtk_container_get_children (
+      GTK_CONTAINER (gtk_widget_get_parent (status)));
+  GtkWidget *summary = g_list_last (both)->data;
+
+  g_list_free (both);
+  return gtk_widget_get_visible (summary)
+      ? gtk_label_get_text (GTK_LABEL (summary)) : "";
+}
+
+static gboolean
+signs_are_shown (void)
+{
+  GtkWidget *view = find_child (mc_panel_get_widget (panel (0)),
+                                GTK_TYPE_TREE_VIEW, NULL);
+
+  return gtk_tree_view_column_get_visible (
+      gtk_tree_view_get_column (GTK_TREE_VIEW (view), 1));
+}
+
+static void
+test_git (void)
+{
+  gchar *program = g_find_program_in_path ("git");
+
+  if (program == NULL || mc_plugins_get_decorators ()->len == 0)
+    {
+      g_print ("no git, or no plugin for it: not tried\n");
+      g_free (program);
+      return;
+    }
+  g_free (program);
+  write_file ("repo/kept.txt", "x");
+  write_file ("repo/changed.txt", "x");
+  write_file ("repo/src/main.c", "x");
+  git ("init -q");
+  git ("add .");
+  git ("commit -q -m first");
+  write_file ("repo/changed.txt", "xy");
+  write_file ("repo/src/main.c", "xy");
+  write_file ("repo/ready.txt", "x");
+  git ("add ready.txt");
+  write_file ("repo/new.txt", "x");
+  show (0, "repo");
+  mc_panel_grab_focus (panel (0));
+  WAIT_FOR (g_str_equal (summary_text (), "main · 2 changed · 1 ready · 1 new"));
+  CHECK (signs_are_shown ());
+  mc_panel_select_name (panel (0), "kept.txt");
+  take_picture (window (), "tools-git.png");
+
+  /* A commit changes nothing here, but what git says does. */
+  git ("commit -q -a -m second");
+  mc_panel_refresh_in_background (panel (0));
+  WAIT_FOR (g_str_equal (summary_text (), "main · 1 new"));
+  /* Nothing of it where there is no repository. */
+  show (0, "find");
+  CHECK (g_str_equal (summary_text (), "") && !signs_are_shown ());
+  wait_ms (300);
+  CHECK (g_str_equal (summary_text (), "") && !signs_are_shown ());
+}
+
 /* ---- a terminal, and what was kept from last time ---------------------------------------- */
 
 static gchar *started, *started_in;
@@ -713,7 +796,7 @@ run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
     test_last_time, test_find, test_filter, test_multi_rename, test_compare,
-    test_tabs, test_terminal,
+    test_tabs, test_git, test_terminal,
   };
   guint i;
 
@@ -746,6 +829,7 @@ main (int argc, char **argv)
     g_free (cache);
   }
   write_settings ();
+  g_setenv ("GIT_CONFIG_GLOBAL", "/dev/null", TRUE);
   app = mc_app_new (G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN);
   g_signal_connect_after (app, "startup", G_CALLBACK (on_startup_done), NULL);
   g_application_run (G_APPLICATION (app), 1, argv);

@@ -208,6 +208,24 @@ on_copy_progress (goffset current, goffset total, gpointer user_data)
     block_hook ();
 }
 
+/* The copy has the date of what it was made from: through streams nobody
+ * sets it, and on Windows not even GIO's own copy does. A place that does
+ * not take it (some servers) is no reason to fail. */
+static void
+keep_date (const McEntry *src, const gchar *dst_uri, McOpContext *ctx)
+{
+  GFile *file;
+
+  if (src->mtime == 0 || src->is_symlink ||
+      mc_vfs_for_uri (dst_uri) != mc_vfs_gio ())
+    return;
+  file = g_file_new_for_uri (dst_uri);
+  g_file_set_attribute_uint64 (file, G_FILE_ATTRIBUTE_TIME_MODIFIED,
+                               src->mtime, G_FILE_QUERY_INFO_NONE,
+                               ctx->cancellable, NULL);
+  g_object_unref (file);
+}
+
 /* `overwrite`: a file is at `dst_uri` and the user agreed to replace it.
  * Without it the copy fails if a file is there, which can only be one that
  * appeared after the destination was looked at: never replaced unasked. */
@@ -236,6 +254,10 @@ copy_file (const McEntry *src, const gchar *dst_uri, gboolean overwrite,
       g_object_unref (to);
       if (ok)
         ctx->bytes_done = count.before + src->size;
+#ifdef G_OS_WIN32
+      if (ok)
+        keep_date (src, dst_uri, ctx);
+#endif
       return ok;
     }
   if (src_vfs == dst_vfs && src_vfs->copy_file != NULL)
@@ -246,8 +268,11 @@ copy_file (const McEntry *src, const gchar *dst_uri, gboolean overwrite,
       ctx->bytes_done += src->size;
       return TRUE;
     }
-  return copy_stream (src_vfs, src->uri, dst_vfs, dst_uri, overwrite, ctx,
-                      error);
+  if (!copy_stream (src_vfs, src->uri, dst_vfs, dst_uri, overwrite, ctx,
+                    error))
+    return FALSE;
+  keep_date (src, dst_uri, ctx);
+  return TRUE;
 }
 
 /* ---- copy --------------------------------------------------------------- */

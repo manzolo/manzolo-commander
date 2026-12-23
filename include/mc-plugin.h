@@ -26,7 +26,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused unless its structs are still compatible. */
-#define MC_PLUGIN_API_VERSION 4
+#define MC_PLUGIN_API_VERSION 5
 
 /* ---- entries ------------------------------------------------------------ */
 
@@ -160,6 +160,41 @@ typedef struct {
   gpointer user_data;
 } McPreviewer;
 
+/* ---- signs beside the files (API 5) -------------------------------------- */
+
+/* What a sign means, from the least to the most serious: it gives the
+ * colour. */
+typedef enum {
+  MC_MARK_NEW,
+  MC_MARK_READY,
+  MC_MARK_CHANGED,
+  MC_MARK_WARNING
+} McMarkKind;
+
+typedef struct {
+  McMarkKind kind;
+  gchar      text[8];           /* a letter, or two: UTF-8 */
+} McMark;
+
+/* What a decorator says of a folder. The program frees all of it: allocate
+ * with g_new0() and g_strdup(), and give the table its free functions
+ * (g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free)). */
+typedef struct {
+  GHashTable *marks;            /* name (gchar*) -> McMark* */
+  gchar      *summary;          /* for the status line, or NULL */
+} McDecoration;
+
+/* Puts signs beside the files of a folder: the state of a repository, what
+ * is synchronized... */
+typedef struct {
+  const gchar *id;              /* unique: "plugin-name.decorator" */
+  /* Called in a worker thread each time a folder of a local disk is shown
+   * or read again. NULL if there is nothing to say of it. */
+  McDecoration *(*read) (const gchar *folder_uri, GCancellable *cancellable,
+                         gpointer user_data);
+  gpointer user_data;
+} McDecorator;
+
 typedef struct {
   guint api_version;
 
@@ -186,6 +221,9 @@ typedef struct {
   /* Moves both panels out of this location and its children before unmount.
    * FALSE if a file operation is running or a panel cannot leave; do not unmount. */
   gboolean (*leave_location) (GtkWindow *window, const gchar *uri);
+
+  /* API 5. */
+  void (*register_decorator) (const McDecorator *decorator);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

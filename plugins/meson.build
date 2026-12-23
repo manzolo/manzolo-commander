@@ -170,4 +170,29 @@ test('ssh-places-dialog', find_program('..' / 'tests' / 'ssh-places.sh'),
   suite: 'window',
 )
 unix_plugins += ssh_places_plugin
+
+# The state of the files in a git repository: it runs git, where there is one.
+git_status_core = static_library('git-status-core',
+  'git-status/git-status-core.c',
+  include_directories: public_inc,
+  dependencies: gtk,
+  pic: true,
+)
+git_status_plugin = shared_module('git-status',
+  'git-status/git-status.c',
+  include_directories: public_inc,
+  link_with: git_status_core,
+  dependencies: gtk,
+  name_prefix: '',
+  install: true,
+  install_dir: plugin_dir,
+)
+test('git-status',
+  executable('test-git-status', '..' / 'tests' / 'test-git-status.c',
+    include_directories: [public_inc, include_directories('git-status')],
+    link_with: git_status_core,
+    dependencies: gtk,
+  ),
+)
+unix_plugins += git_status_plugin
 endif

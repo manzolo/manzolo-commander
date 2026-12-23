@@ -8,6 +8,7 @@
 #include "dirsize.h"
 #include "namematch.h"
 #include "panel.h"
+#include "plugin.h"
 #include "pathbar.h"
 #include "pathhints.h"
 
@@ -30,6 +31,8 @@ enum {
   COL_STEM,       /* the name without its extension */
   COL_EXT,
   COL_ENTRY,      /* McEntry*, owned by the panel; NULL for ".." */
+  COL_SIGN,       /* what a plugin says of it: a letter, and its McMarkKind */
+  COL_SIGN_KIND,
   N_COLUMNS
 };
 
@@ -83,6 +86,12 @@ struct _McPanel {
   GtkWidget    *filter_entry;
   McNameMatch  *filter;         /* NULL: every one */
   gchar        *filter_text;
+
+  /* The signs of the plugins (git) beside the files of this folder. */
+  GtkTreeViewColumn *sign_column;       /* in sight when there are any */
+  GHashTable    *signs;                 /* name -> McMark*, or NULL */
+  GtkWidget     *summary;               /* at the end of the status line */
+  GCancellable  *signs_cancellable;     /* the reading under way */
 
   /* What Ctrl+Space measured in this folder: name -> FolderSize*. Kept
    * while the folder stays the same, reloads included. */
@@ -258,6 +267,9 @@ append_row (McPanel *p, McEntry *entry)
   gchar      *stem = raw != NULL ? g_filename_display_name (raw)
                                  : g_strdup (name);
 
+  const McMark *sign = p->signs != NULL
+      ? g_hash_table_lookup (p->signs, entry->name) : NULL;
+
   gtk_list_store_append (p->store, &iter);
   GIcon      *icon = mc_entry_get_icon (entry);
 
@@ -272,6 +284,8 @@ append_row (McPanel *p, McEntry *entry)
                       COL_STEM, stem,
                       COL_EXT, ext,
                       COL_ENTRY, entry,
+                      COL_SIGN, sign != NULL ? sign->text : NULL,
+                      COL_SIGN_KIND, sign != NULL ? (gint) sign->kind : 0,
                       -1);
   g_object_unref (icon);
   g_free (raw);
@@ -614,6 +628,135 @@ forget_folder_sizes (McPanel *p)
   g_hash_table_remove_all (p->folder_sizes);
 }
 
+/* ---- the signs of the plugins ---------------------------------------------- */
+
+static void
+decoration_free (gpointer data)
+{
+  McDecoration *d = data;
+
+  g_clear_pointer (&d->marks, g_hash_table_unref);
+  g_free (d->summary);
+  g_free (d);
+}
+
+/* In the worker: what the plugins say of the folder, all together. NULL if
+ * none has a word on it. */
+static void
+read_signs (GTask *task, gpointer source, gpointer uri,
+            GCancellable *cancellable)
+{
+  const GPtrArray *all = g_object_get_data (G_OBJECT (task), "mc-decorators");
+  McDecoration    *result = NULL;
+  guint            i;
+
+  for (i = 0; i < all->len && !g_cancellable_is_cancelled (cancellable); i++)
+    {
+      const McDecorator *decorator = g_ptr_array_index (all, i);
+      McDecoration      *one = decorator->read (uri, cancellable,
+                                                decorator->user_data);
+
+      if (one == NULL)
+        continue;
+      if (result == NULL)
+        result = one;
+      else
+        {
+          GHashTableIter iter;
+          gpointer       name, mark;
+
+          g_hash_table_iter_init (&iter, one->marks);
+          while (g_hash_table_iter_next (&iter, &name, &mark))
+            if (!g_hash_table_contains (result->marks, name))
+              {
+                McMark *copy = g_new (McMark, 1);
+
+                *copy = *(const McMark *) mark;
+                g_hash_table_insert (result->marks, g_strdup (name), copy);
+              }
+          decoration_free (one);
+        }
+    }
+  g_task_return_pointer (task, result, decoration_free);
+}
+
+static void
+show_signs (McPanel *p, McDecoration *d)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+  gboolean      any = d != NULL && g_hash_table_size (d->marks) > 0;
+
+  g_clear_pointer (&p->signs, g_hash_table_unref);
+  if (any)
+    p->signs = g_hash_table_ref (d->marks);
+  if (gtk_tree_model_get_iter_first (model, &iter))
+    do
+      {
+        McEntry      *entry = NULL;
+        const McMark *sign;
+
+        gtk_tree_model_get (model, &iter, COL_ENTRY, &entry, -1);
+        sign = any && entry != NULL
+            ? g_hash_table_lookup (p->signs, entry->name) : NULL;
+        gtk_list_store_set (p->store, &iter,
+                            COL_SIGN, sign != NULL ? sign->text : NULL,
+                            COL_SIGN_KIND, sign != NULL ? (gint) sign->kind : 0,
+                            -1);
+      }
+    while (gtk_tree_model_iter_next (model, &iter));
+  gtk_tree_view_column_set_visible (p->sign_column, any);
+  gtk_label_set_text (GTK_LABEL (p->summary),
+                      d != NULL && d->summary != NULL ? d->summary : "");
+  gtk_widget_set_tooltip_text (p->summary, d != NULL ? d->summary : NULL);
+  gtk_widget_set_visible (p->summary, d != NULL && d->summary != NULL);
+}
+
+static void
+on_signs (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  GError       *error = NULL;
+  McDecoration *d = g_task_propagate_pointer (G_TASK (result), &error);
+
+  /* Cancelled: the panel is gone, or shows another folder. */
+  if (error != NULL)
+    {
+      g_error_free (error);
+      return;
+    }
+  show_signs (user_data, d);
+  if (d != NULL)
+    decoration_free (d);
+}
+
+static void
+stop_signs (McPanel *p)
+{
+  if (p->signs_cancellable != NULL)
+    g_cancellable_cancel (p->signs_cancellable);
+  g_clear_object (&p->signs_cancellable);
+}
+
+/* Asks the plugins again; what is shown stays until they answer. */
+static void
+update_signs (McPanel *p)
+{
+  const GPtrArray *all = mc_plugins_get_decorators ();
+  GTask           *task;
+
+  stop_signs (p);
+  if (all->len == 0 || p->uri == NULL ||
+      !g_str_has_prefix (p->uri, "file://") ||
+      mc_panel_location_may_wait (p->uri))
+    return;
+  p->signs_cancellable = g_cancellable_new ();
+  task = g_task_new (NULL, p->signs_cancellable, on_signs, p);
+  g_object_set_data (G_OBJECT (task), "mc-decorators", (gpointer) all);
+  g_task_set_task_data (task, g_strdup (p->uri), g_free);
+  g_task_run_in_thread (task, read_signs);
+  g_object_unref (task);
+}
+
 /* Another folder: all of it is shown. */
 static void
 forget_filter (McPanel *p)
@@ -828,6 +971,8 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
     {
       forget_folder_sizes (p);
       forget_filter (p);
+      stop_signs (p);
+      show_signs (p, NULL);
     }
   if (p->uri != uri)
     {
@@ -845,6 +990,7 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
   update_disk (p);
   if (moved)
     update_tabs (p);
+  update_signs (p);
 }
 
 static gboolean
@@ -1764,6 +1910,8 @@ apply_listing (McPanel *p, GPtrArray *entries)
   gchar         *name;
   gdouble        offset;
 
+  /* Even with nothing new here: a commit changes no file. */
+  update_signs (p);
   g_ptr_array_sort_with_data (entries, compare_entries, p);
   if (same_listing (p->entries, entries))
     {
@@ -2827,6 +2975,30 @@ paint_cell (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
     g_object_set (renderer, "foreground-set", FALSE, NULL);
 }
 
+static void
+paint_sign (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
+            GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
+{
+  static const gchar *const colours[] = {
+    "#7a8a99", "#2e9e5b", "#d98200", "#d9363e"
+  };
+  McPanel *p = data;
+  gchar   *text = NULL;
+  gint     kind = 0;
+
+  gtk_tree_model_get (model, iter, COL_SIGN, &text, COL_SIGN_KIND, &kind, -1);
+  g_object_set (renderer, "text", text, NULL);
+  if (p->active &&
+      gtk_tree_selection_iter_is_selected (
+          gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)), iter))
+    g_object_set (renderer, "foreground-set", FALSE, NULL);
+  else
+    g_object_set (renderer, "foreground",
+                  colours[CLAMP (kind, 0, (gint) G_N_ELEMENTS (colours) - 1)],
+                  NULL);
+  g_free (text);
+}
+
 static GtkTreeViewColumn *
 add_text_column (McPanel *p, const gchar *title, gint column, gfloat xalign)
 {
@@ -2955,7 +3127,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->store = gtk_list_store_new (N_COLUMNS, G_TYPE_ICON, G_TYPE_STRING,
                                  G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
                                  G_TYPE_BOOLEAN, G_TYPE_INT, G_TYPE_STRING,
-                                 G_TYPE_STRING, G_TYPE_POINTER);
+                                 G_TYPE_STRING, G_TYPE_POINTER, G_TYPE_STRING,
+                                 G_TYPE_INT);
 
   {
     McPathBarCallbacks path_callbacks = {
@@ -2998,6 +3171,18 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_tree_view_column_set_min_width (column, 120);
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), column);
   make_sortable (p, column, MC_SORT_NAME);
+
+  /* The sign of a plugin, right after the name. */
+  renderer = gtk_cell_renderer_text_new ();
+  g_object_set (renderer, "xalign", 0.5, "ypad", 1, "scale", 0.92, "weight",
+                PANGO_WEIGHT_BOLD, NULL);
+  p->sign_column = gtk_tree_view_column_new ();
+  gtk_tree_view_column_pack_start (p->sign_column, renderer, TRUE);
+  gtk_tree_view_column_set_cell_data_func (p->sign_column, renderer,
+                                           paint_sign, p, NULL);
+  gtk_tree_view_column_set_min_width (p->sign_column, 26);
+  gtk_tree_view_column_set_visible (p->sign_column, FALSE);
+  gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), p->sign_column);
 
   /* Ext: the extension in a column of its own, to sort by kind. */
   renderer = gtk_cell_renderer_text_new ();
@@ -3095,7 +3280,19 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_box_pack_start (GTK_BOX (p->box), mc_path_bar_get_widget (p->path_bar), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->filter_bar, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (p->box), p->status, FALSE, FALSE, 0);
+  {
+    GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+
+    p->summary = gtk_label_new ("");
+    gtk_style_context_add_class (gtk_widget_get_style_context (p->summary),
+                                 "mc-status");
+    gtk_label_set_ellipsize (GTK_LABEL (p->summary), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign (GTK_LABEL (p->summary), 1.0);
+    gtk_widget_set_no_show_all (p->summary, TRUE);
+    gtk_box_pack_start (GTK_BOX (line), p->status, TRUE, TRUE, 0);
+    gtk_box_pack_start (GTK_BOX (line), p->summary, FALSE, TRUE, 0);
+    gtk_box_pack_start (GTK_BOX (p->box), line, FALSE, FALSE, 0);
+  }
   /* References of our own: a container lets go of its children when it is
    * destroyed, which may be before mc_panel_free(). */
   g_object_ref_sink (p->box);
@@ -3160,6 +3357,8 @@ mc_panel_free (McPanel *p)
   g_hash_table_unref (p->folder_sizes);
   g_ptr_array_unref (p->back);
   g_ptr_array_unref (p->tabs);
+  stop_signs (p);
+  g_clear_pointer (&p->signs, g_hash_table_unref);
   g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);
   g_signal_handlers_disconnect_by_data (p->filter_entry, p);

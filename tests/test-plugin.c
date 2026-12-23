@@ -150,7 +150,8 @@ optional_plugins (void)
          (has_plugin ("archive-preview") ? 1 : 0) +
          (has_plugin ("media-preview") ? 1 : 0) +
          (has_plugin ("thumbnail-preview") ? 1 : 0) +
-         (has_plugin ("ssh-places") ? 1 : 0);
+         (has_plugin ("ssh-places") ? 1 : 0) +
+         (has_plugin ("git-status") ? 1 : 0);
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and
@@ -320,6 +321,21 @@ test_legacy_plugin (void)
   g_assert_cmpuint (*(guint *) action->user_data, ==, 1);
 }
 
+/* The decorator of git: a folder that is in no repository has no signs. */
+static void
+test_decorators (void)
+{
+  const GPtrArray   *all = mc_plugins_get_decorators ();
+  const McDecorator *git;
+
+  g_assert_cmpuint (all->len, ==, has_plugin ("git-status") ? 1 : 0);
+  if (all->len == 0)
+    return;
+  git = g_ptr_array_index (all, 0);
+  g_assert_null (git->read ("file:///", NULL, git->user_data));
+  g_assert_null (git->read ("sftp://host/home", NULL, git->user_data));
+}
+
 static void
 test_ssh_menu (void)
 {
@@ -463,6 +479,7 @@ main (int argc, char **argv)
 
   g_test_add_func ("/plugin/ssh-menu", test_ssh_menu);
   g_test_add_func ("/plugin/legacy-v3", test_legacy_plugin);
+  g_test_add_func ("/plugin/decorators", test_decorators);
   g_test_add_func ("/plugin/chosen-for-listed-files",
                    test_chosen_for_listed_files);
 
