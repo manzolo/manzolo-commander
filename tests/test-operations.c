@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "operations.h"
+#include "untrash.h"
 
 /* Windows has no symbolic links a program can make without a privilege:
  * the tests that are about them are skipped there. */
@@ -1190,6 +1191,162 @@ test_trash_refused (Fixture *f, gconstpointer data)
   g_free (missing);
 }
 
+static gboolean
+untrash (gint64 since, GError **error, const gchar *uri)
+{
+  GPtrArray    *uris = g_ptr_array_new ();
+  McTrashIndex *index;
+  gboolean      ok;
+
+  g_ptr_array_add (uris, (gpointer) uri);
+  index = mc_trash_index_new (uris, since);
+  ok = mc_op_untrash (index, uri, error);
+  mc_trash_index_free (index);
+  g_ptr_array_unref (uris);
+  return ok;
+}
+
+/* What Ctrl+Z does, without GVfs: it runs on Windows too, on the Recycle
+ * Bin itself. */
+static void
+test_untrash (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { 0 };
+  GError     *error = NULL;
+  gchar      *alpha = uri_of (f, "src/alpha.txt");
+  gchar      *docs = uri_of (f, "src/docs");
+  gchar      *odd = uri_of (f, "src/perché 100% [a].txt");
+  gint64      now = g_get_real_time () / G_USEC_PER_SEC;
+
+  empty_test_trash ();
+  write_file (f, "src/perché 100% [a].txt", "odd\n");
+  g_assert_true (mc_op_trash (alpha, &ctx, &error));
+  g_assert_true (mc_op_trash (docs, &ctx, &error));
+  g_assert_true (mc_op_trash (odd, &ctx, &error));
+  g_assert_no_error (error);
+
+  /* a file, a whole folder, a name that is written escaped */
+  g_assert_true (untrash (now, &error, alpha));
+  g_assert_true (untrash (now, &error, docs));
+  g_assert_true (untrash (now, &error, odd));
+  g_assert_no_error (error);
+  assert_content (f, "src/alpha.txt", "alpha\n");
+  assert_content (f, "src/docs/inner.txt", "inner\n");
+  assert_content (f, "src/docs/deep/leaf", "leaf\n");
+  assert_content (f, "src/perché 100% [a].txt", "odd\n");
+#ifndef G_OS_WIN32
+  {
+    /* and nothing of them stays in the wastebasket */
+    gchar *info = trash_path ("info", NULL);
+    GDir  *dir = g_dir_open (info, 0, NULL);
+
+    g_assert_nonnull (dir);
+    g_assert_null (g_dir_read_name (dir));
+    g_dir_close (dir);
+    g_free (info);
+  }
+#endif
+
+  /* it is not there any more */
+  g_assert_false (untrash (now, &error, alpha));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  g_clear_error (&error);
+
+  /* its place is taken: nothing is replaced, and it can be tried again */
+  g_assert_true (mc_op_trash (alpha, &ctx, &error));
+  write_file (f, "src/alpha.txt", "new\n");
+  g_assert_false (untrash (now, &error, alpha));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_clear_error (&error);
+  assert_content (f, "src/alpha.txt", "new\n");
+
+  /* the last one of that name, not the one before */
+  g_usleep (1100000);
+  g_assert_true (mc_op_trash (alpha, &ctx, &error));
+  g_assert_true (untrash (now, &error, alpha));
+  assert_content (f, "src/alpha.txt", "new\n");
+
+  /* one from before the time asked for is not the one meant */
+  {
+    gchar *path = path_of (f, "src/alpha.txt");
+
+    g_unlink (path);
+    g_free (path);
+  }
+  g_assert_false (untrash (now + 3600, &error, alpha));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+  g_clear_error (&error);
+  g_assert_true (untrash (now, &error, alpha));
+  assert_content (f, "src/alpha.txt", "alpha\n");
+
+  /* the folder it was in is gone too */
+  {
+    gchar *leaf = uri_of (f, "src/docs/deep/leaf");
+    gchar *folder = path_of (f, "src/docs");
+
+    g_assert_true (mc_op_trash (leaf, &ctx, &error));
+    remove_tree (folder);
+    g_assert_true (untrash (now, &error, leaf));
+    g_assert_no_error (error);
+    assert_content (f, "src/docs/deep/leaf", "leaf\n");
+    g_free (folder);
+    g_free (leaf);
+  }
+  g_free (alpha);
+  g_free (docs);
+  g_free (odd);
+}
+
+/* A disk of its own keeps its wastebasket at its top, with the paths from
+ * there; and the folder may be reached through a link. */
+static void
+test_untrash_other_disk (Fixture *f, gconstpointer data)
+{
+#ifdef G_OS_WIN32
+  g_test_skip ("the wastebaskets of freedesktop.org");
+#else
+  static const gchar *const kinds[] = { ".Trash-%lu", ".Trash/%lu" };
+  guint                     i;
+
+  for (i = 0; i < G_N_ELEMENTS (kinds); i++)
+    {
+      GError *error = NULL;
+      gchar  *trash = g_strdup_printf (kinds[i], (gulong) getuid ());
+      gchar  *kept = g_strconcat (trash, "/files/x.2", NULL);
+      gchar  *info = g_strconcat (trash, "/info/x.2.trashinfo", NULL);
+      gchar  *src = path_of (f, "src");
+      gchar  *link = path_of (f, "link");
+      gchar  *uri = uri_of (f, "link/sub dir/x");
+      gchar  *info_path = path_of (f, info);
+
+      write_file (f, kept, "x\n");
+      write_file (f, info, "[Trash Info]\nPath=src/sub%20dir/x\n"
+                           "DeletionDate=2026-01-02T03:04:05\n");
+      write_file (f, "src/sub dir/other", "\n");
+      g_unlink (link);
+      g_assert_cmpint (symlink (src, link), ==, 0);
+      g_assert_true (untrash (0, &error, uri));
+      g_assert_no_error (error);
+      assert_content (f, "src/sub dir/x", "x\n");
+      g_assert_false (exists (f, kept));
+      g_assert_false (g_file_test (info_path, G_FILE_TEST_EXISTS));
+      {
+        gchar *back = path_of (f, "src/sub dir/x");
+
+        g_unlink (back);
+        g_free (back);
+      }
+      g_free (info_path);
+      g_free (uri);
+      g_free (link);
+      g_free (src);
+      g_free (info);
+      g_free (kept);
+      g_free (trash);
+    }
+#endif
+}
+
 /* Restore and empty need GVfs's "trash:", which talks to a daemon of the
  * session: only where MC_TEST_GVFS says the session is the test's own
  * (tests/gvfs-session.sh, in a container), never the real wastebasket. */
@@ -1389,6 +1546,8 @@ main (int argc, char **argv)
   ADD ("readonly-provider", test_readonly_provider);
   ADD ("trash-file-and-folder", test_trash_file_and_folder);
   ADD ("trash-refused", test_trash_refused);
+  ADD ("untrash", test_untrash);
+  ADD ("untrash-other-disk", test_untrash_other_disk);
   ADD ("restore-and-empty", test_restore_and_empty);
   ADD ("describe-progress", test_describe_progress);
 

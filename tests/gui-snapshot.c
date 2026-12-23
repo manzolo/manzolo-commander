@@ -2409,6 +2409,25 @@ press_in (GtkWidget *widget, guint keyval)
   gdk_event_free (event);
 }
 
+/* Ctrl+Z on the widget that has the focus, as the window hands it on. */
+static void
+press_undo (void)
+{
+  GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window ()));
+  GdkEvent  *event = gdk_event_new (GDK_KEY_PRESS);
+  gboolean   handled;
+
+  event->key.window = g_object_ref (gtk_widget_get_window (window ()));
+  event->key.send_event = TRUE;
+  event->key.keyval = GDK_KEY_z;
+  event->key.state = GDK_CONTROL_MASK;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (
+      gdk_display_get_default_seat (gdk_display_get_default ())));
+  CHECK (focus != NULL);
+  g_signal_emit_by_name (focus, "key-press-event", event, &handled);
+  gdk_event_free (event);
+}
+
 static gboolean
 cancel_if_asked (gpointer asked)
 {
@@ -3040,6 +3059,49 @@ next_step (gpointer user_data)
         }
         wait_ms (900);
         CHECK (cursor_is_on (panel (0), "k4"));
+        mc_panel_select_all (panel (0));
+        answer_later (300, GTK_RESPONSE_YES);
+        win_action ("delete");
+        wait_ms (900);
+        CHECK (mc_panel_get_n_entries (panel (0)) == 0);
+
+        /* Ctrl+Z: the last ones back, then the one before, and so on. */
+        mc_panel_grab_focus (panel (0));
+        press_undo ();
+        CHECK (exists ("sinistra/k1"));
+        CHECK (exists ("sinistra/k4"));
+        CHECK (exists ("sinistra/k5"));
+        CHECK (!exists ("sinistra/k6"));
+        CHECK (mc_panel_get_n_entries (panel (0)) == 3);
+        /* Its place taken: refused, the file there is left alone; with the
+         * place free again, the same key puts it back. */
+        write_file ("sinistra/k6", "other\n");
+        answer_later (300, GTK_RESPONSE_CLOSE);
+        press_undo ();
+        wait_ms (500);
+        CHECK (has_content ("sinistra/k6", "other\n"));
+        {
+          gchar *path = path_of ("sinistra/k6");
+
+          g_unlink (path);
+          g_free (path);
+        }
+        /* Not while a path is being typed. */
+        mc_panel_focus_path (panel (0));
+        press_undo ();
+        CHECK (!exists ("sinistra/k6"));
+        mc_panel_grab_focus (panel (0));
+        press_undo ();
+        CHECK (has_content ("sinistra/k6", "x\n"));
+        CHECK (cursor_is_on (panel (0), "k6"));
+        press_undo ();
+        CHECK (has_content ("sinistra/k3", "x\n"));
+        press_undo ();          /* the folder of the step before */
+        CHECK (has_content ("sinistra/documenti/dentro.txt", "dentro\n"));
+        CHECK (!g_action_group_get_action_enabled (
+            G_ACTION_GROUP (window ()), "undo-delete"));
+        press_undo ();          /* nothing left: it says so */
+        CHECK (mc_panel_get_n_entries (panel (0)) == 6);
         mc_panel_select_all (panel (0));
         answer_later (300, GTK_RESPONSE_YES);
         win_action ("delete");

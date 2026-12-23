@@ -125,7 +125,8 @@ deleted, renamed or compressed, and what failed.
   run in a worker thread, with a dialog to stop them if they take long; a
   copy shows how many bytes are done ("120 MB of 400 MB")
 - The wastebasket: F8 moves to it, after asking (Enter says yes; it can be brought
-  back); Shift+F8 deletes for good, after asking with a red button.
+  back, and Ctrl+Z in a panel does it at once: the last move to the
+  wastebasket, then the one before, also on Windows); Shift+F8 deletes for good, after asking with a red button.
   *Go › Wastebasket* shows it, with *Restore* and *Empty Wastebasket*
   (needs GVfs; without it F8 still works, through the freedesktop.org
   folder under `~/.local/share/Trash`). What cannot go there (a plugin's
@@ -252,6 +253,7 @@ deleted, renamed or compressed, and what failed.
 | F5 / F6 | Copy / move to the other panel |
 | F7 | New folder |
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
+| Ctrl+Z | Put back what was last moved to the wastebasket |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
@@ -539,6 +541,7 @@ src/properties.c      the Properties window
 src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move, delete and the wastebasket, on any pair of providers
+src/untrash.c         Ctrl+Z: reads the wastebasket on the disk, Windows' too
 src/drives.c          the disks of the bar, from GIO's volumes and mounts
 src/filemanager1.c    org.freedesktop.FileManager1 on the session bus
 src/vfs.c             the registry of providers, sorting, formatting
@@ -574,7 +577,8 @@ plugins.
   coming back to the window.
 - The bar of a move inside one disk only pulses: it is a rename, with no
   bytes to count.
-- No undo, beyond the wastebasket.
+- Undo (Ctrl+Z) is for the wastebasket only: not for copies, moves and
+  renames.
 - Not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).
 - On Windows: no network places (GVfs is Unix's: a share is reached as

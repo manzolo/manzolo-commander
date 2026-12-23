@@ -20,9 +20,19 @@
 #define MC_PREVIEW_BOX_SHARE 0.4
 #include "properties.h"
 #include "settings.h"
+#include "untrash.h"
 #include "vfs.h"
 
 #define WINDOW_DATA_KEY "mc-window"
+
+/* How many moves to the wastebasket Ctrl+Z goes back through. */
+#define UNDO_LIMIT 50
+
+/* One move to the wastebasket, as Ctrl+Z undoes it. */
+typedef struct {
+  GPtrArray *uris;            /* gchar*, where the items were */
+  gint64     since;           /* when it started, in seconds */
+} Trashed;
 
 typedef struct {
   GtkWidget *window;
@@ -89,6 +99,7 @@ typedef struct {
   guint       activity_timer;
 
   GtkWidget  *toolbar;
+  GQueue      trashed;        /* Trashed*, the last one first */
   GHashTable *why_not;        /* action name → why it is off now */
 } McWindow;
 
@@ -500,6 +511,7 @@ typedef struct {
   GtkWidget  *dialog;
   GtkWidget  *label;
   GtkWidget  *bar;
+  gint64      since;
   guint       ticks;
   guint64     bytes_total;   /* what a copy or a move has to write, measured
                               * first in the worker; 0 while unknown */
@@ -717,12 +729,50 @@ offer_delete_for_good (McWindow *w, Job *job)
 }
 
 static void
+trashed_free (gpointer data)
+{
+  Trashed *trashed = data;
+
+  g_ptr_array_unref (trashed->uris);
+  g_free (trashed);
+}
+
+/* What did go to the wastebasket can come back with Ctrl+Z: also when the
+ * job stopped half way. Emptied, there is nothing to go back to. */
+static void
+remember_trashed (Job *job)
+{
+  McWindow *w = job->w;
+
+  if (job->kind == JOB_EMPTY_TRASH && job->error == NULL)
+    g_queue_clear_full (&w->trashed, trashed_free);
+  if (job->kind == JOB_TRASH && job->context.files_done > 0)
+    {
+      Trashed *trashed = g_new0 (Trashed, 1);
+      guint    i;
+
+      trashed->since = job->since;
+      trashed->uris = g_ptr_array_new_with_free_func (g_free);
+      for (i = 0; i < job->context.files_done; i++)
+        {
+          const McEntry *item = g_ptr_array_index (job->items, i);
+
+          g_ptr_array_add (trashed->uris, g_strdup (item->uri));
+        }
+      g_queue_push_head (&w->trashed, trashed);
+      if (g_queue_get_length (&w->trashed) > UNDO_LIMIT)
+        trashed_free (g_queue_pop_tail (&w->trashed));
+    }
+}
+
+static void
 job_finish (Job *job)
 {
   McWindow *w = job->w;
 
   g_thread_join (job->thread);
   log_job_result (job);
+  remember_trashed (job);
   gtk_widget_destroy (job->dialog);
   w->busy = FALSE;
   reload_both (w);
@@ -832,6 +882,7 @@ job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
 
   job->w = w;
   job->kind = kind;
+  job->since = g_get_real_time () / G_USEC_PER_SEC;
   job->items = items;
   job->dst_dir = g_strdup (dst_dir);
   job->new_name = g_strdup (new_name);
@@ -1210,7 +1261,8 @@ move_to_wastebasket (McWindow *w, GPtrArray *items)
                                 items->len);
 
   if (ask_choice (w, question,
-                  "They can be put back from the wastebasket.",
+                  items->len == 1 ? "Ctrl+Z puts it back."
+                                  : "Ctrl+Z puts them back.",
                   "_Cancel", GTK_RESPONSE_CANCEL,
                   "Move to _Wastebasket", GTK_RESPONSE_YES, NULL)
       == GTK_RESPONSE_YES)
@@ -1311,6 +1363,109 @@ on_restore (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_string_free (failed, TRUE);
   g_free (last);
   g_ptr_array_unref (items);
+}
+
+/* The cursor on the item at `uri`, in the panels that show its folder.
+ * FALSE if none does. */
+static gboolean
+show_in_panels (McWindow *w, const gchar *uri)
+{
+  GFile   *file = g_file_new_for_uri (uri);
+  GFile   *folder = g_file_get_parent (file);
+  gchar   *name = g_file_get_basename (file);
+  gboolean shown = FALSE;
+  gint     i;
+
+  for (i = 0; i < 2 && folder != NULL; i++)
+    {
+      const gchar *here = mc_panel_get_location (w->panels[i]);
+      GFile       *at = here != NULL ? g_file_new_for_uri (here) : NULL;
+
+      if (at != NULL && g_file_equal (at, folder))
+        {
+          mc_panel_select_name (w->panels[i], name);
+          shown = TRUE;
+        }
+      g_clear_object (&at);
+    }
+  g_free (name);
+  g_clear_object (&folder);
+  g_object_unref (file);
+  return shown;
+}
+
+/* Ctrl+Z in a panel: the last move to the wastebasket is undone, then the
+ * one before. What finds its place taken stays to be undone: pressing it
+ * again, with the place free, puts it back. */
+static void
+on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow     *w = user_data;
+  Trashed      *trashed;
+  McTrashIndex *index;
+  GString      *failed;
+  gchar        *first = NULL;
+  guint         i = 0, done = 0;
+
+  if (w->busy || g_queue_is_empty (&w->trashed))
+    return;
+  trashed = g_queue_peek_head (&w->trashed);
+  index = mc_trash_index_new (trashed->uris, trashed->since);
+  failed = g_string_new (NULL);
+  while (i < trashed->uris->len)
+    {
+      const gchar *uri = g_ptr_array_index (trashed->uris, i);
+      GError      *error = NULL;
+
+      if (mc_op_untrash (index, uri, &error))
+        {
+          done++;
+          if (first == NULL)
+            first = g_strdup (uri);
+        }
+      else
+        {
+          gboolean again = !g_error_matches (error, G_IO_ERROR,
+                                             G_IO_ERROR_NOT_FOUND);
+
+          g_string_append_printf (failed, "%s%s", failed->len ? "\n" : "",
+                                  error->message);
+          log_activity (w, "Error — Putting back from the wastebasket: %s",
+                        error->message);
+          g_error_free (error);
+          if (again)
+            {
+              i++;
+              continue;
+            }
+        }
+      g_ptr_array_remove_index (trashed->uris, i);
+    }
+  mc_trash_index_free (index);
+  if (trashed->uris->len == 0)
+    trashed_free (g_queue_pop_head (&w->trashed));
+
+  reload_both (w);
+  if (done > 0)
+    {
+      gchar *path = g_filename_from_uri (first, NULL, NULL);
+      gchar *shown = g_filename_display_name (path);
+
+      log_activity (w, "Put back %u %s from the wastebasket%s%s", done,
+                    done == 1 ? "item" : "items", done == 1 ? ": " : "",
+                    done == 1 ? shown : "");
+      if (!show_in_panels (w, first))
+        notify (w, GTK_MESSAGE_INFO, done == 1
+                    ? "Put back “%s”" : "Put back “%s” and what went with it",
+                shown);
+      g_free (shown);
+      g_free (path);
+    }
+  update_commands (w);
+  if (failed->len > 0)
+    show_error_dialog (w, "Not everything could be put back", failed->str);
+  g_string_free (failed, TRUE);
+  g_free (first);
 }
 
 static void
@@ -2661,6 +2816,7 @@ static const GActionEntry window_actions[] = {
   { "drive-unmount", on_drive_unmount, "u" },
   { "delete-for-good", on_delete_for_good },
   { "restore", on_restore },
+  { "undo-delete", on_undo_delete },
   { "empty-trash", on_empty_trash },
   { "go-trash", on_go_trash },
   { "refresh", on_refresh },
@@ -2797,6 +2953,12 @@ update_commands (McWindow *w)
                    ? "Restore puts back what is in the wastebasket: open it "
                      "first (Go › Wastebasket)"
                    : NULL);
+  set_command (w, "undo-delete",
+               w->busy ? busy
+               : g_queue_is_empty (&w->trashed)
+                   ? "Nothing to undo: no file was moved to the wastebasket "
+                     "from this window"
+                   : NULL);
   set_command (w, "empty-trash", w->busy ? busy : trash_why ());
   set_command (w, "go-trash", trash_why ());
   set_command (w, "edit", edit_why);
@@ -2925,6 +3087,23 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
           G_ACTION_GROUP (w->window),
           (event->state & GDK_SHIFT_MASK) != 0 ? "delete-for-good" : "delete",
           NULL);
+      return TRUE;
+
+    /* Here and not among the shortcuts of the window: in a field one is
+     * typing in, Ctrl+Z must not move files. */
+    case GDK_KEY_z:
+    case GDK_KEY_Z:
+      if ((event->state & gtk_accelerator_get_default_mod_mask ()) !=
+          GDK_CONTROL_MASK)
+        return FALSE;
+      if (g_action_group_get_action_enabled (G_ACTION_GROUP (w->window),
+                                             "undo-delete"))
+        g_action_group_activate_action (G_ACTION_GROUP (w->window),
+                                        "undo-delete", NULL);
+      else
+        notify (w, GTK_MESSAGE_WARNING, "%s",
+                (const gchar *) g_hash_table_lookup (w->why_not,
+                                                     "undo-delete"));
       return TRUE;
 
     default:
@@ -3097,6 +3276,7 @@ mc_window_free (gpointer data)
     g_ptr_array_unref (w->drives);
   if (w->notice_timer != 0)
     g_source_remove (w->notice_timer);
+  g_queue_clear_full (&w->trashed, trashed_free);
   g_hash_table_unref (w->why_not);
   g_free (w);
 }

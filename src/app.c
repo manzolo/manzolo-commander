@@ -491,6 +491,7 @@ static const GActionEntry app_actions[] = {
 typedef struct {
   const gchar *label;     /* NULL starts a new section (a separator) */
   const gchar *action;
+  const gchar *accel;     /* a key the panels take themselves, only shown */
 } MenuItem;
 
 static void
@@ -514,7 +515,12 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
         }
       if (items[i].label != NULL)
         {
-          g_menu_append (section, items[i].label, items[i].action);
+          GMenuItem *item = g_menu_item_new (items[i].label, items[i].action);
+
+          if (items[i].accel != NULL)
+            g_menu_item_set_attribute (item, "accel", "s", items[i].accel);
+          g_menu_append_item (section, item);
+          g_object_unref (item);
           continue;
         }
       g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
@@ -560,6 +566,7 @@ setup_menubar (GtkApplication *app)
     { "Delete for _Good…", "win.delete-for-good" },
     { "Res_tore from Wastebasket", "win.restore" },
     { "Empt_y Wastebasket…", "win.empty-trash" },
+    { "_Undo Move to Wastebasket", "win.undo-delete", "<Primary>z" },
     { NULL },
     { "New _Folder…", "win.make-directory" },
     { "New F_ile…", "win.new-file" },
