@@ -9,7 +9,9 @@
 #include "panel.h"
 #include "plugin.h"
 #include "searchdialog.h"
+#include "pathhints.h"
 #include "settings.h"
+#include "sheet.h"
 #include "vfs.h"
 #include "window.h"
 
@@ -308,6 +310,367 @@ test_filter (void)
   show (0, "filter/inside");
   CHECK (mc_panel_get_filter (panel (0)) == NULL);
   CHECK (mc_panel_get_n_entries (panel (0)) == 1);
+}
+
+/* ---- the questions inside the window ------------------------------------------- */
+
+/* The one asked now, if any. */
+static McSheet *
+open_sheet (void)
+{
+  return mc_sheet_shown (GTK_OVERLAY (find_child (window (), GTK_TYPE_OVERLAY,
+                                                  NULL)));
+}
+
+static GtkWidget *
+named (GtkWidget *widget, const gchar *name)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if (g_str_equal (gtk_widget_get_name (widget), name))
+    return widget;
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = named (l->data, name);
+  g_list_free (children);
+  return found;
+}
+
+static GtkWidget *
+in_sheet (const gchar *name)
+{
+  return open_sheet () != NULL
+             ? named (mc_sheet_get_widget (open_sheet ()), name) : NULL;
+}
+
+/* What is done with the next question, that waits meanwhile; it has to close
+ * it. */
+typedef void (*InSheet) (void);
+
+static gboolean
+sheet_is_open (gpointer work)
+{
+  if (open_sheet () == NULL)
+    return G_SOURCE_CONTINUE;
+  ((InSheet) work) ();
+  return G_SOURCE_REMOVE;
+}
+
+static void
+ask (const gchar *action, InSheet work)
+{
+  guint timer = g_timeout_add (30, sheet_is_open, (gpointer) work);
+
+  win_action (action);
+  /* Asked nothing: the work waits for no one. */
+  if (g_main_context_find_source_by_id (NULL, timer) != NULL)
+    {
+      g_source_remove (timer);
+      CHECK (!"a question");
+    }
+}
+
+/* A key, as it comes from the keyboard: to the window. */
+static void
+key (guint keyval, GdkModifierType state)
+{
+  gboolean asked = open_sheet () != NULL;
+  gboolean taken = press (window (), keyval, state);
+
+  /* No command of the window hears it. */
+  CHECK (taken || !asked);
+}
+
+static gboolean
+can_accept (gint response)
+{
+  GtkWidget *button = mc_sheet_get_answer (open_sheet (), response);
+
+  return button != NULL && gtk_widget_is_sensitive (button);
+}
+
+static gboolean
+says (const gchar *note)
+{
+  return g_str_equal (mc_sheet_get_note (open_sheet ()), note);
+}
+
+static void
+type_in (const gchar *field, const gchar *text)
+{
+  gtk_entry_set_text (GTK_ENTRY (in_sheet (field)), text);
+}
+
+static gboolean
+line_is (const gchar *text)
+{
+  GtkWidget *line = named (mc_sheet_get_widget (open_sheet ()),
+                           "sheet-detail");
+
+  return g_strcmp0 (gtk_label_get_text (GTK_LABEL (line)), text) == 0;
+}
+
+static gboolean
+file_is (const gchar *relative, const gchar *content)
+{
+  gchar   *path = path_of (relative), *text = NULL;
+  gboolean same = g_file_get_contents (path, &text, NULL, NULL) &&
+                  g_strcmp0 (text, content) == 0;
+
+  g_free (text);
+  g_free (path);
+  return same;
+}
+
+static void
+rename_wrong_then_right (void)
+{
+  GtkWidget *name = in_sheet ("sheet-name");
+  gint       start, end;
+
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == name);
+  CHECK (gtk_editable_get_selection_bounds (GTK_EDITABLE (name), &start, &end)
+         && start == 0 && end == 6);            /* "report", not ".txt" */
+  /* The commands of the window do nothing now, by key or otherwise. */
+  key (GDK_KEY_F8, 0);
+  win_action ("delete");
+  win_action ("make-directory");
+  CHECK (in_sheet ("sheet-name") == name);
+  type_in ("sheet-name", "  ");
+  CHECK (!can_accept (GTK_RESPONSE_OK));
+  key (GDK_KEY_Return, 0);
+  CHECK (open_sheet () != NULL);
+  type_in ("sheet-name", "a/b");
+  key (GDK_KEY_Return, 0);
+  CHECK (open_sheet () != NULL && says ("A name cannot have “/” in it"));
+  type_in ("sheet-name", "notes.txt");
+  CHECK (says (""));
+  key (GDK_KEY_Return, 0);
+  CHECK (open_sheet () != NULL &&
+         says ("There is already one with this name"));
+  take_picture (window (), "tools-sheet-rename.png");
+  type_in ("sheet-name", "summary.txt");
+  key (GDK_KEY_Return, 0);
+}
+
+static void
+give_up_with_escape (void)
+{
+  type_in ("sheet-name", "never.txt");
+  key (GDK_KEY_Escape, 0);
+}
+
+static void
+give_up_closing_the_window (void)
+{
+  gboolean  stopped = FALSE;
+  GdkEvent *event = gdk_event_new (GDK_DELETE);
+
+  type_in ("sheet-name", "never.txt");
+  event->any.window = g_object_ref (gtk_widget_get_window (window ()));
+  g_signal_emit_by_name (window (), "delete-event", event, &stopped);
+  gdk_event_free (event);
+  CHECK (stopped);
+}
+
+/* How many folders are proposed. The list itself does not open on Broadway,
+ * which has no grab to give it. */
+static gint
+hints_offered (GtkWidget *entry)
+{
+  return gtk_tree_model_iter_n_children (
+      gtk_entry_completion_get_model (
+          gtk_entry_get_completion (GTK_ENTRY (entry))), NULL);
+}
+
+static void
+copy_one (void)
+{
+  GtkWidget *to = in_sheet ("sheet-to"), *chips = in_sheet ("sheet-recent");
+  GtkWidget *chip, *focus;
+  gchar     *there = path_of ("sheet/there"), *nowhere = path_of ("sheet/no/x");
+  gchar     *recent = path_of ("sheet/recent");
+  gboolean   visited = FALSE;
+  guint      i;
+
+  CHECK (g_str_equal (gtk_entry_get_text (GTK_ENTRY (to)), there));
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == to);
+  CHECK (line_is ("8 bytes · from here"));
+  WAIT_FOR (g_str_has_suffix (mc_sheet_get_note (open_sheet ()),
+                              " free there"));
+  take_picture (window (), "tools-sheet-copy.png");
+  type_in ("sheet-to", nowhere);
+  key (GDK_KEY_Return, 0);
+  CHECK (open_sheet () != NULL && says ("There is no such folder"));
+  type_in ("sheet-to", "");
+  CHECK (!can_accept (GTK_RESPONSE_OK));
+  /* a folder of before, with a click */
+  chip = chips != NULL ? find_child (chips, GTK_TYPE_BUTTON, NULL) : NULL;
+  CHECK (chip != NULL);
+  if (chip != NULL)
+    gtk_button_clicked (GTK_BUTTON (chip));
+  CHECK (g_str_equal (gtk_entry_get_text (GTK_ENTRY (to)), recent));
+  CHECK (can_accept (GTK_RESPONSE_OK));
+  /* Half a name: the folders it may be, in a list, and Tab for the rest. */
+  {
+    gchar *half = path_of ("sheet/re"), *whole = path_of ("sheet/recent/");
+
+    gtk_widget_grab_focus (to);
+    type_in ("sheet-to", half);
+    CHECK (hints_offered (to) == 1);
+    key (GDK_KEY_Tab, 0);
+    CHECK (g_str_equal (gtk_entry_get_text (GTK_ENTRY (to)), whole));
+    CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == to);
+    g_free (whole);
+    g_free (half);
+  }
+  /* The list of the arrow: Esc closes it, not the question. */
+  key (GDK_KEY_Down, GDK_MOD1_MASK);
+  wait_ms (300);
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) != to);
+  key (GDK_KEY_Escape, 0);
+  wait_ms (300);
+  CHECK (open_sheet () != NULL);
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == to);
+  /* Tab goes round in the sheet, never to the panels. */
+  for (i = 0; i < 12; i++)
+    {
+      key (GDK_KEY_Tab, 0);
+      focus = gtk_window_get_focus (GTK_WINDOW (window ()));
+      CHECK (focus != NULL && gtk_widget_is_ancestor (
+          focus, mc_sheet_get_widget (open_sheet ())));
+      visited = visited || focus == in_sheet ("sheet-name");
+    }
+  CHECK (visited);
+  type_in ("sheet-name", "copied.txt");
+  mc_sheet_accept (open_sheet ());
+  g_free (recent);
+  g_free (nowhere);
+  g_free (there);
+}
+
+/* A whole path, name and all; the field of the name was not touched. */
+static void
+copy_as (void)
+{
+  gchar *path = path_of ("sheet/there/as.txt");
+
+  type_in ("sheet-to", path);
+  key (GDK_KEY_Return, 0);
+  g_free (path);
+}
+
+/* The two disagree: not a guess, an error. */
+static void
+copy_as_two_names (void)
+{
+  gchar *path = path_of ("sheet/there/one.txt");
+
+  type_in ("sheet-to", path);
+  type_in ("sheet-name", "two.txt");
+  mc_sheet_accept (open_sheet ());
+  CHECK (open_sheet () != NULL && says ("There is no such folder"));
+  mc_sheet_respond (open_sheet (), GTK_RESPONSE_CANCEL);
+  g_free (path);
+}
+
+static void
+move_many (void)
+{
+  CHECK (in_sheet ("sheet-name") == NULL);
+  WAIT_FOR (line_is ("2 folders, 3 files · 20 bytes · from here"));
+  take_picture (window (), "tools-sheet-move-dark.png");
+  key (GDK_KEY_Escape, 0);
+}
+
+static void
+enter (void)
+{
+  key (GDK_KEY_Return, 0);
+}
+
+static void
+wastebasket (void)
+{
+  CHECK (line_is ("notes.txt, summary.txt · 14 bytes"));
+  CHECK (says ("Ctrl+Z puts them back."));
+  take_picture (window (), "tools-sheet-delete.png");
+  key (GDK_KEY_Escape, 0);
+}
+
+static void
+test_sheets (void)
+{
+  gchar *uri;
+
+  write_file ("sheet/here/report.txt", "a report");
+  write_file ("sheet/here/notes.txt", "notes\n");
+  write_file ("sheet/here/box/deep/in.txt", "inside");
+  write_file ("sheet/there/x", "x");
+  write_file ("sheet/recent/y", "y");
+  uri = uri_of ("sheet/recent");
+  mc_recent_add (uri);
+  g_free (uri);
+  show (0, "sheet/here");
+  show (1, "sheet/there");
+  mc_panel_grab_focus (panel (0));
+  wait_ms (100);
+
+  /* Broadway gives the keyboard to a window only after a dialog. */
+  {
+    GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
+
+    event->focus_change.window =
+        g_object_ref (gtk_widget_get_window (window ()));
+    event->focus_change.send_event = TRUE;
+    event->focus_change.in = TRUE;
+    gtk_widget_send_focus_change (window (), event);
+    gdk_event_free (event);
+  }
+  mc_panel_select_name (panel (0), "report.txt");
+  ask ("rename", rename_wrong_then_right);
+  CHECK (cursor_is_on (0, "summary.txt"));
+  CHECK (file_is ("sheet/here/summary.txt", "a report"));
+  CHECK (file_is ("sheet/here/notes.txt", "notes\n"));
+  CHECK (open_sheet () == NULL);
+  ask ("rename", give_up_with_escape);
+  CHECK (cursor_is_on (0, "summary.txt"));
+  ask ("rename", give_up_closing_the_window);
+  CHECK (window () != NULL && cursor_is_on (0, "summary.txt"));
+  /* The keyboard is back in the list. */
+  CHECK (gtk_widget_is_ancestor (
+      gtk_window_get_focus (GTK_WINDOW (window ())),
+      mc_panel_get_widget (panel (0))));
+
+  ask ("copy", copy_one);
+  WAIT_FOR (!mc_window_is_busy (window ()) &&
+            file_is ("sheet/recent/copied.txt", "a report"));
+  ask ("copy", copy_as);
+  WAIT_FOR (!mc_window_is_busy (window ()) &&
+            file_is ("sheet/there/as.txt", "a report"));
+  ask ("copy", copy_as_two_names);
+
+  /* Enter deletes nothing for good: that answer has to be meant. */
+  ask ("delete-for-good", enter);
+  wait_ms (100);
+  CHECK (file_is ("sheet/here/summary.txt", "a report"));
+
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                      g_variant_new_boolean (TRUE));
+  mc_panel_select_all (panel (0));
+  ask ("move", move_many);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                      g_variant_new_boolean (FALSE));
+  uri = path_of ("sheet/here/box");
+  remove_tree (uri);
+  g_free (uri);
+  mc_panel_reload (panel (0));
+  mc_panel_select_all (panel (0));
+  ask ("delete", wastebasket);
+  CHECK (file_is ("sheet/here/summary.txt", "a report"));
 }
 
 /* ---- many names at once --------------------------------------------------------------- */
@@ -767,26 +1130,23 @@ record_the_file (GAppInfo *program, const gchar *uri, GError **error)
   return TRUE;
 }
 
-/* Answers the next dialog: with `text` in its field, or as it is. */
+/* Answers the next question: with `text` as the name, or as it is. */
 static gboolean
 answer (gpointer text)
 {
-  GList *all = gtk_window_list_toplevels (), *l;
-  gboolean done = FALSE;
+  McSheet   *sheet = open_sheet ();
+  GtkWidget *name;
 
-  for (l = all; l != NULL && !done; l = l->next)
-    if (GTK_IS_DIALOG (l->data) && gtk_widget_get_mapped (l->data))
-      {
-        GtkWidget *field = find_child (l->data, GTK_TYPE_ENTRY, NULL);
-
-        if (field != NULL && text != NULL)
-          gtk_entry_set_text (GTK_ENTRY (field), text);
-        gtk_dialog_response (l->data, field != NULL ? GTK_RESPONSE_OK
-                                                    : GTK_RESPONSE_YES);
-        done = TRUE;
-      }
-  g_list_free (all);
-  return done ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+  if (sheet == NULL)
+    return G_SOURCE_CONTINUE;
+  name = in_sheet ("sheet-name");
+  if (name != NULL && text != NULL)
+    gtk_entry_set_text (GTK_ENTRY (name), text);
+  if (mc_sheet_get_answer (sheet, GTK_RESPONSE_YES) != NULL)
+    mc_sheet_respond (sheet, GTK_RESPONSE_YES);
+  else
+    mc_sheet_accept (sheet);
+  return G_SOURCE_REMOVE;
 }
 
 static gboolean
@@ -942,7 +1302,8 @@ static gboolean
 run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
-    test_last_time, test_find, test_filter, test_multi_rename, test_compare,
+    test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
+    test_compare,
     test_tabs, test_git, test_archive, test_terminal,
   };
   guint i;
@@ -953,9 +1314,32 @@ run_all (gpointer unused)
   return G_SOURCE_REMOVE;
 }
 
+/* A question nobody answers would wait for ever: it is a failure, and closed. */
+static gboolean
+watch_questions (gpointer unused)
+{
+  static McSheet *seen;
+  static guint    seconds;
+  McSheet        *sheet = window () != NULL ? open_sheet () : NULL;
+
+  seconds = sheet != NULL && sheet == seen ? seconds + 1 : 0;
+  seen = sheet;
+  if (seconds >= 15)
+    {
+      g_printerr ("FAILED: nobody answered “%s” (%s)\n",
+                  gtk_label_get_text (GTK_LABEL (named (mc_sheet_get_widget (sheet), "sheet-title"))),
+                  mc_sheet_get_note (sheet));
+      failures++;
+      seconds = 0;
+      mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+    }
+  return G_SOURCE_CONTINUE;
+}
+
 static void
 on_startup_done (GApplication *application, gpointer user_data)
 {
+  g_timeout_add_seconds (1, watch_questions, NULL);
   g_timeout_add (400, run_all, NULL);
 }
 

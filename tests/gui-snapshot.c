@@ -17,6 +17,7 @@
 #include "plugin.h"
 #include "preview.h"
 #include "settings.h"
+#include "sheet.h"
 #include "window.h"
 #include "vfs.h"
 #include "operations.h"
@@ -339,12 +340,53 @@ open_dialog (void)
   return dialog;
 }
 
-/* Answers the dialog that is open, as a click on one of its buttons. */
+static gboolean is_named (GtkWidget *widget, gconstpointer name);
+
+/* The question asked inside the window, if any. */
+static McSheet *
+open_sheet (void)
+{
+  GtkWidget *stage = find_widget (window (), is_named, "stage");
+
+  return stage != NULL ? mc_sheet_shown (GTK_OVERLAY (stage)) : NULL;
+}
+
+/* Answers the question that is open, as a click on one of its buttons. */
 static gboolean
 answer (gpointer response)
 {
   GtkWidget *dialog = open_dialog ();
+  McSheet   *sheet = open_sheet ();
 
+  if (dialog == NULL && sheet != NULL)
+    {
+      GtkWidget *button;
+
+      /* What went wrong is closed with the only answer there is. */
+      if (GPOINTER_TO_INT (response) == GTK_RESPONSE_CLOSE)
+        response = GINT_TO_POINTER (GTK_RESPONSE_CANCEL);
+      button = mc_sheet_get_answer (sheet, GPOINTER_TO_INT (response));
+      CHECK (button != NULL && gtk_widget_is_sensitive (button));
+      if (button == NULL)
+        return G_SOURCE_REMOVE;
+      answered_destructive = gtk_style_context_has_class (
+          gtk_widget_get_style_context (button),
+          GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
+      g_free (captured);
+      captured = g_strdup (mc_sheet_get_note (sheet));
+      {
+        GtkWidget *text = find_widget (mc_sheet_get_widget (sheet), is_named,
+                                       "sheet-text");
+
+        if (text != NULL)
+          {
+            g_free (captured);
+            captured = g_strdup (gtk_label_get_text (GTK_LABEL (text)));
+          }
+      }
+      gtk_button_clicked (GTK_BUTTON (button));
+      return G_SOURCE_REMOVE;
+    }
   if (dialog == NULL)
     {
       g_printerr ("FAILED (step %u): no dialog to answer\n", step);
@@ -384,14 +426,22 @@ wait_ms (guint ms)
 static GtkWidget *find_descendant (GtkWidget *root, GType type);
 
 static gchar *proposed;        /* the text a question with a line offered */
+static gchar *refused;         /* why the sheet did not take it; NULL: it did */
 static gchar *to_type;          /* typed over it before OK; NULL: kept */
 
+/* A path is typed where to go, a name in the field of the name. What is not
+ * accepted leaves the question open: its reason is kept, and it is closed. */
 static gboolean
 answer_typing (gpointer unused)
 {
-  GtkWidget *dialog = open_dialog ();
-  GtkWidget *entry = dialog != NULL ? find_descendant (dialog, GTK_TYPE_ENTRY)
-                                    : NULL;
+  McSheet   *sheet = open_sheet ();
+  GtkWidget *paper = sheet != NULL ? mc_sheet_get_widget (sheet) : NULL;
+  GtkWidget *to = paper != NULL ? find_widget (paper, is_named, "sheet-to")
+                                : NULL;
+  GtkWidget *name = paper != NULL ? find_widget (paper, is_named, "sheet-name")
+                                  : NULL;
+  GtkWidget *entry = to != NULL && to_type != NULL
+                         && g_path_is_absolute (to_type) ? to : name;
 
   if (entry == NULL)
     {
@@ -400,10 +450,15 @@ answer_typing (gpointer unused)
       return G_SOURCE_REMOVE;
     }
   g_free (proposed);
-  proposed = g_strdup (gtk_entry_get_text (GTK_ENTRY (entry)));
+  proposed = g_strdup (gtk_entry_get_text (GTK_ENTRY (name != NULL ? name : to)));
   if (to_type != NULL)
     gtk_entry_set_text (GTK_ENTRY (entry), to_type);
-  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+  gtk_widget_activate (entry);
+  g_clear_pointer (&refused, g_free);
+  if (open_sheet () == sheet)   /* a job may have asked another by now */
+    refused = g_strdup (mc_sheet_get_problem (sheet));
+  if (refused != NULL)
+    mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
   return G_SOURCE_REMOVE;
 }
 
@@ -1329,7 +1384,7 @@ test_look_and_activity (void)
   if (button == NULL || revealer == NULL)
     return;
   check_activity_order ();
-  check_activity_contains ("Error — Cannot copy");
+  check_activity_contains ("Error — Cannot rename");
 
   /* Successful synchronous operations and their actual failure path. */
   mc_panel_grab_focus (panel (1));
@@ -2433,7 +2488,9 @@ cancel_if_asked (gpointer asked)
 {
   GtkWidget *dialog = open_dialog ();
 
-  *(gboolean *) asked = dialog != NULL;
+  *(gboolean *) asked = dialog != NULL || open_sheet () != NULL;
+  if (open_sheet () != NULL)
+    mc_sheet_respond (open_sheet (), GTK_RESPONSE_CANCEL);
   if (dialog != NULL)
     gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
   return G_SOURCE_REMOVE;
@@ -2825,7 +2882,8 @@ next_step (gpointer user_data)
   gchar *uri;
 
   /* A job still running, or a dialog still open: wait for the next turn. */
-  if (mc_window_is_busy (window ()) || open_dialog () != NULL)
+  if (mc_window_is_busy (window ()) || open_dialog () != NULL
+      || open_sheet () != NULL)
     return G_SOURCE_CONTINUE;
 
   if (pending_snapshot != NULL)
@@ -2837,6 +2895,8 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* the two folders, hidden files not shown */
+      /* Broadway gives the keyboard to a window only after a dialog. */
+      send_window_focus (TRUE);
       CHECK (!settings_get ()->activity_log);
       CHECK (activity_strip () != NULL);
       CHECK (find_widget (activity_strip (), has_mapped_widget, NULL) == NULL);
@@ -3111,8 +3171,8 @@ next_step (gpointer user_data)
         mc_panel_select_name (panel (1), "beta.txt");
       }
       /* F7 and a rename. */
-      answer_later (300, GTK_RESPONSE_OK);
-      win_action ("make-directory");      /* the box is empty: no folder */
+      answer_later (300, GTK_RESPONSE_CANCEL);
+      win_action ("make-directory");      /* no folder */
       break;
 
     case 11:
@@ -3502,19 +3562,28 @@ next_step (gpointer user_data)
           to_type = NULL;
           g_timeout_add (300, answer_typing, NULL);
           win_action ("copy");
-          CHECK (proposed != NULL && g_str_has_suffix (proposed, "/destra/alfa (copy).txt"));
+          CHECK (proposed != NULL && g_str_equal (proposed, "alfa (copy).txt"));
           wait_ms (1500);
           CHECK (g_file_get_contents (beside, &text, NULL, NULL) &&
                  g_str_has_prefix (text, "alfa"));
           g_free (text);
           /* Again: the name is free no more. */
           mc_panel_select_name (panel (1), "alfa.txt");
-          to_type = itself;               /* and onto itself: refused */
+          to_type = "alfa.txt";           /* and onto itself: refused */
           g_timeout_add (300, answer_typing, NULL);
           win_action ("copy");
+          CHECK (proposed != NULL && g_str_equal (proposed, "alfa (copy 2).txt"));
+          CHECK (refused != NULL && g_str_equal (
+              refused, "It is there already: give it another name"));
+          /* A name taken: refused, told there and in the log. */
+          mc_panel_select_name (panel (1), "alfa.txt");
+          to_type = "alfa (copy).txt";
+          g_timeout_add (300, answer_typing, NULL);
+          win_action ("rename");
           to_type = NULL;
-          CHECK (proposed != NULL && g_str_has_suffix (proposed, "/destra/alfa (copy 2).txt"));
-          CHECK (notice_says ("Cannot copy: “alfa.txt” would go onto itself"));
+          CHECK (refused != NULL && g_str_equal (
+              refused, "There is already one with this name"));
+          CHECK (open_sheet () == NULL);
           /* an error in the log's last line: a warning sign beside it,
            * when the log is on */
           {
@@ -4464,9 +4533,32 @@ test_copy_progress (void)
   g_free (dst);
 }
 
+/* A question nobody answers would wait for ever: it is a failure, and closed. */
+static gboolean
+watch_questions (gpointer unused)
+{
+  static McSheet *seen;
+  static guint    seconds;
+  McSheet        *sheet = window () != NULL ? open_sheet () : NULL;
+
+  seconds = sheet != NULL && sheet == seen ? seconds + 1 : 0;
+  seen = sheet;
+  if (seconds >= 6)
+    {
+      g_printerr ("FAILED (step %u): nobody answered “%s” (%s)\n", step,
+                  gtk_label_get_text (GTK_LABEL (find_widget (mc_sheet_get_widget (sheet), is_named, "sheet-title"))),
+                  mc_sheet_get_note (sheet));
+      failures++;
+      seconds = 0;
+      mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+    }
+  return G_SOURCE_CONTINUE;
+}
+
 static void
 on_startup_done (GApplication *application, gpointer user_data)
 {
+  g_timeout_add_seconds (1, watch_questions, NULL);
   g_timeout_add (400, next_step, NULL);
 }
 

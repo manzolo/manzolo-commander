@@ -233,7 +233,7 @@ deleted, renamed or compressed, and what failed.
   since that program may already be open somewhere else
 - Notices: what a command does, or why it cannot, shows for five seconds at
   the bottom of the window (× closes it). Only an operation that stops
-  halfway still asks to be read in a dialog
+  halfway still asks to be read
 - Commands that make no sense are off, with the reason in the tooltip of
   their icon and in a notice if their key is pressed all the same: copy and
   move between two panels on the same folder, rename and delete on "..",
@@ -338,8 +338,13 @@ With the preview on the whole screen:
 | Right / Left | A song or a video: five seconds on / back |
 | Up / Down | A song or a video: the volume |
 
-In the copy and move dialog the destination can be edited: an existing
-folder receives the items; for a single item, anything else is its new name.
+Copy, move, rename, new folder and delete ask on a sheet that comes down from
+the toolbar, the panels dimmed behind it: Enter does it, Esc or closing the
+window takes it back. *To* is a path with the hints of the path bar (Tab
+completes, Alt+Down lists the recent folders and the bookmarks, the last
+three folders are a click away); *Name*, for a single item, is the name it
+will have there. A whole path that ends with a new name works too. What is
+wrong is said in the sheet, in red, and it stays open to be corrected.
 
 ## Download
 
@@ -578,7 +583,7 @@ None of these needs a display (Compress and the archives need libarchive):
 `tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the
 real application on a Broadway display (GTK's own, drawn in memory, so
 nothing appears on screen), copies, moves and deletes through the real
-dialogs, runs the plugin's action, checks the files on disk and saves
+questions, runs the plugin's action, checks the files on disk and saves
 pictures in `build/snapshots/`. It needs `broadwayd` (`libgtk-3-bin` on
 Debian and Ubuntu). It also checks the activity strip hidden and shown,
 completed copy/delete ordering, creation, rename, errors and compression,
@@ -600,6 +605,8 @@ include/mc-plugin.h   the interface with the plugins: the only public header
 src/main.c            starts the application
 src/app.c             the application: actions, menu bar, shortcuts, settings
 src/window.c          the window: the two panels, the commands, the jobs
+src/sheet.c           a question asked inside the window, over the panels
+src/pathbar.c, src/pathhints.c     the path to click or type, and its hints
 src/panel.c           a panel: path bar, list, marks, sorting
 src/preview.c         the preview pane, and the previewers of images and text
 src/checksums.c       MD5, SHA-1, SHA-256 and SHA-512 of a file, in one reading

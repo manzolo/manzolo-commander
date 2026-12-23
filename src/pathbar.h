@@ -22,6 +22,13 @@ typedef struct {
 } McPathBarCallbacks;
 
 McPathBar *mc_path_bar_new  (const McPathBarCallbacks *callbacks);
+/* The same, always a field to type in, as in a question: the folders chosen
+ * from its lists are told with go(), and Enter is left to who listens to the
+ * "activate" of its entry. */
+McPathBar *mc_path_bar_new_field (const McPathBarCallbacks *callbacks);
+GtkWidget *mc_path_bar_get_entry (McPathBar *bar);
+/* The text of a field, for this folder. */
+void       mc_path_bar_set_text  (McPathBar *bar, const gchar *uri);
 void       mc_path_bar_free (McPathBar *bar);
 
 GtkWidget *mc_path_bar_get_widget (McPathBar *bar);

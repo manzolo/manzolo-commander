@@ -28,6 +28,7 @@ struct _McPathBar {
   gint       fitted_width;
   guint      fit_idle;
   gboolean   show_hidden;
+  gboolean   field;         /* always to type in: mc_path_bar_new_field() */
   gboolean   setting;       /* the text is changed by the program */
   gchar     *hint_folder;   /* whose folders are in hint_names */
   GPtrArray *hint_names;
@@ -425,8 +426,11 @@ on_hint_chosen (GtkEntryCompletion *completion, GtkTreeModel *model,
 static void
 reset_entry (McPathBar *bar)
 {
-  gchar *shown = bar->uri != NULL ? shown_name (bar->uri) : g_strdup ("");
+  gchar *shown;
 
+  if (bar->field)
+    return;
+  shown = bar->uri != NULL ? shown_name (bar->uri) : g_strdup ("");
   set_text (bar, shown);
   g_free (shown);
   show_buttons (bar);
@@ -436,8 +440,11 @@ static void
 on_entry_activate (GtkEntry *entry, gpointer user_data)
 {
   McPathBar *bar = user_data;
-  gchar     *uri = mc_vfs_uri_from_input (gtk_entry_get_text (entry));
+  gchar     *uri;
 
+  if (bar->field)
+    return;
+  uri = mc_vfs_uri_from_input (gtk_entry_get_text (entry));
   reset_entry (bar);
   if (uri != NULL)
     go (bar, uri, bar->uri);
@@ -453,10 +460,23 @@ on_entry_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 
   if (event->keyval == GDK_KEY_Tab && !(event->state & GDK_CONTROL_MASK))
     {
+      gchar   *before = g_strdup (gtk_entry_get_text (GTK_ENTRY (bar->entry)));
+      gboolean more;
+
       complete (bar);
+      more = !g_str_equal (before,
+                           gtk_entry_get_text (GTK_ENTRY (bar->entry)));
+      g_free (before);
+      /* In a question, with nothing to add, it goes to what comes next. */
+      return more || !bar->field;
+    }
+  if (bar->field && event->keyval == GDK_KEY_Down &&
+      (event->state & GDK_MOD1_MASK))
+    {
+      mc_path_bar_show_recent (bar);
       return TRUE;
     }
-  if (event->keyval != GDK_KEY_Escape)
+  if (bar->field || event->keyval != GDK_KEY_Escape)
     return FALSE;
   reset_entry (bar);
   bar->callbacks.leave (bar->callbacks.user_data);
@@ -782,8 +802,10 @@ mc_path_bar_browse (McPathBar *bar)
     return;
   bar->callbacks.focused (bar->callbacks.user_data);
   bar->chooser = gtk_file_chooser_native_new (
-      "Go to Folder", GTK_WINDOW (gtk_widget_get_toplevel (bar->row)),
-      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Open", "_Cancel");
+      bar->field ? "Choose a Folder" : "Go to Folder",
+      GTK_WINDOW (gtk_widget_get_toplevel (bar->row)),
+      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+      bar->field ? "_Choose" : "_Open", "_Cancel");
   gtk_native_dialog_set_modal (GTK_NATIVE_DIALOG (bar->chooser), TRUE);
   gtk_file_chooser_set_show_hidden (GTK_FILE_CHOOSER (bar->chooser),
                                     bar->show_hidden);
@@ -925,6 +947,36 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
   g_object_ref (bar->browse);
   g_object_ref (bar->arrow);
   return bar;
+}
+
+McPathBar *
+mc_path_bar_new_field (const McPathBarCallbacks *callbacks)
+{
+  McPathBar *bar = mc_path_bar_new (callbacks);
+
+  bar->field = TRUE;
+  gtk_stack_set_visible_child (GTK_STACK (bar->stack), bar->entry);
+  gtk_style_context_add_class (gtk_widget_get_style_context (bar->row),
+                               "mc-typing");
+  return bar;
+}
+
+GtkWidget *
+mc_path_bar_get_entry (McPathBar *bar)
+{
+  return bar->entry;
+}
+
+void
+mc_path_bar_set_text (McPathBar *bar, const gchar *uri)
+{
+  gchar *shown = shown_name (uri);
+
+  g_free (bar->uri);
+  bar->uri = g_strdup (uri);    /* where Browse starts from */
+  set_text (bar, shown);
+  gtk_editable_set_position (GTK_EDITABLE (bar->entry), -1);
+  g_free (shown);
 }
 
 void
