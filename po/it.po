@@ -1395,23 +1395,8 @@ msgstr "C'è già un file con questo nome."
 msgid "Compress"
 msgstr "Comprimi"
 
-msgid "C_ompress"
-msgstr "C_omprimi"
-
-msgid "_Format:"
-msgstr "_Formato:"
-
-msgid "zip (opens everywhere)"
-msgstr "zip (si apre dappertutto)"
-
-msgid "tar.gz (keeps Linux permissions)"
-msgstr "tar.gz (tiene i permessi di Linux)"
-
 msgid "Compress…"
 msgstr "Comprimi…"
-
-msgid "Puts files and folders into a zip or a tar.gz"
-msgstr "Mette file e cartelle in uno zip o in un tar.gz"
 
 msgid "%s changed while it was being compressed: try again"
 msgstr "%s è cambiato durante la compressione: riprova"
@@ -1673,3 +1658,144 @@ msgstr "_Lascia stare"
 
 msgid "It replaces the one that is there: %s"
 msgstr "Sostituisce quello che c'è: %s"
+
+msgid "The password is not right"
+msgstr "La password non è giusta"
+
+msgid "It is protected by a password"
+msgstr "È protetto da una password"
+
+msgid "It is protected by a password, and opening it takes the program 7zip, which is not installed"
+msgstr "È protetto da una password, e per aprirlo serve il programma 7zip, che non è installato"
+
+msgid "The password is not right, or the archive is damaged"
+msgstr "La password non è giusta, o l’archivio è rovinato"
+
+msgid "The archive is good"
+msgstr "L’archivio è a posto"
+
+msgid "Extracted to %s"
+msgstr "Estratto in %s"
+
+msgid "Extracted %u archives, the last to %s"
+msgstr "Estratti %u archivi, l’ultimo in %s"
+
+msgid "Check of an archive cancelled"
+msgstr "Verifica di un archivio annullata"
+
+msgid "Extraction cancelled"
+msgstr "Estrazione annullata"
+
+msgid "The archive is not good"
+msgstr "L’archivio non è a posto"
+
+msgid "Could not extract"
+msgstr "Estrazione non riuscita"
+
+msgid "%u archives"
+msgstr "%u archivi"
+
+msgid "Checking"
+msgstr "Verifica"
+
+msgid "Extracting"
+msgstr "Estrazione"
+
+msgid "Extract Here"
+msgstr "Estrai qui"
+
+msgid "Extract to the Other Panel"
+msgstr "Estrai nell’altro pannello"
+
+msgid "Check Archive"
+msgstr "Verifica archivio"
+
+msgid "This archive cannot have a password here"
+msgstr "Qui questo archivio non può avere una password"
+
+msgid "For a password it takes the program 7zip, which is not installed here."
+msgstr "Per la password serve il programma 7zip, che qui non è installato."
+
+msgid "A tar cannot have a password: choose zip or 7z for that."
+msgstr "Un tar non può avere una password: per quella scegli zip o 7z."
+
+msgid "With a password (AES-256) 7-Zip opens it, the Explorer of Windows perhaps not. The names of the files can still be seen: 7z hides them. If you lose the password, the files are lost."
+msgstr "Con la password (AES-256) lo apre 7-Zip, Esplora file di Windows forse no. I nomi dei file si vedono comunque: il 7z li nasconde. Se perdi la password, i file non si recuperano."
+
+msgid "The names of the files are hidden too. If you lose the password, the files are lost."
+msgstr "Sono nascosti anche i nomi dei file. Se perdi la password, i file non si recuperano."
+
+msgid "Opens everywhere, on Windows and on a phone too."
+msgstr "Si apre dappertutto, anche su Windows e sul telefono."
+
+msgid "Small files; with a password it hides the names too."
+msgstr "File piccoli; con la password nasconde anche i nomi."
+
+msgid "Very fast, and small: for keeping things on Linux."
+msgstr "Velocissimo e piccolo: per conservare le cose su Linux."
+
+msgid "Among the smallest, but slow to make."
+msgstr "Fra i più piccoli, ma lento da creare."
+
+msgid "The usual one on Linux; keeps rights and links."
+msgstr "Il solito su Linux; tiene permessi e collegamenti."
+
+msgid "For who asks for it: xz and zst do better."
+msgstr "Per chi lo chiede: xz e zst fanno meglio."
+
+msgid "The two passwords are not the same."
+msgstr "Le due password non sono uguali."
+
+msgid "Password (optional)"
+msgstr "Password (facoltativa)"
+
+msgid "Repeat the password"
+msgstr "Ripeti la password"
+
+msgid "Fast"
+msgstr "Veloce"
+
+msgid "Normal"
+msgstr "Normale"
+
+msgid "Best"
+msgstr "Massima"
+
+msgid "Compress “%s”"
+msgstr "Comprimi «%s»"
+
+msgid "Compress %u items"
+msgstr "Comprimi %u elementi"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Compression"
+msgstr "Compressione"
+
+msgid "Puts files and folders into an archive, with a password too"
+msgstr "Mette file e cartelle in un archivio, anche con una password"
+
+msgid "Show"
+msgstr "Mostra"
+
+msgid "Trying it…"
+msgstr "La provo…"
+
+msgid "Remembered only until the program is closed"
+msgstr "Ricordata solo finché il programma è aperto"
+
+msgid "“%s” asks for a password"
+msgstr "«%s» chiede una password"
+
+msgid "without it only the names of the files can be seen"
+msgstr "senza, si vedono solo i nomi dei file"
+
+msgid "the names of the files are hidden too"
+msgstr "sono nascosti anche i nomi dei file"
+
+msgid "Password"
+msgstr "Password"
+
+msgid "Names Only"
+msgstr "Solo i nomi"

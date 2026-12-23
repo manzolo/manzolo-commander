@@ -25,9 +25,42 @@ struct _Node {
   gboolean    renamed;          /* it, or a folder above */
 };
 
+/* What a password keeps closed, and can open: only what this program knows
+ * how to open counts. */
+typedef enum {
+  STORE_OPEN,
+  STORE_CONTENTS_LOCKED,        /* the names can be read */
+  STORE_ALL_LOCKED
+} StoreLock;
+
 /* Reads what is in it, not the contents. The path of a local file. */
 Store *store_open (const gchar *path, GCancellable *cancellable,
                    GError **error);
+
+/* The same with the password, NULL for none. `lock` says what it takes one
+ * for, whether it was given or not, and also when NULL comes back. The
+ * password is tried only on the names, if they need it: see
+ * store_try_password(). */
+Store *store_open_with (const gchar *path, const gchar *password,
+                        StoreLock *lock, GCancellable *cancellable,
+                        GError **error);
+
+/* Is it the right one? Reads a file of the archive to know. */
+gboolean store_try_password (const gchar *path, const gchar *password,
+                             GCancellable *cancellable, GError **error);
+
+StoreLock    store_get_lock     (const Store *store);
+const gchar *store_get_password (const Store *store);
+/* Only the program 7z reads it. */
+gboolean     store_needs_seven  (const Store *store);
+
+/* "a/b" for "./a//b/", "" for the top; NULL for a name that leads out. To be
+ * freed. */
+gchar *store_clean_path (const gchar *raw);
+
+/* Which file is at `path` now: it changes with the file. NULL if there is
+ * none. To be freed. */
+gchar *store_stamp (const gchar *path);
 Store *store_ref  (Store *store);
 void   store_free (Store *store);       /* gives one back */
 

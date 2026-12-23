@@ -10,6 +10,7 @@
 
 static GPtrArray *providers;    /* const McVfs*, the first asked last */
 static GPtrArray *batches;      /* const McVfsBatch*, or NULL, one for each */
+static GPtrArray *locks;        /* const McVfsLock*, or NULL, one for each */
 
 void
 mc_vfs_init (void)
@@ -20,6 +21,8 @@ mc_vfs_init (void)
   g_ptr_array_add (providers, (gpointer) mc_vfs_gio ());
   batches = g_ptr_array_new ();
   g_ptr_array_add (batches, NULL);
+  locks = g_ptr_array_new ();
+  g_ptr_array_add (locks, NULL);
 }
 
 void
@@ -30,6 +33,7 @@ mc_vfs_register (const McVfs *vfs)
   mc_vfs_init ();
   g_ptr_array_add (providers, (gpointer) vfs);
   g_ptr_array_add (batches, NULL);
+  g_ptr_array_add (locks, NULL);
 }
 
 void
@@ -55,6 +59,32 @@ mc_vfs_get_batch (const McVfs *vfs)
     if (g_ptr_array_index (providers, i) == vfs)
       return g_ptr_array_index (batches, i);
   return NULL;
+}
+
+void
+mc_vfs_register_lock (const McVfs *vfs, const McVfsLock *lock)
+{
+  guint i;
+
+  g_return_if_fail (vfs != NULL && lock != NULL && lock->state != NULL &&
+                    lock->unlock != NULL);
+  mc_vfs_init ();
+  for (i = 1; i < providers->len; i++)
+    if (g_ptr_array_index (providers, i) == vfs)
+      g_ptr_array_index (locks, i) = (gpointer) lock;
+}
+
+const McVfsLock *
+mc_vfs_get_lock (const gchar *uri)
+{
+  const McVfs     *vfs = mc_vfs_for_uri (uri);
+  const McVfsLock *lock = NULL;
+  guint            i;
+
+  for (i = 0; i < providers->len; i++)
+    if (g_ptr_array_index (providers, i) == vfs)
+      lock = g_ptr_array_index (locks, i);
+  return lock != NULL && lock->state (uri) != MC_LOCK_NONE ? lock : NULL;
 }
 
 void
@@ -108,6 +138,7 @@ mc_vfs_forget_providers_after (guint n_providers)
     {
       g_ptr_array_set_size (providers, n_providers);
       g_ptr_array_set_size (batches, n_providers);
+      g_ptr_array_set_size (locks, n_providers);
     }
 }
 
@@ -310,7 +341,8 @@ mc_entry_format_mode (const McEntry *entry)
   if (entry->mode == 0)
     return g_strdup ("");
 
-  text[0] = entry->is_symlink ? 'l' : S_ISDIR (entry->mode) ? 'd' : '-';
+  text[0] = entry->is_symlink ? 'l' : entry->is_dir ||
+            S_ISDIR (entry->mode) ? 'd' : '-';
   for (i = 0; i < 9; i++)
     text[i + 1] = (entry->mode & (1u << (8 - i))) ? bits[i] : '-';
   text[10] = '\0';

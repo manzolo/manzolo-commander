@@ -4,9 +4,7 @@
 #ifndef MANZOLO_COMMANDER_SHEET_H
 #define MANZOLO_COMMANDER_SHEET_H
 
-#include <gtk/gtk.h>
-
-typedef struct _McSheet McSheet;
+#include "mc-plugin.h"         /* McSheet, McSheetCheck */
 
 /* Over what `host` holds. `icon` goes beside the title (may be NULL);
  * `detail` is the small line under it (may be NULL). */
@@ -26,6 +24,10 @@ void mc_sheet_add_field (McSheet *sheet, const gchar *label, GtkWidget *field);
 GtkWidget *mc_sheet_add_entry (McSheet *sheet, const gchar *label,
                                const gchar *text);
 
+/* For a password: what is typed is not seen. With `box`, "Show" is beside it,
+ * and `*box` is what to put in the sheet. */
+GtkWidget *mc_sheet_password_new (McSheet *sheet, GtkWidget **box);
+
 /* The line beside the answers: something to know, or what is wrong. */
 void mc_sheet_set_note (McSheet *sheet, const gchar *text, gboolean problem);
 
@@ -39,7 +41,6 @@ void mc_sheet_accept (McSheet *sheet);
 
 /* Asked before an answer other than Cancel closes the sheet: FALSE keeps it
  * open, the reason having been told with mc_sheet_set_note(). */
-typedef gboolean (*McSheetCheck) (McSheet *sheet, gpointer user_data);
 void mc_sheet_set_check (McSheet *sheet, McSheetCheck check,
                          gpointer user_data);
 
@@ -53,6 +54,9 @@ McSheet *mc_sheet_shown (GtkOverlay *host);
 void mc_sheet_key (McSheet *sheet, GdkEventKey *event);
 /* As a click on that answer. */
 void mc_sheet_respond (McSheet *sheet, gint response);
+
+/* During the check: the answer that was given. */
+gint mc_sheet_get_given (McSheet *sheet);
 
 /* For the tests. */
 GtkWidget   *mc_sheet_get_widget (McSheet *sheet);

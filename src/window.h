@@ -5,6 +5,8 @@
 
 #include <gtk/gtk.h>
 
+#include "mc-plugin.h"
+
 GtkWidget *mc_window_new (GtkApplication *app);
 
 /* Applies the current view settings (hidden files, previews and activity). */
@@ -42,6 +44,19 @@ void mc_window_refresh_drives    (GtkWidget *window);
 
 /* The left (0) or the right (1) panel, a McPanel* (see panel.h). */
 gpointer mc_window_get_panel (GtkWidget *window, gint side);
+
+/* Asks for the password of a place that is locked (see McVfsLock), and tries
+ * it. Without `contents`, going in only to see the names is an answer too.
+ * TRUE if the place can be read now, or was not locked. */
+gboolean mc_window_unlock (GtkWidget *window, const gchar *uri,
+                           gboolean contents);
+
+/* For the plugins: a sheet over the panels, NULL if one is there already;
+ * what is selected, told under its title; the folder of the other panel. */
+McSheet *mc_window_sheet_new      (GtkWidget *window, const gchar *icon,
+                                   const gchar *title);
+void     mc_window_describe       (McSheet *sheet, const McSelection *selection);
+gchar   *mc_window_other_location (GtkWidget *window);
 
 /* Records a completed operation or failure, on the main thread. */
 void mc_window_log_activity (GtkWidget *window, const gchar *message);

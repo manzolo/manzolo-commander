@@ -1354,6 +1354,188 @@ title_for (const gchar *verb, const GPtrArray *items, const gchar *end)
   return title;
 }
 
+/* ---- sheets of the plugins, and passwords ------------------------------- */
+
+McSheet *
+mc_window_sheet_new (GtkWidget *window, const gchar *icon, const gchar *title)
+{
+  McWindow *w = get_data (window);
+
+  if (w == NULL || gtk_widget_in_destruction (window) || is_asking (w))
+    return NULL;
+  return sheet_new (w, icon, title, NULL);
+}
+
+void
+mc_window_describe (McSheet *sheet, const McSelection *selection)
+{
+  GPtrArray *items = g_ptr_array_new ();
+  gchar     *folder = folder_name (selection->directory_uri);
+  gchar     *from = g_strdup_printf (_("from %s"), folder);
+  guint      i;
+
+  for (i = 0; i < selection->n_entries; i++)
+    g_ptr_array_add (items, (gpointer) selection->entries[i]);
+  /* It stops when the sheet goes. */
+  g_signal_connect_swapped (mc_sheet_get_widget (sheet), "destroy",
+                            G_CALLBACK (stop_telling),
+                            tell_about (sheet, items, FALSE, from));
+  g_free (from);
+  g_free (folder);
+  g_ptr_array_unref (items);
+}
+
+gchar *
+mc_window_other_location (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  return w != NULL ? g_strdup (mc_panel_get_location (other_panel (w))) : NULL;
+}
+
+typedef struct {
+  const McVfsLock *lock;
+  const gchar     *uri;
+  GtkWidget       *entry;
+  GMainLoop       *loop;
+  GCancellable    *cancellable;
+  gchar           *password;    /* NULL: only the names */
+  gboolean         right;
+  GError          *error;
+} Unlocking;
+
+static gboolean
+unlock_tried (gpointer user_data)
+{
+  g_main_loop_quit (((Unlocking *) user_data)->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer
+unlock_thread (gpointer user_data)
+{
+  Unlocking *u = user_data;
+
+  u->right = u->lock->unlock (u->uri, u->password, u->cancellable, &u->error);
+  g_idle_add (unlock_tried, u);
+  return NULL;
+}
+
+/* It can take a moment, or more if what is read to know is large: the window
+ * stays alive, and Cancel stops it. */
+static gboolean
+check_password (McSheet *sheet, gpointer user_data)
+{
+  Unlocking *u = user_data;
+  GtkWidget *cancel = mc_sheet_get_answer (sheet, GTK_RESPONSE_CANCEL);
+  GtkWidget *paper = g_object_ref (mc_sheet_get_widget (sheet));
+  GtkWidget *entry = g_object_ref (u->entry);
+  GThread   *thread;
+
+  u->password = mc_sheet_get_given (sheet) == GTK_RESPONSE_OK
+      ? g_strdup (gtk_entry_get_text (GTK_ENTRY (entry))) : NULL;
+  u->cancellable = g_cancellable_new ();
+  u->loop = g_main_loop_new (NULL, FALSE);
+  g_object_ref (cancel);
+  mc_sheet_set_note (sheet, _("Trying it…"), FALSE);
+  g_object_set (entry, "editable", FALSE, NULL);
+  g_signal_connect_swapped (cancel, "clicked",
+                            G_CALLBACK (g_cancellable_cancel), u->cancellable);
+  g_signal_connect_swapped (paper, "destroy",
+                            G_CALLBACK (g_cancellable_cancel), u->cancellable);
+  thread = g_thread_new ("mc-unlock", unlock_thread, u);
+  g_main_loop_run (u->loop);
+  g_thread_join (thread);
+  g_signal_handlers_disconnect_by_data (cancel, u->cancellable);
+  g_signal_handlers_disconnect_by_data (paper, u->cancellable);
+  /* The window may have gone meanwhile, with all that was in it. */
+  if (!gtk_widget_in_destruction (paper) &&
+      gtk_widget_get_parent (paper) != NULL)
+    {
+      g_object_set (entry, "editable", TRUE, NULL);
+      if (!u->right)
+        {
+          gtk_widget_grab_focus (entry);      /* all of it selected */
+          mc_sheet_set_note (sheet, u->error != NULL &&
+                                 !g_cancellable_is_cancelled (u->cancellable)
+                             ? u->error->message : NULL, TRUE);
+        }
+    }
+  g_object_unref (cancel);
+  g_object_unref (paper);
+  g_object_unref (entry);
+  g_clear_error (&u->error);
+  g_clear_pointer (&u->password, g_free);
+  g_main_loop_unref (u->loop);
+  g_object_unref (u->cancellable);
+  return u->right;
+}
+
+static void
+on_password_typed (GtkEditable *entry, gpointer user_data)
+{
+  McSheet *sheet = user_data;
+
+  mc_sheet_set_note (sheet, _("Remembered only until the program is closed"),
+                     FALSE);
+  mc_sheet_allow (sheet, *gtk_entry_get_text (GTK_ENTRY (entry)) != '\0');
+}
+
+/* The name of the archive `uri` is in: the top of its provider. */
+static gchar *
+name_of_top (const gchar *uri)
+{
+  const McVfs *vfs = mc_vfs_for_uri (uri);
+  gchar       *at = g_strdup (uri), *up, *name;
+
+  while ((up = vfs->get_parent (at)) != NULL && mc_vfs_for_uri (up) == vfs)
+    {
+      g_free (at);
+      at = up;
+    }
+  g_free (up);
+  name = folder_name (at);
+  g_free (at);
+  return name;
+}
+
+gboolean
+mc_window_unlock (GtkWidget *window, const gchar *uri, gboolean contents)
+{
+  McWindow  *w = get_data (window);
+  Unlocking  u = { mc_vfs_get_lock (uri), uri };
+  McSheet   *sheet;
+  GtkWidget *box;
+  gchar     *name, *title;
+  gboolean   names, open;
+
+  if (u.lock == NULL)
+    return TRUE;
+  if (w == NULL || gtk_widget_in_destruction (window) || is_asking (w))
+    return FALSE;
+  names = u.lock->state (uri) == MC_LOCK_CONTENTS;
+  name = name_of_top (uri);
+  title = g_strdup_printf (_("“%s” asks for a password"), name);
+  sheet = sheet_new (w, "lock", title,
+                     names ? _("without it only the names of the files can be seen")
+                           : _("the names of the files are hidden too"));
+  u.entry = mc_sheet_password_new (sheet, &box);
+  gtk_widget_set_name (u.entry, "sheet-password");
+  mc_sheet_add_field (sheet, _("Password"), box);
+  mc_sheet_add_answer (sheet, _("Cancel"), GTK_RESPONSE_CANCEL);
+  if (names && !contents)
+    mc_sheet_add_answer (sheet, _("Names Only"), GTK_RESPONSE_NO);
+  mc_sheet_add_answer (sheet, _("Open"), GTK_RESPONSE_OK);
+  mc_sheet_set_check (sheet, check_password, &u);
+  g_signal_connect (u.entry, "changed", G_CALLBACK (on_password_typed), sheet);
+  on_password_typed (GTK_EDITABLE (u.entry), sheet);
+  open = mc_sheet_run (sheet, u.entry) != GTK_RESPONSE_CANCEL;
+  mc_sheet_free (sheet);
+  g_free (title);
+  g_free (name);
+  return open;
+}
+
 /* Delete or wastebasket: whether to go on. */
 static gboolean
 ask_removal (McWindow *w, const GPtrArray *items, const gchar *question,
@@ -5520,13 +5702,19 @@ on_panel_bookmarks (McPanel *panel, gpointer user_data)
   return w->bookmarks;
 }
 
+static gboolean
+on_panel_locked (McPanel *panel, const gchar *uri, gpointer user_data)
+{
+  return mc_window_unlock (((McWindow *) user_data)->window, uri, FALSE);
+}
+
 GtkWidget *
 mc_window_new (GtkApplication *app)
 {
   static const McPanelCallbacks callbacks_template = {
     on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
     on_cursor_moved, on_marks_changed, on_dropped, on_panel_note,
-    on_panel_bookmarks, NULL
+    on_panel_bookmarks, on_panel_locked, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();

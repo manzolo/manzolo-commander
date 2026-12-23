@@ -142,6 +142,32 @@ mc_sheet_add_entry (McSheet *s, const gchar *label, const gchar *text)
   return entry;
 }
 
+GtkWidget *
+mc_sheet_password_new (McSheet *s, GtkWidget **box)
+{
+  GtkWidget *entry = gtk_entry_new ();
+  GtkWidget *reveal;
+
+  gtk_entry_set_visibility (GTK_ENTRY (entry), FALSE);
+  gtk_entry_set_input_purpose (GTK_ENTRY (entry), GTK_INPUT_PURPOSE_PASSWORD);
+  gtk_entry_set_width_chars (GTK_ENTRY (entry), 10);
+  g_signal_connect_swapped (entry, "activate", G_CALLBACK (mc_sheet_accept), s);
+  if (box == NULL)
+    {
+      styled (entry, "mc-field");
+      return entry;
+    }
+  *box = styled (gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), "mc-field");
+  reveal = styled (gtk_toggle_button_new_with_label (_("Show")), "mc-reveal");
+  gtk_button_set_relief (GTK_BUTTON (reveal), GTK_RELIEF_NONE);
+  gtk_widget_set_valign (reveal, GTK_ALIGN_CENTER);
+  g_object_bind_property (reveal, "active", entry, "visibility",
+                          G_BINDING_DEFAULT);
+  gtk_box_pack_start (GTK_BOX (*box), entry, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (*box), reveal, FALSE, FALSE, 0);
+  return entry;
+}
+
 void
 mc_sheet_set_note (McSheet *s, const gchar *text, gboolean problem)
 {
@@ -278,6 +304,7 @@ mc_sheet_respond (McSheet *s, gint response)
   if (response != GTK_RESPONSE_CANCEL && s->check != NULL)
     {
       s->checking = TRUE;
+      s->response = response;
       good = s->check (s, s->check_data);
       s->checking = FALSE;
       if (!good || s->answered)
@@ -286,6 +313,12 @@ mc_sheet_respond (McSheet *s, gint response)
   s->response = response;
   s->answered = TRUE;
   g_main_loop_quit (s->loop);
+}
+
+gint
+mc_sheet_get_given (McSheet *s)
+{
+  return s->response;
 }
 
 void
@@ -386,6 +419,13 @@ mc_sheet_key (McSheet *s, GdkEventKey *event)
   if (event->keyval == GDK_KEY_Escape)
     {
       mc_sheet_respond (s, GTK_RESPONSE_CANCEL);
+      return;
+    }
+  /* One of a few to choose from: the arrows choose, Enter is for the sheet. */
+  if (GTK_IS_RADIO_BUTTON (focus) &&
+      (event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_KP_Enter))
+    {
+      mc_sheet_accept (s);
       return;
     }
   if (GTK_IS_BUTTON (focus) &&

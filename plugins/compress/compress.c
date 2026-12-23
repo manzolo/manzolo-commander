@@ -1,11 +1,12 @@
 /* compress.c - "Compress…" in the context menu: the selected files and
- * folders into a zip or a tar.gz, next to them, in the background. */
+ * folders into an archive next to them, in the background. */
 #include <mc-plugin.h>
 
 #include <string.h>
 
 #include "compress-core.h"
 
+#include "../job-dialog.h"
 #include "../plugin-i18n.h"
 
 static const McHostApi *host;
@@ -15,264 +16,293 @@ static const McHostApi *host;
 typedef struct {
   gchar         *archive;
   CompressFormat format;
+  CompressLevel  level;
+  gchar         *password;
   gchar         *dir;
   gchar        **names;
-  GCancellable  *cancellable;
-  GtkWidget     *dialog;      /* the progress, until it is over */
-  GtkWidget     *bar;
-  GtkWindow     *parent;
-  gulong         parent_closing; /* its delete-event, while the work runs */
-  gboolean       close_parent;   /* asked to close: done once it stops */
-  /* Written by the worker, read by the timer. */
-  volatile gint  permille;
+  volatile gint *permille;
 } Job;
 
 static void
-job_free (Job *job)
+wipe (gchar *password)
 {
+  if (password != NULL)
+    memset (password, 0, strlen (password));
+  g_free (password);
+}
+
+static void
+job_free (gpointer data)
+{
+  Job *job = data;
+
+  wipe (job->password);
   g_free (job->archive);
   g_free (job->dir);
   g_strfreev (job->names);
-  g_object_unref (job->cancellable);
-  g_clear_object (&job->parent);
   g_free (job);
 }
 
 static void
 on_progress (guint64 done, guint64 total, gpointer user_data)
 {
-  Job *job = user_data;
-
-  g_atomic_int_set (&job->permille,
+  g_atomic_int_set (((Job *) user_data)->permille,
                     total > 0 ? (gint) (done * 1000 / total) : 0);
 }
 
 static gboolean
-show_progress (gpointer user_data)
+work (gpointer data, volatile gint *permille, GCancellable *cancellable,
+      GError **error)
 {
-  Job *job = user_data;
+  Job            *job = data;
+  CompressOptions options = { job->format, job->level, job->password };
 
-  if (job->bar == NULL)
-    return G_SOURCE_REMOVE;
-  gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (job->bar),
-                                 g_atomic_int_get (&job->permille) / 1000.0);
-  return G_SOURCE_CONTINUE;
+  job->permille = permille;
+  return compress_run (job->archive, &options, job->dir,
+                       (const gchar *const *) job->names, on_progress, job,
+                       cancellable, error);
 }
 
 static void
-work (GTask *task, gpointer source, gpointer task_data,
-      GCancellable *cancellable)
+on_done (GtkWindow *window, gpointer data, const GError *error)
 {
-  Job    *job = task_data;
-  GError *error = NULL;
+  Job     *job = data;
+  gboolean cancelled = g_error_matches (error, G_IO_ERROR,
+                                        G_IO_ERROR_CANCELLED);
+  gchar   *text;
 
-  if (compress_run (job->archive, job->format, job->dir,
-                    (const gchar *const *) job->names, on_progress, job,
-                    cancellable, &error))
-    g_task_return_boolean (task, TRUE);
+  if (error == NULL)
+    text = g_strdup_printf (_("Compressed %u items to %s"),
+                            g_strv_length (job->names), job->archive);
   else
-    g_task_return_error (task, error);
-}
-
-static void
-on_done (GObject *source, GAsyncResult *result, gpointer user_data)
-{
-  Job    *job = g_task_get_task_data (G_TASK (result));
-  GError *error = NULL;
-  guint   timer = GPOINTER_TO_UINT (user_data);
-
-  g_source_remove (timer);
-  job->bar = NULL;
-  gtk_widget_destroy (job->dialog);
-  g_clear_object (&job->dialog);
-  g_signal_handler_disconnect (job->parent, job->parent_closing);
-  if (!g_task_propagate_boolean (G_TASK (result), &error))
-    {
-      gchar *text = g_strdup_printf (_("%s — Compressing %s: %s"),
-          g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
-              ? _("Cancelled") : _("Error"), job->archive, error->message);
-
-      host->log_activity (job->parent, text);
-      g_free (text);
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        host->show_message (job->parent, _("Could not compress"),
-                            error->message);
-      g_error_free (error);
-    }
-  else
-    {
-      gchar *text = g_strdup_printf (_("Compressed %u items to %s"),
-                                     g_strv_length (job->names), job->archive);
-
-      host->log_activity (job->parent, text);
-      g_free (text);
-    }
-  host->refresh_panels ();
-  if (job->close_parent)
-    gtk_window_close (job->parent);
-  if (g_application_get_default () != NULL)
-    g_application_release (g_application_get_default ());
-}
-
-/* The window closed (or the program quit) while compressing: the work is
- * cancelled, its half-made archive removed, and then the window closes. */
-static gboolean
-on_parent_closing (GtkWidget *window, GdkEvent *event, gpointer user_data)
-{
-  Job *job = user_data;
-
-  job->close_parent = TRUE;
-  g_cancellable_cancel (job->cancellable);
-  return TRUE;
-}
-
-static void
-on_progress_response (GtkDialog *dialog, gint response, gpointer user_data)
-{
-  Job *job = user_data;
-
-  g_cancellable_cancel (job->cancellable);
-}
-
-static gboolean
-on_progress_closed (GtkWidget *dialog, GdkEvent *event, gpointer user_data)
-{
-  Job *job = user_data;
-
-  g_cancellable_cancel (job->cancellable);
-  return TRUE;
-}
-
-static void
-start (Job *job)
-{
-  GTask     *task;
-  GtkWidget *area, *label;
-  gchar     *name = g_path_get_basename (job->archive);
-  gchar     *text = g_strdup_printf (_("Writing “%s”…"), name);
-  guint      timer;
-
-  /* Held until the work is over: nothing else destroys it under us. */
-  job->dialog = g_object_ref_sink (gtk_dialog_new_with_buttons (
-      _("Compressing"), job->parent, 0, _("_Cancel"), GTK_RESPONSE_CANCEL, NULL));
-  area = gtk_dialog_get_content_area (GTK_DIALOG (job->dialog));
-  g_object_set (area, "margin", 12, "spacing", 8, NULL);
-  label = gtk_label_new (text);
-  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
-  job->bar = gtk_progress_bar_new ();
-  gtk_widget_set_size_request (job->bar, 360, -1);
-  gtk_container_add (GTK_CONTAINER (area), label);
-  gtk_container_add (GTK_CONTAINER (area), job->bar);
-  g_signal_connect (job->dialog, "response",
-                    G_CALLBACK (on_progress_response), job);
-  /* Closing it is cancelling it; it goes when the work stops. */
-  g_signal_connect (job->dialog, "delete-event",
-                    G_CALLBACK (on_progress_closed), job);
-  gtk_widget_show_all (job->dialog);
-  job->parent_closing = g_signal_connect (
-      job->parent, "delete-event", G_CALLBACK (on_parent_closing), job);
-  /* The program stays until the work has stopped and cleaned up. */
-  if (g_application_get_default () != NULL)
-    g_application_hold (g_application_get_default ());
-
-  timer = g_timeout_add (100, show_progress, job);
-  task = g_task_new (NULL, job->cancellable, on_done, GUINT_TO_POINTER (timer));
-  g_task_set_task_data (task, job, (GDestroyNotify) job_free);
-  g_task_run_in_thread (task, work);
-  g_object_unref (task);
+    text = g_strdup_printf (_("%s — Compressing %s: %s"),
+                            cancelled ? _("Cancelled") : _("Error"),
+                            job->archive, error->message);
+  host->log_activity (window, text);
   g_free (text);
-  g_free (name);
+  if (error != NULL && !cancelled)
+    host->show_message (window, _("Could not compress"), error->message);
 }
 
 /* ---- the question ------------------------------------------------------- */
 
 typedef struct {
-  GtkWidget *dialog;
+  McSheet   *sheet;
   GtkWidget *entry;
-  GtkWidget *format;
-  GtkWidget *problem;
+  GtkWidget *formats[COMPRESS_N_FORMATS];
+  GtkWidget *levels[3];
+  GtkWidget *what;              /* what the format is good for */
+  GtkWidget *secret;            /* the box of both passwords */
+  GtkWidget *password, *again;
+  GtkWidget *warning;
   gchar     *dir;
-  gchar    **names;
-  CompressFormat shown;     /* the format the name's extension is for */
+  gchar     *room;              /* "38 GB free there", or NULL */
+  CompressFormat shown;         /* the format the name's extension is for */
 } Ask;
 
-static void
-ask_free (Ask *ask)
+static gint
+chosen (GtkWidget *const *buttons, gint n)
 {
-  g_free (ask->dir);
-  g_strfreev (ask->names);
-  g_free (ask);
+  while (--n > 0 &&
+         !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (buttons[n])))
+    ;
+  return n;
 }
 
-static CompressFormat
-chosen_format (Ask *ask)
+static const gchar *
+password_of (Ask *ask)
 {
-  return gtk_combo_box_get_active (GTK_COMBO_BOX (ask->format)) == 1
-             ? COMPRESS_TAR_GZ
-             : COMPRESS_ZIP;
+  const gchar *text = gtk_entry_get_text (GTK_ENTRY (ask->password));
+
+  return gtk_widget_get_sensitive (ask->secret) && *text != '\0' ? text : NULL;
+}
+
+/* What there is to know of the password, for the format chosen. */
+static void
+update_warning (Ask *ask)
+{
+  GtkStyleContext *style = gtk_widget_get_style_context (ask->warning);
+  const gchar     *text = NULL;
+
+  if (ask->shown == COMPRESS_7Z && !compress_can_lock (COMPRESS_7Z))
+    text = _("For a password it takes the program 7zip, which is not "
+             "installed here.");
+  else if (!compress_can_lock (ask->shown))
+    text = _("A tar cannot have a password: choose zip or 7z for that.");
+  gtk_style_context_remove_class (style, "mc-sheet-warning");
+  if (text == NULL && password_of (ask) != NULL)
+    {
+      gtk_style_context_add_class (style, "mc-sheet-warning");
+      text = ask->shown == COMPRESS_ZIP
+          ? _("With a password (AES-256) 7-Zip opens it, the Explorer of "
+              "Windows perhaps not. The names of the files can still be "
+              "seen: 7z hides them. If you lose the password, the files are "
+              "lost.")
+          : _("The names of the files are hidden too. If you lose the "
+              "password, the files are lost.");
+    }
+  gtk_label_set_text (GTK_LABEL (ask->warning), text != NULL ? text : "");
+  gtk_widget_set_visible (ask->warning, text != NULL);
+}
+
+static void
+on_typed (GtkWidget *entry, gpointer user_data)
+{
+  Ask *ask = user_data;
+
+  host->sheet_set_note (ask->sheet, ask->room, FALSE);
+  update_warning (ask);
 }
 
 /* Another format: the name takes its extension. */
 static void
-on_format_changed (GtkComboBox *combo, gpointer user_data)
+on_format_chosen (GtkToggleButton *button, gpointer user_data)
 {
+  static const gchar *const good_for[COMPRESS_N_FORMATS] = {
+    N_ ("Opens everywhere, on Windows and on a phone too."),
+    N_ ("Small files; with a password it hides the names too."),
+    N_ ("Very fast, and small: for keeping things on Linux."),
+    N_ ("Among the smallest, but slow to make."),
+    N_ ("The usual one on Linux; keeps rights and links."),
+    N_ ("For who asks for it: xz and zst do better."),
+  };
   Ask         *ask = user_data;
   const gchar *old_ext = compress_extension (ask->shown);
   const gchar *text = gtk_entry_get_text (GTK_ENTRY (ask->entry));
-  gchar       *stem;
-  gchar       *name;
+  gchar       *stem, *name;
 
-  ask->shown = chosen_format (ask);
+  if (!gtk_toggle_button_get_active (button))
+    return;                     /* the one left: the other comes too */
+  ask->shown = chosen (ask->formats, COMPRESS_N_FORMATS);
   stem = g_str_has_suffix (text, old_ext)
              ? g_strndup (text, strlen (text) - strlen (old_ext))
              : g_strdup (text);
   name = g_strconcat (stem, compress_extension (ask->shown), NULL);
   gtk_entry_set_text (GTK_ENTRY (ask->entry), name);
+  gtk_label_set_text (GTK_LABEL (ask->what), _(good_for[ask->shown]));
+  gtk_widget_set_sensitive (ask->secret, compress_can_lock (ask->shown));
+  update_warning (ask);
   g_free (name);
   g_free (stem);
 }
 
-static void
-on_ask_response (GtkDialog *dialog, gint response, gpointer user_data)
+static gboolean
+check (McSheet *sheet, gpointer user_data)
 {
   Ask         *ask = user_data;
   const gchar *name = gtk_entry_get_text (GTK_ENTRY (ask->entry));
-  gchar       *path;
-  Job         *job;
+  const gchar *wrong = NULL;
+  gchar       *path = NULL;
 
-  if (response != GTK_RESPONSE_OK)
-    {
-      gtk_widget_destroy (GTK_WIDGET (dialog));
-      return;
-    }
   if (*name == '\0' || strchr (name, '/') != NULL ||
       g_strcmp0 (name, ".") == 0 || g_strcmp0 (name, "..") == 0)
+    wrong = _("A name, without “/”, please.");
+  else
     {
-      gtk_label_set_text (GTK_LABEL (ask->problem),
-                          _("A name, without “/”, please."));
-      return;
-    }
-  path = g_build_filename (ask->dir, name, NULL);
-  if (g_file_test (path, G_FILE_TEST_EXISTS) ||
-      g_file_test (path, G_FILE_TEST_IS_SYMLINK))
-    {
+      path = g_build_filename (ask->dir, name, NULL);
       /* Never written over: another name. */
-      gtk_label_set_text (GTK_LABEL (ask->problem),
-                          _("There is already a file with this name."));
-      g_free (path);
-      return;
+      if (g_file_test (path, G_FILE_TEST_EXISTS) ||
+          g_file_test (path, G_FILE_TEST_IS_SYMLINK))
+        wrong = _("There is already a file with this name.");
+      else if (gtk_widget_get_sensitive (ask->secret) &&
+               g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (ask->password)),
+                          gtk_entry_get_text (GTK_ENTRY (ask->again))) != 0)
+        {
+          wrong = _("The two passwords are not the same.");
+          gtk_widget_grab_focus (ask->again);
+        }
     }
+  g_free (path);
+  if (wrong != NULL)
+    host->sheet_set_note (sheet, wrong, TRUE);
+  return wrong == NULL;
+}
 
-  job = g_new0 (Job, 1);
-  job->archive = path;
-  job->format = chosen_format (ask);
-  job->dir = g_strdup (ask->dir);
-  job->names = g_strdupv (ask->names);
-  job->cancellable = g_cancellable_new ();
-  job->parent = g_object_ref (gtk_window_get_transient_for (
-      GTK_WINDOW (dialog)));
-  gtk_widget_destroy (GTK_WIDGET (dialog));
-  start (job);
+/* Buttons side by side, one of them pressed. */
+static GtkWidget *
+choice (const gchar *const *labels, gint n, gint first, gboolean joined,
+        GtkWidget **buttons)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, joined ? 0 : 6);
+  gint       i;
+
+  gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (box),
+                               "mc-choice");
+  if (joined)
+    gtk_style_context_add_class (gtk_widget_get_style_context (box),
+                                 "linked");
+  for (i = 0; i < n; i++)
+    {
+      buttons[i] = gtk_radio_button_new_with_label_from_widget (
+          i > 0 ? GTK_RADIO_BUTTON (buttons[0]) : NULL, labels[i]);
+      gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (buttons[i]), FALSE);
+      gtk_box_pack_start (GTK_BOX (box), buttons[i], TRUE, TRUE, 0);
+    }
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (buttons[first]), TRUE);
+  return box;
+}
+
+static GtkWidget *
+small_line (const gchar *text)
+{
+  GtkWidget *label = gtk_label_new (text);
+
+  gtk_label_set_xalign (GTK_LABEL (label), 0);
+  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+  gtk_label_set_max_width_chars (GTK_LABEL (label), 60);
+  gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                               "mc-sheet-detail");
+  return label;
+}
+
+/* The two passwords, side by side. */
+static GtkWidget *
+password_row (Ask *ask)
+{
+  GtkWidget *grid = gtk_grid_new ();
+  GtkWidget *box, *label;
+
+  gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 3);
+  ask->password = host->password_entry_new (ask->sheet, &box);
+  ask->again = host->password_entry_new (ask->sheet, NULL);
+  gtk_widget_set_name (ask->password, "compress-password");
+  gtk_widget_set_name (ask->again, "compress-again");
+  g_object_bind_property (ask->password, "visibility", ask->again,
+                          "visibility", G_BINDING_DEFAULT);
+  label = small_line (_("Password (optional)"));
+  gtk_label_set_mnemonic_widget (GTK_LABEL (label), ask->password);
+  gtk_grid_attach (GTK_GRID (grid), label, 0, 0, 1, 1);
+  label = small_line (_("Repeat the password"));
+  gtk_label_set_mnemonic_widget (GTK_LABEL (label), ask->again);
+  gtk_grid_attach (GTK_GRID (grid), label, 1, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), box, 0, 1, 1, 1);
+  gtk_grid_attach (GTK_GRID (grid), ask->again, 1, 1, 1, 1);
+  return grid;
+}
+
+static gchar *
+free_room (const gchar *dir)
+{
+  GFile     *file = g_file_new_for_path (dir);
+  GFileInfo *info = g_file_query_filesystem_info (
+      file, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, NULL);
+  gchar     *text = NULL;
+
+  if (info != NULL &&
+      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE))
+    {
+      gchar *size = g_format_size (g_file_info_get_attribute_uint64 (
+          info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE));
+
+      text = g_strdup_printf (_("%s free there"), size);
+      g_free (size);
+    }
+  g_clear_object (&info);
+  g_object_unref (file);
+  return text;
 }
 
 /* Only local files: libarchive reads them from the disk. */
@@ -307,63 +337,104 @@ compress_applies (const McSelection *selection, gpointer user_data)
 static void
 compress_activate (const McSelection *selection, gpointer user_data)
 {
-  Ask       *ask = g_new0 (Ask, 1);
-  GtkWidget *area, *grid, *label;
-  gchar     *name;
+  static const gchar *const formats[COMPRESS_N_FORMATS] = {
+    "zip", "7z", "tar.zst", "tar.xz", "tar.gz", "tar.bz2"
+  };
+  const gchar *levels[] = { _("Fast"), _("Normal"), _("Best") };
+  Ask        ask = { 0 };
+  GtkWidget *body;
+  GtkWindow *window = g_object_ref (selection->window);
+  gchar    **names = g_new0 (gchar *, selection->n_entries + 1);
+  gchar     *title, *name;
+  gint       response;
   guint      i;
 
-  ask->dir = local_path (selection->directory_uri);
-  ask->names = g_new0 (gchar *, selection->n_entries + 1);
   for (i = 0; i < selection->n_entries; i++)
-    ask->names[i] = g_strdup (selection->entries[i]->name);
-
-  ask->dialog = gtk_dialog_new_with_buttons (
-      _("Compress"), selection->window, GTK_DIALOG_DESTROY_WITH_PARENT,
-      _("_Cancel"), GTK_RESPONSE_CANCEL, _("C_ompress"), GTK_RESPONSE_OK, NULL);
-  gtk_dialog_set_default_response (GTK_DIALOG (ask->dialog), GTK_RESPONSE_OK);
-  area = gtk_dialog_get_content_area (GTK_DIALOG (ask->dialog));
-  grid = gtk_grid_new ();
-  g_object_set (grid, "margin", 12, "row-spacing", 8, "column-spacing", 12,
-                NULL);
-
-  label = gtk_label_new_with_mnemonic (_("_Name:"));
-  gtk_label_set_xalign (GTK_LABEL (label), 1.0);
-  ask->entry = gtk_entry_new ();
-  gtk_entry_set_activates_default (GTK_ENTRY (ask->entry), TRUE);
-  gtk_entry_set_width_chars (GTK_ENTRY (ask->entry), 36);
-  gtk_label_set_mnemonic_widget (GTK_LABEL (label), ask->entry);
-  gtk_grid_attach (GTK_GRID (grid), label, 0, 0, 1, 1);
-  gtk_grid_attach (GTK_GRID (grid), ask->entry, 1, 0, 1, 1);
-
-  label = gtk_label_new_with_mnemonic (_("_Format:"));
-  gtk_label_set_xalign (GTK_LABEL (label), 1.0);
-  ask->format = gtk_combo_box_text_new ();
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (ask->format),
-                                  _("zip (opens everywhere)"));
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (ask->format),
-                                  _("tar.gz (keeps Linux permissions)"));
-  gtk_combo_box_set_active (GTK_COMBO_BOX (ask->format), 0);
-  gtk_label_set_mnemonic_widget (GTK_LABEL (label), ask->format);
-  gtk_grid_attach (GTK_GRID (grid), label, 0, 1, 1, 1);
-  gtk_grid_attach (GTK_GRID (grid), ask->format, 1, 1, 1, 1);
-
-  ask->problem = gtk_label_new (NULL);
-  gtk_label_set_xalign (GTK_LABEL (ask->problem), 0.0);
-  gtk_grid_attach (GTK_GRID (grid), ask->problem, 1, 2, 1, 1);
-  gtk_container_add (GTK_CONTAINER (area), grid);
-
-  ask->shown = COMPRESS_ZIP;
-  name = compress_suggest_name (ask->dir, (const gchar *const *) ask->names,
+    names[i] = g_strdup (selection->entries[i]->name);
+  if (i == 1)
+    {
+      name = g_filename_display_name (names[0]);
+      title = g_strdup_printf (_("Compress “%s”"), name);
+      g_free (name);
+    }
+  else
+    title = g_strdup_printf (_("Compress %u items"), i);
+  ask.sheet = host->sheet_new (window, "compress", title);
+  g_free (title);
+  if (ask.sheet == NULL)
+    {
+      g_strfreev (names);
+      g_object_unref (window);
+      return;
+    }
+  ask.dir = local_path (selection->directory_uri);
+  ask.room = free_room (ask.dir);
+  host->sheet_describe (ask.sheet, selection);
+  name = compress_suggest_name (ask.dir, (const gchar *const *) names,
                                 COMPRESS_ZIP);
-  gtk_entry_set_text (GTK_ENTRY (ask->entry), name);
+  ask.entry = host->sheet_add_entry (ask.sheet, _("Name"), name);
+  gtk_widget_set_name (ask.entry, "compress-name");
   g_free (name);
-  g_signal_connect (ask->format, "changed", G_CALLBACK (on_format_changed),
-                    ask);
-  g_signal_connect (ask->dialog, "response", G_CALLBACK (on_ask_response),
-                    ask);
-  g_signal_connect_swapped (ask->dialog, "destroy", G_CALLBACK (ask_free),
-                            ask);
-  gtk_widget_show_all (ask->dialog);
+  host->sheet_add_field (ask.sheet, _("Format"),
+                         choice (formats, COMPRESS_N_FORMATS, COMPRESS_ZIP,
+                                 FALSE, ask.formats));
+  body = host->sheet_get_body (ask.sheet);
+  ask.what = small_line (NULL);
+  gtk_widget_set_margin_bottom (ask.what, 6);
+  gtk_box_pack_start (GTK_BOX (body), ask.what, FALSE, FALSE, 0);
+  host->sheet_add_field (ask.sheet, _("Compression"),
+                         choice (levels, 3, COMPRESS_NORMAL, TRUE,
+                                 ask.levels));
+  ask.secret = password_row (&ask);
+  gtk_box_pack_start (GTK_BOX (body), ask.secret, FALSE, FALSE, 4);
+  ask.warning = small_line (NULL);
+  gtk_widget_set_no_show_all (ask.warning, TRUE);
+  gtk_box_pack_start (GTK_BOX (body), ask.warning, FALSE, FALSE, 0);
+
+  host->sheet_add_answer (ask.sheet, _("Cancel"), GTK_RESPONSE_CANCEL);
+  host->sheet_add_answer (ask.sheet, _("Compress"), GTK_RESPONSE_OK);
+  host->sheet_set_check (ask.sheet, check, &ask);
+  for (i = 0; i < COMPRESS_N_FORMATS; i++)
+    g_signal_connect (ask.formats[i], "toggled",
+                      G_CALLBACK (on_format_chosen), &ask);
+  on_format_chosen (GTK_TOGGLE_BUTTON (ask.formats[COMPRESS_ZIP]), &ask);
+  g_signal_connect (ask.entry, "changed", G_CALLBACK (on_typed), &ask);
+  g_signal_connect (ask.password, "changed", G_CALLBACK (on_typed), &ask);
+  g_signal_connect (ask.again, "changed", G_CALLBACK (on_typed), &ask);
+  on_typed (NULL, &ask);
+  /* The name without its extension, ready to be typed over. */
+  gtk_editable_select_region (
+      GTK_EDITABLE (ask.entry), 0,
+      (gint) g_utf8_strlen (gtk_entry_get_text (GTK_ENTRY (ask.entry)), -1) -
+          (gint) strlen (compress_extension (COMPRESS_ZIP)));
+
+  response = host->sheet_run (ask.sheet, ask.entry);
+  if (response == GTK_RESPONSE_OK)
+    {
+      Job   *job = g_new0 (Job, 1);
+      gchar *text;
+
+      job->archive = g_build_filename (
+          ask.dir, gtk_entry_get_text (GTK_ENTRY (ask.entry)), NULL);
+      job->format = ask.shown;
+      job->level = chosen (ask.levels, 3);
+      job->password = g_strdup (password_of (&ask));
+      job->dir = g_strdup (ask.dir);
+      job->names = g_strdupv (names);
+      host->sheet_free (ask.sheet);
+      name = g_path_get_basename (job->archive);
+      text = g_strdup_printf (_("Writing “%s”…"), name);
+      job_start (host, window, _("Compressing"), text, work, on_done, job,
+                 job_free);
+      g_free (text);
+      g_free (name);
+    }
+  else
+    host->sheet_free (ask.sheet);
+  g_strfreev (names);
+  g_free (ask.room);
+  g_free (ask.dir);
+  g_object_unref (window);
 }
 
 static const McAction compress_action = {
@@ -374,7 +445,7 @@ static const McAction compress_action = {
 };
 
 MC_PLUGIN_DEFINE ("compress",
-                  N_ ("Puts files and folders into a zip or a tar.gz"), "1.0")
+                  N_ ("Puts files and folders into an archive, with a password too"), "2.0")
 {
   plugin_translate = host_api->translate;
   host = host_api;

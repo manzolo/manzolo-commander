@@ -1522,6 +1522,255 @@ count_english (GtkWidget *widget)
   return n;
 }
 
+/* ---- archives with a password --------------------------------------------- */
+
+static gboolean
+has_action (const gchar *id)
+{
+  const McAction *action = mc_plugins_find_action (id);
+
+  return action != NULL;
+}
+
+static void
+plugin_action (const gchar *id, InSheet work)
+{
+  guint timer = work != NULL
+      ? g_timeout_add (30, sheet_is_open, (gpointer) work) : 0;
+
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "plugin-action",
+                                  g_variant_new_string (id));
+  /* It may look first, and ask after. */
+  if (timer != 0)
+    WAIT_FOR (g_main_context_find_source_by_id (NULL, timer) == NULL);
+  if (timer != 0 && g_main_context_find_source_by_id (NULL, timer) != NULL)
+    {
+      g_source_remove (timer);
+      CHECK (!"a question of a plugin");
+    }
+}
+
+static GtkWidget *
+radio_saying (GtkWidget *widget, const gchar *text)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if (GTK_IS_RADIO_BUTTON (widget) &&
+      g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), text) == 0)
+    return widget;
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = radio_saying (l->data, text);
+  g_list_free (children);
+  return found;
+}
+
+static void
+choose (const gchar *text)
+{
+  GtkWidget *button = radio_saying (mc_sheet_get_widget (open_sheet ()), text);
+
+  CHECK (button != NULL);
+  if (button != NULL)
+    gtk_button_clicked (GTK_BUTTON (button));
+}
+
+/* Of the box with both passwords. */
+static gboolean
+can_type_password (void)
+{
+  return gtk_widget_is_sensitive (in_sheet ("compress-password"));
+}
+
+static void
+ask_for_zip (void)
+{
+  CHECK (can_type_password ());
+  choose ("tar.xz");
+  CHECK (!can_type_password ());
+  take_picture (window (), "tools-compress-tar.png");
+  choose ("7z");
+  CHECK (can_type_password () == g_getenv ("MC_TEST_SEVEN_ZIP_THERE")[0] - '0');
+  choose ("zip");
+  CHECK (can_type_password ());
+  type_in ("compress-name", "closed.zip");
+  type_in ("compress-password", "one");
+  type_in ("compress-again", "two");
+  mc_sheet_accept (open_sheet ());
+  CHECK (open_sheet () != NULL && says ("The two passwords are not the same."));
+  type_in ("compress-again", "one");
+  CHECK (!says ("The two passwords are not the same."));
+  take_picture (window (), "tools-compress.png");
+  mc_sheet_accept (open_sheet ());
+}
+
+/* A password typed, and then a tar chosen: made, without. */
+static void
+ask_for_tar (void)
+{
+  type_in ("compress-password", "one");
+  choose ("tar.zst");
+  type_in ("compress-name", "open.tar.zst");
+  mc_sheet_accept (open_sheet ());
+}
+
+static void
+ask_for_seven (void)
+{
+  choose ("7z");
+  choose ("Fast");
+  type_in ("compress-name", "hidden.7z");
+  type_in ("compress-password", "one");
+  type_in ("compress-again", "one");
+  mc_sheet_accept (open_sheet ());
+}
+
+static void
+wrong_then_names (void)
+{
+  CHECK (in_sheet ("sheet-password") != NULL);
+  CHECK (mc_sheet_get_answer (open_sheet (), GTK_RESPONSE_NO) != NULL);
+  CHECK (!can_accept (GTK_RESPONSE_OK));
+  type_in ("sheet-password", "wrong");
+  mc_sheet_accept (open_sheet ());
+  CHECK (open_sheet () != NULL && says ("The password is not right"));
+  take_picture (window (), "tools-password.png");
+  mc_sheet_respond (open_sheet (), GTK_RESPONSE_NO);
+}
+
+static void
+cancel_it (void)
+{
+  mc_sheet_respond (open_sheet (), GTK_RESPONSE_CANCEL);
+}
+
+static void
+right_password (void)
+{
+  type_in ("sheet-password", "one");
+  mc_sheet_accept (open_sheet ());
+}
+
+static void
+right_password_hidden (void)
+{
+  /* No names to see: that answer is not there. */
+  CHECK (mc_sheet_get_answer (open_sheet (), GTK_RESPONSE_NO) == NULL);
+  right_password ();
+}
+
+static void
+compress_in_italian (void)
+{
+  type_in ("compress-password", "una");
+  type_in ("compress-again", "una");
+  CHECK (count_english (window ()) == 0);
+  take_picture (window (), "tools-compress-italian.png");
+  cancel_it ();
+}
+
+static void
+test_locked (void)
+{
+  gchar *seven = g_find_program_in_path ("7z");
+  guint  timer;
+
+  if (!has_action ("compress.compress") || !has_action ("archives.check"))
+    {
+      g_print ("no plugins for the archives: not tried\n");
+      g_free (seven);
+      return;
+    }
+  g_setenv ("MC_TEST_SEVEN_ZIP_THERE", seven != NULL ? "1" : "0", TRUE);
+  write_file ("locked/papers/a.txt", "dear all");
+  write_file ("locked/papers/b.txt", "beta");
+  write_file ("locked/taken/other", "");
+  show (0, "locked/papers");
+  show (1, "locked/taken");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_all (panel (0));
+  plugin_action ("compress.compress", ask_for_zip);
+  WAIT_FOR (exists ("locked/papers/closed.zip"));
+  WAIT_FOR (mc_panel_get_n_entries (panel (0)) == 3);
+
+  /* Going in: asked, and without it only the names. */
+  mc_panel_select_name (panel (0), "closed.zip");
+  timer = g_timeout_add (30, sheet_is_open, wrong_then_names);
+  win_action ("view");
+  WAIT_FOR (g_str_has_prefix (mc_panel_get_location (panel (0)),
+                              "mcarchive://"));
+  WAIT_FOR (mc_panel_get_n_entries (panel (0)) == 2);
+  CHECK (g_main_context_find_source_by_id (NULL, timer) == NULL);
+  CHECK (mc_panel_get_n_entries (panel (0)) == 2);
+  take_picture (window (), "tools-names-only.png");
+  mc_panel_go_up (panel (0));
+  WAIT_FOR (shows (0, "locked/papers"));
+
+  /* Taken out in the other panel: asked again, as now it is needed. */
+  mc_panel_select_name (panel (0), "closed.zip");
+  plugin_action ("archives.extract-other", cancel_it);
+  wait_ms (300);
+  CHECK (!exists ("locked/taken/closed"));
+  plugin_action ("archives.extract-other", right_password);
+  WAIT_FOR (exists ("locked/taken/closed/b.txt"));
+  CHECK (file_is ("locked/taken/closed/a.txt", "dear all"));
+  WAIT_FOR (!mc_window_is_busy (window ()));
+  wait_ms (300);
+  /* From now on it is known. */
+  plugin_action ("archives.extract-here", NULL);
+  WAIT_FOR (exists ("locked/papers/closed/b.txt"));
+  CHECK (open_sheet () == NULL);
+  CHECK (file_is ("locked/papers/closed/b.txt", "beta"));
+  wait_ms (300);
+
+  mc_panel_select_name (panel (0), "a.txt");
+  plugin_action ("compress.compress", ask_for_tar);
+  WAIT_FOR (exists ("locked/papers/open.tar.zst"));
+  wait_ms (300);
+  mc_panel_select_name (panel (0), "open.tar.zst");
+  plugin_action ("archives.extract-other", NULL);
+  WAIT_FOR (file_is ("locked/taken/a.txt", "dear all"));
+  wait_ms (300);
+
+  if (seven != NULL)
+    {
+      mc_panel_select_name (panel (0), "a.txt");
+      plugin_action ("compress.compress", ask_for_seven);
+      WAIT_FOR (exists ("locked/papers/hidden.7z"));
+      wait_ms (300);
+      mc_panel_select_name (panel (0), "hidden.7z");
+      timer = g_timeout_add (30, sheet_is_open, cancel_it);
+      win_action ("view");
+      WAIT_FOR (g_main_context_find_source_by_id (NULL, timer) == NULL);
+      wait_ms (300);
+      CHECK (shows (0, "locked/papers"));
+      mc_panel_select_name (panel (0), "hidden.7z");
+      timer = g_timeout_add (30, sheet_is_open, right_password_hidden);
+      win_action ("view");
+      WAIT_FOR (g_str_has_prefix (mc_panel_get_location (panel (0)),
+                                  "mcarchive://"));
+      WAIT_FOR (cursor_is_on (0, "a.txt") ||
+                mc_panel_get_n_entries (panel (0)) == 1);
+      CHECK (mc_panel_get_n_entries (panel (0)) == 1);
+      mc_panel_go_up (panel (0));
+      WAIT_FOR (shows (0, "locked/papers"));
+    }
+
+  speak ("it");
+  give_keyboard ();
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "a.txt");
+  plugin_action ("compress.compress", compress_in_italian);
+  speak ("en");
+  give_keyboard ();
+  show (0, "locked");
+  show (1, "locked");
+  g_free (seven);
+}
+
 /* The first menu of the bar, as it is written. */
 static gboolean
 first_menu_is (const gchar *text)
@@ -1737,7 +1986,8 @@ run_all (gpointer unused)
   static void (*const tests[]) (void) = {
     test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
     test_compare,
-    test_tabs, test_git, test_archive, test_terminal, test_language,
+    test_tabs, test_git, test_archive, test_locked, test_terminal,
+    test_language,
   };
   guint i;
 

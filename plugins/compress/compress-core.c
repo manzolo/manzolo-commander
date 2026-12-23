@@ -15,13 +15,25 @@
 #include <unistd.h>
 
 #include "../plugin-i18n.h"
+#include "../seven-zip.h"
 
 #define CHUNK (256 * 1024)
 
 const gchar *
 compress_extension (CompressFormat format)
 {
-  return format == COMPRESS_ZIP ? ".zip" : ".tar.gz";
+  static const gchar *const extensions[COMPRESS_N_FORMATS] = {
+    ".zip", ".7z", ".tar.zst", ".tar.xz", ".tar.gz", ".tar.bz2"
+  };
+
+  return extensions[format];
+}
+
+gboolean
+compress_can_lock (CompressFormat format)
+{
+  return format == COMPRESS_ZIP ||
+         (format == COMPRESS_7Z && seven_available ());
 }
 
 /* ---- the name ----------------------------------------------------------- */
@@ -372,8 +384,161 @@ valid_name (const gchar *name)
          strcmp (name, ".") != 0 && strcmp (name, "..") != 0;
 }
 
+/* What makes the archive, set as the options say. */
+static struct archive *
+new_writer (const CompressOptions *options, GError **error)
+{
+  /* fast, normal, best */
+  static const gchar *const levels[COMPRESS_N_FORMATS][3] = {
+    { "1", "6", "9" }, { "1", "6", "9" }, { "1", "6", "19" },
+    { "1", "6", "9" }, { "1", "6", "9" }, { "1", "6", "9" },
+  };
+  struct archive *out = archive_write_new ();
+  const gchar    *level = levels[options->format][options->level];
+  gchar          *threads;
+  gboolean        ok = TRUE;
+
+  /* The best of xz takes much memory for each thread: one, there. */
+  threads = g_strdup_printf ("%u", options->level == COMPRESS_BEST
+                                       ? 1 : MIN (4, g_get_num_processors ()));
+  switch (options->format)
+    {
+    case COMPRESS_ZIP:
+      archive_write_set_format_zip (out);
+      archive_write_set_format_option (out, "zip", "compression-level", level);
+      if (options->password != NULL)
+        ok = archive_write_set_format_option (out, "zip", "encryption",
+                                              "aes256") == ARCHIVE_OK &&
+             archive_write_set_passphrase (out, options->password)
+                 == ARCHIVE_OK;
+      break;
+    case COMPRESS_7Z:
+      archive_write_set_format_7zip (out);
+      archive_write_set_format_option (out, "7zip", "compression-level", level);
+      break;
+    default:
+      archive_write_set_format_pax_restricted (out);
+      if (options->format == COMPRESS_TAR_ZST)
+        archive_write_add_filter_zstd (out);
+      else if (options->format == COMPRESS_TAR_XZ)
+        archive_write_add_filter_xz (out);
+      else if (options->format == COMPRESS_TAR_BZ2)
+        archive_write_add_filter_bzip2 (out);
+      else
+        archive_write_add_filter_gzip (out);
+      archive_write_set_filter_option (out, NULL, "compression-level", level);
+      /* Not every filter, nor every version of the library, has it. */
+      if (options->format == COMPRESS_TAR_ZST ||
+          options->format == COMPRESS_TAR_XZ)
+        archive_write_set_filter_option (out, NULL, "threads", threads);
+      archive_clear_error (out);
+      break;
+    }
+  g_free (threads);
+  /* Never one without the password that was asked for. */
+  if (options->password != NULL &&
+      (!ok || options->format != COMPRESS_ZIP))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   _("This archive cannot have a password here"));
+      archive_write_free (out);
+      return NULL;
+    }
+  return out;
+}
+
+typedef struct {
+  volatile gint     permille;
+  volatile gint     over;
+  CompressProgress  progress;
+  gpointer          user_data;
+} Follow;
+
+static gpointer
+follow_progress (gpointer data)
+{
+  Follow *f = data;
+
+  while (!g_atomic_int_get (&f->over))
+    {
+      g_usleep (50000);
+      f->progress (g_atomic_int_get (&f->permille), 1000, f->user_data);
+    }
+  return NULL;
+}
+
+/* `into` is the folder, of ours, where the archive is made. */
+static gboolean
+run_seven (const gchar *into, const CompressOptions *options,
+           const gchar *dir, const gchar *const *names,
+           CompressProgress progress, gpointer user_data,
+           GCancellable *cancellable, GError **error)
+{
+  static const gchar *const levels[] = { "-mx=1", "-mx=5", "-mx=9" };
+  GPtrArray *args = g_ptr_array_new ();
+  gchar     *path = g_build_filename (into, "archive.7z", NULL);
+  Follow     follow = { 0, 0, progress, user_data };
+  GThread   *thread = NULL;
+  Seven     *seven;
+  gboolean   ok;
+  guint      i;
+
+  g_ptr_array_add (args, "a");
+  g_ptr_array_add (args, "-t7z");
+  g_ptr_array_add (args, (gpointer) levels[options->level]);
+  g_ptr_array_add (args, "-snl");       /* links as links */
+  g_ptr_array_add (args, "-spd");       /* "*" is a letter as any other */
+  g_ptr_array_add (args, "-bsp1");
+  if (options->password != NULL)
+    {
+      g_ptr_array_add (args, "-p");     /* asked for, on its input */
+      g_ptr_array_add (args, "-mhe=on");
+    }
+  g_ptr_array_add (args, "--");
+  g_ptr_array_add (args, path);
+  for (i = 0; names[i] != NULL; i++)
+    g_ptr_array_add (args, (gpointer) names[i]);
+  g_ptr_array_add (args, NULL);
+  seven = seven_start ((const gchar *const *) args->pdata, dir,
+                       options->password, error);
+  ok = seven != NULL;
+  if (ok)
+    {
+      if (progress != NULL)
+        thread = g_thread_new ("mc-7z", follow_progress, &follow);
+      ok = seven_follow (seven, &follow.permille, cancellable, error) &&
+           seven_finish (seven, error);
+      g_atomic_int_set (&follow.over, 1);
+      if (thread != NULL)
+        g_thread_join (thread);
+      seven_free (seven);
+    }
+  g_ptr_array_unref (args);
+  g_free (path);
+  return ok;
+}
+
+/* The folder where 7z worked, and what it may have left there. */
+static void
+remove_work (const gchar *path)
+{
+  GDir        *d = g_dir_open (path, 0, NULL);
+  const gchar *name;
+
+  while (d != NULL && (name = g_dir_read_name (d)) != NULL)
+    {
+      gchar *file = g_build_filename (path, name, NULL);
+
+      g_unlink (file);
+      g_free (file);
+    }
+  if (d != NULL)
+    g_dir_close (d);
+  g_rmdir (path);
+}
+
 gboolean
-compress_run (const gchar *archive_path, CompressFormat format,
+compress_run (const gchar *archive_path, const CompressOptions *options,
               const gchar *dir, const gchar *const *names,
               CompressProgress progress, gpointer user_data,
               GCancellable *cancellable, GError **error)
@@ -384,6 +549,8 @@ compress_run (const gchar *archive_path, CompressFormat format,
   Job      job = { 0 };
   gint     folder = -1, source = -1, fd = -1;
   gboolean ok = TRUE;
+  gboolean seven = options->format == COMPRESS_7Z && seven_available ();
+  gchar   *work = NULL;
   guint    i;
 
   for (i = 0; names[i] != NULL && ok; i++)
@@ -405,9 +572,35 @@ compress_run (const gchar *archive_path, CompressFormat format,
   if (ok && (source = open (dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0)
     ok = failed_errno (error, errno, dir);
 
+  if (ok && seven)
+    {
+      for (i = 0; ok && names[i] != NULL; i++)
+        {
+          struct stat st;
+
+          if (fstatat (source, names[i], &st, AT_SYMLINK_NOFOLLOW) != 0)
+            ok = failed_errno (error, errno, names[i]);
+        }
+      work = g_strdup_printf ("%s/.%s.XXXXXX", folder_path, name);
+      if (ok && g_mkdtemp (work) == NULL)
+        {
+          ok = failed_errno (error, errno, archive_path);
+          g_clear_pointer (&work, g_free);
+        }
+      ok = ok && run_seven (work, options, dir, names, progress, user_data,
+                            cancellable, error);
+      if (ok)
+        {
+          gchar *made = g_path_get_basename (work);
+
+          temp = g_build_filename (made, "archive.7z", NULL);
+          g_free (made);
+        }
+    }
+
   /* Made aside, with the permissions any new file gets (the umask is
    * applied by the system: nothing changes it). */
-  while (ok && fd < 0)
+  while (ok && !seven && fd < 0)
     {
       g_free (temp);
       temp = g_strdup_printf (".%s.%06x", name, g_random_int () & 0xffffff);
@@ -423,23 +616,17 @@ compress_run (const gchar *archive_path, CompressFormat format,
   job.progress = progress;
   job.user_data = user_data;
   job.cancellable = cancellable;
-  for (i = 0; ok && names[i] != NULL; i++)
+  for (i = 0; ok && !seven && names[i] != NULL; i++)
     ok = count_at (&job, source, names[i], error);
 
-  if (ok)
+  if (ok && !seven && (job.out = new_writer (options, error)) == NULL)
+    ok = FALSE;
+  if (ok && !seven)
     {
       job.buffer = g_malloc (CHUNK);
       job.disk = archive_read_disk_new ();
       archive_read_disk_set_standard_lookup (job.disk);
       archive_read_disk_set_symlink_physical (job.disk);
-      job.out = archive_write_new ();
-      if (format == COMPRESS_ZIP)
-        archive_write_set_format_zip (job.out);
-      else
-        {
-          archive_write_set_format_pax_restricted (job.out);
-          archive_write_add_filter_gzip (job.out);
-        }
       if (archive_write_open_fd (job.out, fd) != ARCHIVE_OK)
         ok = archive_failed (job.out, archive_path, error);
       for (i = 0; ok && names[i] != NULL; i++)
@@ -465,6 +652,9 @@ compress_run (const gchar *archive_path, CompressFormat format,
     ok = publish (folder, temp, name, archive_path, error);
   if (temp != NULL)
     unlinkat (folder, temp, 0);
+  if (work != NULL)
+    remove_work (work);
+  g_free (work);
 
   if (source >= 0)
     close (source);

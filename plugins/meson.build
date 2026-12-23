@@ -29,12 +29,12 @@ libarchive = dependency('libarchive', required: false)
 have_compress = libarchive.found() and not on_windows
 if have_compress
   compress_core = static_library('compress-core',
-    'compress/compress-core.c', 'plugin-i18n.c',
+    'compress/compress-core.c', 'seven-zip.c', 'plugin-i18n.c',
     dependencies: [gtk, libarchive],
     pic: true,
   )
   compress_plugin = shared_module('compress',
-    'compress/compress.c',
+    'compress/compress.c', 'job-dialog.c',
     include_directories: public_inc,
     link_with: compress_core,
     dependencies: [gtk, libarchive],
@@ -110,12 +110,13 @@ endif
 # Archives as folders, to be changed too, where libarchive is there.
 if libarchive.found()
   archive_store_core = static_library('archive-store',
-    'archives/archive-store.c', 'plugin-i18n.c',
+    'archives/archive-store.c', 'archives/archive-extract.c',
+    'seven-zip.c', 'plugin-i18n.c',
     dependencies: [gtk, libarchive],
     pic: true,
   )
   archives_plugin = shared_module('archives',
-    'archives/archives.c',
+    'archives/archives.c', 'job-dialog.c',
     include_directories: public_inc,
     link_with: archive_store_core,
     dependencies: [gtk, libarchive],
@@ -133,6 +134,13 @@ if libarchive.found()
   test('archive-store',
     executable('test-archive-store', '..' / 'tests' / 'test-archive-store.c',
       include_directories: include_directories('archives'),
+      link_with: archive_store_core,
+      dependencies: [gtk, libarchive],
+    ),
+  )
+  test('extract',
+    executable('test-extract', '..' / 'tests' / 'test-extract.c',
+      include_directories: include_directories('.', 'archives'),
       link_with: archive_store_core,
       dependencies: [gtk, libarchive],
     ),

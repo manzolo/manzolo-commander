@@ -27,7 +27,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused unless its structs are still compatible. */
-#define MC_PLUGIN_API_VERSION 5
+#define MC_PLUGIN_API_VERSION 6
 
 /* ---- entries ------------------------------------------------------------ */
 
@@ -133,6 +133,36 @@ typedef struct {
   gboolean (*end) (gboolean commit, GCancellable *cancellable,
                    GError **error);
 } McVfsBatch;
+
+/* ---- places closed by a password (API 6) --------------------------------- */
+
+typedef enum {
+  MC_LOCK_NONE,
+  MC_LOCK_CONTENTS,             /* what is there can be seen, not read */
+  MC_LOCK_ALL
+} McLockState;
+
+/* For a provider with places that ask for a password. When its list() fails
+ * in a place that is locked, the program asks for the password in the window
+ * and lists again; so list() of a place where only the contents are locked
+ * is to fail too, until unlock() was called. The provider remembers the
+ * password, in memory only. */
+typedef struct {
+  /* Main thread, and at once: what the last attempt to read found. */
+  McLockState (*state) (const gchar *uri);
+  /* In a worker thread. FALSE, with `error`, if it is not the right one.
+   * NULL: go in without, only to see what is there. */
+  gboolean (*unlock) (const gchar *uri, const gchar *password,
+                      GCancellable *cancellable, GError **error);
+} McVfsLock;
+
+/* ---- questions in the window (API 6) -------------------------------------- */
+
+/* A sheet that comes down over the panels, as for Copy and Move. */
+typedef struct _McSheet McSheet;
+/* Called before an answer other than Cancel closes the sheet: FALSE keeps
+ * it open, the reason having been told with sheet_set_note(). */
+typedef gboolean (*McSheetCheck) (McSheet *sheet, gpointer user_data);
 
 /* ---- actions ------------------------------------------------------------ */
 
@@ -252,6 +282,42 @@ typedef struct {
    * itself. Not to be freed. From any thread. The labels of the actions and
    * the description of the plugin go through it by themselves. */
   const gchar *(*translate) (const gchar *text) G_GNUC_FORMAT (1);
+
+  /* API 6: all on the main thread. */
+  void (*register_vfs_lock) (const McVfs *vfs, const McVfsLock *lock);
+  /* Asks for the password of a locked place, to read its contents. TRUE if
+   * it was given and is right, or if nothing is locked. */
+  gboolean (*unlock) (GtkWindow *window, const gchar *uri);
+  /* The folder in the panel that is not active. To be freed. */
+  gchar *(*other_location) (GtkWindow *window);
+
+  /* A question in the window; NULL if one is being asked already. `icon` is
+   * one of the program's drawings ("compress", "lock", "extract", "copy"...),
+   * or NULL. To be freed with sheet_free(). */
+  McSheet *(*sheet_new) (GtkWindow *window, const gchar *icon,
+                         const gchar *title);
+  /* Says under the title how many and how large the selected items are,
+   * counting in the background what is in the folders. */
+  void (*sheet_describe) (McSheet *sheet, const McSelection *selection);
+  /* The box for anything else there is to fill in. */
+  GtkWidget *(*sheet_get_body) (McSheet *sheet);
+  /* `field` under a label. */
+  void (*sheet_add_field) (McSheet *sheet, const gchar *label,
+                           GtkWidget *field);
+  GtkWidget *(*sheet_add_entry) (McSheet *sheet, const gchar *label,
+                                 const gchar *text);
+  /* A GtkEntry for a password, with its "Show" when `box` is not NULL: that
+   * is then what to put in the sheet, not the entry. */
+  GtkWidget *(*password_entry_new) (McSheet *sheet, GtkWidget **box);
+  /* The line beside the answers. */
+  void (*sheet_set_note) (McSheet *sheet, const gchar *text, gboolean problem);
+  /* The last one added is the default, given by Enter. */
+  void (*sheet_add_answer) (McSheet *sheet, const gchar *label, gint response);
+  void (*sheet_set_check) (McSheet *sheet, McSheetCheck check,
+                           gpointer user_data);
+  /* Waits for the answer: GTK_RESPONSE_CANCEL also if the window went. */
+  gint (*sheet_run)  (McSheet *sheet, GtkWidget *focus);
+  void (*sheet_free) (McSheet *sheet);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

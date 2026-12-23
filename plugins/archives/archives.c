@@ -11,8 +11,10 @@
 #include <glib/gstdio.h>
 #include <string.h>
 
+#include "archive-extract.h"
 #include "archive-store.h"
 
+#include "../job-dialog.h"
 #include "../plugin-i18n.h"
 
 #define SCHEME "mcarchive://"
@@ -206,6 +208,101 @@ forget (const gchar *path)
   g_mutex_unlock (&known_lock);
 }
 
+/* ---- the passwords ------------------------------------------------------------ */
+
+/* What is known of an archive that asks for one; until the program ends. */
+typedef struct {
+  StoreLock lock;               /* what the last reading found */
+  gchar    *password;           /* tried, and right */
+  gboolean  names_only;         /* seen as it is, for now */
+  gchar    *stamp;              /* of the file these are for */
+} Secret;
+
+static GMutex      secrets_lock;
+static GHashTable *secrets;     /* path -> Secret* */
+
+static void
+secret_free (gpointer data)
+{
+  Secret *secret = data;
+
+  if (secret->password != NULL)
+    memset (secret->password, 0, strlen (secret->password));
+  g_free (secret->password);
+  g_free (secret->stamp);
+  g_free (secret);
+}
+
+/* With `secrets_lock` held. The one of the file that is there now: another
+ * file under the same name has nothing to do with it. */
+static Secret *
+secret_of (const gchar *path, gboolean make)
+{
+  gchar  *stamp = store_stamp (path);
+  Secret *secret;
+
+  if (secrets == NULL)
+    secrets = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                     secret_free);
+  secret = g_hash_table_lookup (secrets, path);
+  if (secret != NULL && g_strcmp0 (secret->stamp, stamp) != 0)
+    {
+      g_hash_table_remove (secrets, path);
+      secret = NULL;
+    }
+  if (secret == NULL && make)
+    {
+      secret = g_new0 (Secret, 1);
+      secret->stamp = g_strdup (stamp);
+      g_hash_table_insert (secrets, g_strdup (path), secret);
+    }
+  g_free (stamp);
+  return secret;
+}
+
+static gchar *
+password_of (const gchar *path)
+{
+  Secret *secret;
+  gchar  *password;
+
+  g_mutex_lock (&secrets_lock);
+  secret = secret_of (path, FALSE);
+  password = secret != NULL ? g_strdup (secret->password) : NULL;
+  g_mutex_unlock (&secrets_lock);
+  return password;
+}
+
+static void
+note_lock (const gchar *path, StoreLock lock)
+{
+  Secret *secret;
+
+  g_mutex_lock (&secrets_lock);
+  secret = secret_of (path, lock != STORE_OPEN);
+  if (secret != NULL)
+    secret->lock = lock;
+  g_mutex_unlock (&secrets_lock);
+}
+
+/* Does it ask for a password nobody gave? With `names`, having been told to
+ * show only the names is enough. */
+static gboolean
+is_closed (const gchar *path, gboolean names, StoreLock *lock)
+{
+  Secret  *secret;
+  gboolean closed;
+
+  g_mutex_lock (&secrets_lock);
+  secret = secret_of (path, FALSE);
+  closed = secret != NULL && secret->lock != STORE_OPEN &&
+           secret->password == NULL && !(names && secret->names_only);
+  if (lock != NULL)
+    *lock = closed ? secret->lock : STORE_OPEN;
+  g_mutex_unlock (&secrets_lock);
+  return closed;
+}
+
 /* The archive as it is on the disk, read again only if it changed. */
 static Store *
 read_store (const gchar *path, GCancellable *cancellable, GError **error)
@@ -221,7 +318,15 @@ read_store (const gchar *path, GCancellable *cancellable, GError **error)
   if (store != NULL && !store_is_fresh (store))
     g_clear_pointer (&store, store_free);
   if (store == NULL)
-    store = store_open (path, cancellable, error);
+    {
+      gchar    *password = password_of (path);
+      StoreLock lock;
+
+      store = store_open_with (path, password, &lock, cancellable, error);
+      if (!g_cancellable_is_cancelled (cancellable))
+        note_lock (path, lock);
+      g_free (password);
+    }
   if (store != NULL)
     know (path, store);
   return store;
@@ -412,9 +517,19 @@ list (const gchar *uri, GCancellable *cancellable, GError **error)
 {
   gchar     *inner, *path = parse (uri, &inner, error);
   Store     *store = path != NULL ? get_store (path, cancellable, error) : NULL;
-  Node      *node = store != NULL ? find (store, inner, error) : NULL;
+  Node      *node;
   GPtrArray *entries = NULL;
 
+  if (store != NULL && is_closed (path, TRUE, NULL))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                   _("It is protected by a password"));
+      store_free (store);
+      g_free (inner);
+      g_free (path);
+      return NULL;
+    }
+  node = store != NULL ? find (store, inner, error) : NULL;
   if (node != NULL)
     node = store_follow (store, node);
   if (node != NULL && node->children != NULL)
@@ -796,6 +911,343 @@ static const McVfs vfs = {
   .enter = enter,
 };
 
+/* ---- opening the closed ones ---------------------------------------------------------- */
+
+static McLockState
+lock_state (const gchar *uri)
+{
+  gchar    *path = parse (uri, NULL, NULL);
+  StoreLock lock = STORE_OPEN;
+
+  if (path != NULL)
+    is_closed (path, FALSE, &lock);
+  g_free (path);
+  return lock == STORE_OPEN ? MC_LOCK_NONE
+       : lock == STORE_ALL_LOCKED ? MC_LOCK_ALL : MC_LOCK_CONTENTS;
+}
+
+static gboolean
+unlock (const gchar *uri, const gchar *password, GCancellable *cancellable,
+        GError **error)
+{
+  gchar  *path = parse (uri, NULL, error);
+  Secret *secret;
+
+  if (path == NULL)
+    return FALSE;
+  if (password != NULL &&
+      !store_try_password (path, password, cancellable, error))
+    {
+      g_free (path);
+      return FALSE;
+    }
+  g_mutex_lock (&secrets_lock);
+  secret = secret_of (path, TRUE);
+  if (password != NULL)
+    {
+      g_free (secret->password);
+      secret->password = g_strdup (password);
+    }
+  else
+    secret->names_only = TRUE;
+  g_mutex_unlock (&secrets_lock);
+  forget (path);                /* read without it */
+  g_free (path);
+  return TRUE;
+}
+
+static const McVfsLock vfs_lock = { lock_state, unlock };
+
+/* ---- all out, and checked ------------------------------------------------------------- */
+
+static const McHostApi *host;
+
+typedef struct {
+  gboolean   check;             /* or extract */
+  GPtrArray *uris;              /* of the archives, as places */
+  guint      next;
+  gchar     *folder;            /* where they go */
+  gchar     *last;              /* what appeared last */
+  guint64    files, bytes;
+  gboolean   closed;            /* the next one asks for a password */
+} Bulk;
+
+static void
+bulk_free (gpointer data)
+{
+  Bulk *bulk = data;
+
+  g_ptr_array_unref (bulk->uris);
+  g_free (bulk->folder);
+  g_free (bulk->last);
+  g_free (bulk);
+}
+
+static gchar *
+name_of (const Bulk *bulk, guint i)
+{
+  gchar *path = parse (g_ptr_array_index (bulk->uris, i), NULL, NULL);
+  gchar *name = g_filename_display_basename (path);
+
+  g_free (path);
+  return name;
+}
+
+static gboolean
+bulk_one (Bulk *bulk, const gchar *path, volatile gint *permille,
+          GCancellable *cancellable, GError **error)
+{
+  Store   *store = read_store (path, cancellable, error);
+  gboolean ok;
+
+  bulk->closed = !g_cancellable_is_cancelled (cancellable) &&
+                 is_closed (path, FALSE, NULL);
+  if (bulk->closed)
+    {
+      store_free (store);
+      if (error != NULL && *error == NULL)
+        g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                     _("It is protected by a password"));
+      return FALSE;
+    }
+  if (store == NULL)
+    return FALSE;
+  if (bulk->check)
+    {
+      guint64 files, bytes;
+
+      ok = verify_archive (store, &files, &bytes, permille, cancellable,
+                           error);
+      if (ok)
+        {
+          bulk->files += files;
+          bulk->bytes += bytes;
+        }
+    }
+  else
+    {
+      gchar *made = extract_archive (store, bulk->folder, permille,
+                                     cancellable, error);
+
+      ok = made != NULL;
+      if (ok)
+        {
+          g_free (bulk->last);
+          bulk->last = made;
+        }
+    }
+  store_free (store);
+  return ok;
+}
+
+static gboolean
+bulk_work (gpointer data, volatile gint *permille, GCancellable *cancellable,
+           GError **error)
+{
+  Bulk *bulk = data;
+
+  for (; bulk->next < bulk->uris->len; bulk->next++)
+    {
+      gchar   *path = parse (g_ptr_array_index (bulk->uris, bulk->next), NULL,
+                             error);
+      gboolean ok;
+
+      g_atomic_int_set (permille, 0);
+      ok = path != NULL &&
+           bulk_one (bulk, path, permille, cancellable, error);
+      g_free (path);
+      if (!ok)
+        return FALSE;
+    }
+  return TRUE;
+}
+
+static void bulk_start (GtkWindow *window, Bulk *bulk);
+
+static void
+bulk_done (GtkWindow *window, gpointer data, const GError *error)
+{
+  Bulk  *bulk = data;
+  gchar *text, *name;
+
+  if (error == NULL)
+    {
+      if (bulk->check)
+        {
+          gchar *size = g_format_size (bulk->bytes);
+
+          text = g_strdup_printf (
+              _("Read to the end without errors: %" G_GUINT64_FORMAT
+                " files, %s"), bulk->files, size);
+          host->show_message (window, _("The archive is good"), text);
+          g_free (size);
+        }
+      else
+        {
+          gchar *shown = g_filename_display_name (bulk->last);
+
+          text = bulk->uris->len == 1
+              ? g_strdup_printf (_("Extracted to %s"), shown)
+              : g_strdup_printf (_("Extracted %u archives, the last to %s"),
+                                 bulk->uris->len, shown);
+          g_free (shown);
+        }
+      host->log_activity (window, text);
+      g_free (text);
+      return;
+    }
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+      host->log_activity (window, bulk->check ? _("Check of an archive cancelled")
+                                              : _("Extraction cancelled"));
+      return;
+    }
+  if (bulk->closed)
+    {
+      /* From this one on, with the password: the others are done. */
+      const gchar *uri = g_ptr_array_index (bulk->uris, bulk->next);
+      GtkWindow   *held = g_object_ref (window);
+      Bulk        *again = g_new0 (Bulk, 1);
+
+      *again = *bulk;
+      again->uris = g_ptr_array_ref (bulk->uris);
+      again->folder = g_strdup (bulk->folder);
+      again->last = g_strdup (bulk->last);
+      if (host->unlock (window, uri) &&
+          !gtk_widget_in_destruction (GTK_WIDGET (held)) &&
+          gtk_widget_get_visible (GTK_WIDGET (held)))
+        bulk_start (held, again);
+      else
+        bulk_free (again);
+      g_object_unref (held);
+      return;
+    }
+  name = name_of (bulk, bulk->next);
+  text = g_strdup_printf ("%s: %s", name, error->message);
+  host->log_activity (window, text);
+  host->show_message (window, bulk->check ? _("The archive is not good")
+                                          : _("Could not extract"), text);
+  g_free (text);
+  g_free (name);
+}
+
+static void
+bulk_start (GtkWindow *window, Bulk *bulk)
+{
+  gchar *name = name_of (bulk, bulk->next), *text;
+
+  if (bulk->uris->len - bulk->next > 1)
+    text = g_strdup_printf (_("%u archives"), bulk->uris->len - bulk->next);
+  else
+    text = g_strdup_printf ("“%s”", name);
+  job_start (host, window, bulk->check ? _("Checking") : _("Extracting"), text,
+             bulk_work, bulk_done, bulk, bulk_free);
+  g_free (text);
+  g_free (name);
+}
+
+/* The path of a folder of a disk, or NULL. */
+static gchar *
+local_folder (const gchar *uri)
+{
+  return uri != NULL && g_str_has_prefix (uri, "file://")
+      ? g_filename_from_uri (uri, NULL, NULL) : NULL;
+}
+
+static gboolean
+check_applies (const McSelection *selection, gpointer user_data)
+{
+  guint i;
+
+  for (i = 0; i < selection->n_entries; i++)
+    {
+      gchar *uri = enter (selection->entries[i]);
+
+      if (uri == NULL)
+        return FALSE;
+      g_free (uri);
+    }
+  return selection->n_entries > 0;
+}
+
+static gboolean
+extract_applies (const McSelection *selection, gpointer user_data)
+{
+  gchar *folder = local_folder (selection->directory_uri);
+
+  g_free (folder);
+  return folder != NULL && check_applies (selection, user_data);
+}
+
+/* Not when both panels are in the same folder: it is the entry above. */
+static gboolean
+extract_over_applies (const McSelection *selection, gpointer user_data)
+{
+  gchar   *uri, *folder;
+  gboolean ok;
+
+  if (selection->window == NULL || !check_applies (selection, user_data))
+    return FALSE;
+  uri = host->other_location (selection->window);
+  folder = local_folder (uri);
+  ok = folder != NULL && g_strcmp0 (uri, selection->directory_uri) != 0;
+  g_free (folder);
+  g_free (uri);
+  return ok;
+}
+
+static void
+bulk_begin (const McSelection *selection, gboolean check, gchar *folder)
+{
+  Bulk *bulk = g_new0 (Bulk, 1);
+  guint i;
+
+  bulk->check = check;
+  bulk->folder = folder;
+  bulk->uris = g_ptr_array_new_with_free_func (g_free);
+  for (i = 0; i < selection->n_entries; i++)
+    {
+      gchar *uri = enter (selection->entries[i]);
+
+      if (uri != NULL)
+        g_ptr_array_add (bulk->uris, uri);
+    }
+  if (bulk->uris->len > 0 && (check || folder != NULL))
+    bulk_start (selection->window, bulk);
+  else
+    bulk_free (bulk);
+}
+
+static void
+extract_here (const McSelection *selection, gpointer user_data)
+{
+  bulk_begin (selection, FALSE, local_folder (selection->directory_uri));
+}
+
+static void
+extract_over (const McSelection *selection, gpointer user_data)
+{
+  gchar *uri = host->other_location (selection->window);
+
+  bulk_begin (selection, FALSE, local_folder (uri));
+  g_free (uri);
+}
+
+static void
+check_archive (const McSelection *selection, gpointer user_data)
+{
+  bulk_begin (selection, TRUE, NULL);
+}
+
+static const McAction actions[] = {
+  { .id = "archives.extract-here", .label = N_ ("Extract Here"),
+    .applies = extract_applies, .activate = extract_here },
+  { .id = "archives.extract-other", .label = N_ ("Extract to the Other Panel"),
+    .applies = extract_over_applies, .activate = extract_over },
+  { .id = "archives.check", .label = N_ ("Check Archive"),
+    .applies = check_applies, .activate = check_archive },
+};
+
 static const McVfsBatch batch = {
   .begin = batch_begin,
   .changed = batch_changed,
@@ -805,9 +1257,15 @@ static const McVfsBatch batch = {
 
 MC_PLUGIN_DEFINE ("archives", N_ ("Archives as folders, to be changed too"), "1.0")
 {
+  gsize i;
+
+  host = host_api;
   plugin_translate = host_api->translate;
   sweep ();
   host_api->register_vfs (&vfs);
   host_api->register_vfs_batch (&vfs, &batch);
+  host_api->register_vfs_lock (&vfs, &vfs_lock);
+  for (i = 0; i < G_N_ELEMENTS (actions); i++)
+    host_api->register_action (&actions[i]);
   return TRUE;
 }

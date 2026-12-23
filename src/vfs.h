@@ -23,6 +23,11 @@ void mc_vfs_register_batch (const McVfs *vfs, const McVfsBatch *batch);
 /* NULL for one that does not. */
 const McVfsBatch *mc_vfs_get_batch (const McVfs *vfs);
 
+/* That a provider has places closed by a password: see McVfsLock. */
+void mc_vfs_register_lock (const McVfs *vfs, const McVfsLock *lock);
+/* The lock of a place that is locked, or NULL. */
+const McVfsLock *mc_vfs_get_lock (const gchar *uri);
+
 /* For all of them, in the calling thread. The end tells whether every change
  * was written. */
 void     mc_vfs_batch_begin   (void);

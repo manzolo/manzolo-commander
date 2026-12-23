@@ -1243,6 +1243,23 @@ on_opened (GObject *source, GAsyncResult *result, gpointer user_data)
       next->select_name = g_strdup (w->select_name);
       mount_later (next);
     }
+  /* A folder of last time does not ask: nobody wanted it now. */
+  else if (!w->noted && w->panel->callbacks.unlock != NULL &&
+           mc_vfs_get_lock (w->uri) != NULL)
+    {
+      set_error (w->panel, error->message);
+      if (w->panel->callbacks.unlock (w->panel, w->uri,
+                                      w->panel->callbacks.user_data) &&
+          wait_still_wanted (w))
+        {
+          Wait *next = wait_new (w->panel, w->uri, w->select_uri, FALSE);
+
+          next->select_name = g_strdup (w->select_name);
+          open_later (next);
+        }
+      else if (wait_still_wanted (w))
+        wait_failed (w, error);
+    }
   else
     wait_failed (w, error);
   g_clear_error (&error);

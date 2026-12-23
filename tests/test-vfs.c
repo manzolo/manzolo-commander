@@ -270,6 +270,14 @@ test_format_mode (void)
   g_assert_cmpstr (text, ==, "drwxr-x---");
   g_free (text);
 
+  /* Of a folder in an archive only the rights are known. */
+  e.mode = 0755;
+  e.is_dir = TRUE;
+  text = mc_entry_format_mode (&e);
+  g_assert_cmpstr (text, ==, "drwxr-xr-x");
+  g_free (text);
+  e.is_dir = FALSE;
+
   e.mode = S_IFLNK | 0777;
   e.is_symlink = TRUE;
   text = mc_entry_format_mode (&e);

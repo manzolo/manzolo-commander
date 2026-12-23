@@ -53,7 +53,7 @@ Architecture: $arch
 Maintainer: Manzolo <manzolo@libero.it>
 Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
 Depends: $depends
-Recommends: git, sshfs, gvfs-backends, gvfs-fuse, manzolo-notepad, gstreamer1.0-gtk3,
+Recommends: 7zip, git, sshfs, gvfs-backends, gvfs-fuse, manzolo-notepad, gstreamer1.0-gtk3,
  gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Section: utils
 Priority: optional
@@ -62,7 +62,7 @@ Description: light two-panel file manager, extensible with plugins
  panels, function keys, copy, move and delete in the background, network
  locations and archives through GVfs, icons for every kind of file, a bar
  of bookmarks, a preview pane (images, text, the first page of PDFs) and
- Compress, for a zip or a tar.gz of the selection. Plugins add kinds of location, menu entries and previewers.
+ Compress, for a zip, 7z or tar of the selection, with a password too. Plugins add kinds of location, menu entries and previewers.
 CONTROL
 
 deb=/out/${name}_${version}_${arch}.deb

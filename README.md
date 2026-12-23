@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*View › Language*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.18.1: the two panels, the file operations and the plugin
+This is version 0.19.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -293,10 +293,22 @@ deleted, renamed or compressed, and what failed.
   end: stopped or failed, the old one is untouched, and what F6 was moving
   in is still where it was. A file opened from in there (Enter, F3, F4) is a
   copy that can only be read
+- Archives with a password: going into one it is asked for, and kept in
+  memory until the program ends, never on the disk. zip (AES-256 and the old
+  one) by libarchive; 7z, also with the names hidden, by the program `7z`
+  (package `7zip`), where it is installed. They are only read
+- *Extract Here*, *Extract to the Other Panel* and *Check Archive* in the
+  context menu: an archive with one thing in it gives that thing, any other
+  a folder with its name; nothing there is written over, and one that would
+  write elsewhere is refused. The check reads all of it, and says if a part
+  is damaged
 - *Compress…* in the context menu (the `compress` plugin, built where
-  libarchive is installed): the selection into a zip or a tar.gz next to
-  it, in the background with a progress bar and Cancel. The name is
-  proposed, and a file already there is never written over
+  libarchive is installed): the selection into a zip, 7z, tar.zst,
+  tar.xz, tar.gz or tar.bz2 next to it, fast, normal or as small as it gets,
+  in the background with a progress bar and Cancel. The name is
+  proposed, and a file already there is never written over. A zip can have a
+  password (AES-256: the names can still be read), and so can a 7z where the
+  program `7z` is installed (names hidden too)
 - Plugins: shared libraries loaded at start, which can add kinds of location
   (protocols, archives) and entries of the context menu
 
@@ -388,7 +400,7 @@ You need a C compiler, Meson, Ninja and the GTK3 development files
 | Distribution | Packages |
 |---|---|
 | Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
-| optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress) |
+| optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress and the archives), `7zip` when it runs (7z with a password) |
 | Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
 | Arch | `sudo pacman -S base-devel meson gtk3` |
 
@@ -501,6 +513,11 @@ model, but not installed: the checksums are in *Properties*.
 - A `McVfsBatch` (API 5), beside a `McVfs` where every change costs much: the
   changes of a whole operation are kept aside and written together, or not at
   all. [`plugins/archives/`](plugins/archives/archives.c) has both.
+- A `McVfsLock` (API 6), beside a `McVfs` with places that ask for a
+  password: whether one is locked, and the password to try.
+- A question of its own in the window (API 6), as those of Copy and Move:
+  `sheet_new`, what to fill in, the answers, `sheet_run`.
+  [`plugins/compress/`](plugins/compress/compress.c) asks so.
 - A `McVfs`: a provider of locations named by URI. It lists a folder, opens
   files for reading and, if it can, for writing. A provider without
   `open_write` is read-only, and the program refuses to write to it. With
@@ -523,8 +540,8 @@ through it by themselves.
 
 - What a plugin registers must stay valid until the program ends: use
   static data. A loaded plugin is never unloaded.
-- The current `MC_PLUGIN_API_VERSION` is 5. Versions 4 and 5 only append
-  host callbacks, so API 3 and 4 binaries still load, with the version they
+- The current `MC_PLUGIN_API_VERSION` is 6. Versions 4 to 6 only append
+  host callbacks, so API 3 to 5 binaries still load, with the version they
   were made for. Other API versions are refused before their code runs.
   Existing plugins also build unchanged against `include/mc-plugin.h`.
   A second plugin with the same name is refused. API 3's
@@ -561,8 +578,11 @@ None of these needs a display (Compress and the archives need libarchive):
 - `test-archive-store`, `test-archives`: archives of each kind changed and read
   back, alone and through the operations of the program: what is refused, what
   is left when it fails, and that nothing leaves its place too early
+- `test-extract`: archives taken out whole and checked, those with a password
+  (the 7z ones need `7z`), those made to write elsewhere, damaged ones
 - `test-git-status`: the signs, against real repositories
-- `test-compress`: archive contents and failure cleanup
+- `test-compress`: archive contents in every format, levels, passwords, that
+  a password is in no command line, and failure cleanup
 - `ssh-places`: saved connections, validation, URI encoding, backend choice,
   sshfs arguments, askpass fallback, failure cleanup and cancellation using
   fake commands in a temporary `PATH`; no SSH server or FUSE mount is needed
@@ -646,6 +666,8 @@ src/plugin.c          loading plugins
 src/settings.c        the preferences, in ~/.config/manzolo-commander/
 src/i18n.c            the language of the interface, changed while it runs
 po/it.po, po/po.py    the Italian, and the script that builds and checks it
+plugins/seven-zip.c, plugins/job-dialog.c   the program 7z, and a job with its
+                      progress, for the plugins that need them
 plugins/example/      a plugin to start from
 tests/                the tests, and three libraries that must be refused
 ```
@@ -667,7 +689,10 @@ plugins.
   installed everywhere.
 - In an archive: links to folders, and links to nothing, are left out of a
   copy, and counted as skipped; an archive inside another is opened as a
-  file; no passwords; files cannot be dragged from there to other programs.
+  file; one with a password is only read, and a rar with a password not at
+  all; files cannot be dragged from there to other programs.
+  *Extract* refuses a 7z with a password that holds a link leading out of it,
+  as `7z` does: F5 takes out the rest.
   Changing one file writes the whole archive again, and needs the room for it.
   One that has the same name more than once (a tar added to) is only read
 - A copy that replaces a file writes the new one next to it and swaps them
@@ -691,7 +716,8 @@ plugins.
 - On Windows: no network places (GVfs is Unix's: a share is reached as
   `\\server\folder` or through a drive letter), no browsing of the Recycle
   Bin (F8 moves there; restoring is done from Windows), no SSH Places, no
-  thumbnails of the system, no player for songs and videos, no Compress;
+  thumbnails of the system, no player for songs and videos, no Compress,
+  no 7z with a password;
   the Permissions column says little, as Windows has other rules. The zip
   is not signed, so SmartScreen may ask once before the first start; that
   first start is slow while Windows checks the new files (33 s on the

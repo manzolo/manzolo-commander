@@ -5,6 +5,7 @@
 #include <gmodule.h>
 #include <string.h>
 
+#include "sheet.h"
 #include "vfs.h"
 #include "window.h"
 
@@ -142,6 +143,30 @@ host_log_activity (GtkWindow *parent, const gchar *message)
     mc_window_log_activity (GTK_WIDGET (parent), message);
 }
 
+static void
+host_register_vfs_lock (const McVfs *vfs, const McVfsLock *lock)
+{
+  mc_vfs_register_lock (vfs, lock);
+}
+
+static gboolean
+host_unlock (GtkWindow *window, const gchar *uri)
+{
+  return mc_window_unlock (GTK_WIDGET (window), uri, TRUE);
+}
+
+static gchar *
+host_other_location (GtkWindow *window)
+{
+  return mc_window_other_location (GTK_WIDGET (window));
+}
+
+static McSheet *
+host_sheet_new (GtkWindow *window, const gchar *icon, const gchar *title)
+{
+  return mc_window_sheet_new (GTK_WIDGET (window), icon, title);
+}
+
 static const McHostApi host_api = {
   MC_PLUGIN_API_VERSION,
   host_register_vfs,
@@ -156,6 +181,20 @@ static const McHostApi host_api = {
   host_register_decorator,
   host_register_vfs_batch,
   mc_tr,
+  host_register_vfs_lock,
+  host_unlock,
+  host_other_location,
+  host_sheet_new,
+  mc_window_describe,
+  mc_sheet_get_body,
+  mc_sheet_add_field,
+  mc_sheet_add_entry,
+  mc_sheet_password_new,
+  mc_sheet_set_note,
+  mc_sheet_add_answer,
+  mc_sheet_set_check,
+  mc_sheet_run,
+  mc_sheet_free,
 };
 
 /* ---- loading ------------------------------------------------------------ */
@@ -233,7 +272,7 @@ mc_plugin_load (const gchar *path, GError **error)
   n_previewers = previewers->len;
   n_decorators = decorators->len;
   n_providers = mc_vfs_get_n_providers ();
-  /* Versions 4 and 5 only append host callbacks: a plugin made for one
+  /* Versions 4 to 6 only append host callbacks: a plugin made for one
    * before finds the part it knows, exactly as it was. */
   legacy_host[info->api_version] = host_api;
   legacy_host[info->api_version].api_version = info->api_version;

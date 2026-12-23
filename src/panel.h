@@ -36,6 +36,9 @@ typedef struct {
   void (*note) (McPanel *panel, const gchar *message, gpointer user_data);
   /* The bookmarks to list with the recent folders: McBookmark*. */
   const GPtrArray *(*bookmarks) (McPanel *panel, gpointer user_data);
+  /* The place asks for a password: TRUE if it was given, and `uri` can be
+   * listed now. The panel may be gone when it returns. */
+  gboolean (*unlock) (McPanel *panel, const gchar *uri, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 

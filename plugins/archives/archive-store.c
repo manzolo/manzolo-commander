@@ -13,12 +13,12 @@
 #include <sys/stat.h>
 
 #include "../plugin-i18n.h"
+#include "../seven-zip.h"
+#include "utf8-names.h"
 #ifdef G_OS_WIN32
 #include <io.h>
 #define fsync _commit
 #else
-#include <langinfo.h>
-#include <locale.h>
 #include <unistd.h>
 #define O_BINARY 0
 #endif
@@ -42,45 +42,18 @@ struct _Store {
   gboolean  changed;
   int       format;             /* ARCHIVE_FORMAT_*, the family */
   int       filter;             /* ARCHIVE_FILTER_* */
+  StoreLock lock;
+  gchar    *password;
+  GArray   *pieces;             /* Piece, one for each entry: what 7z writes
+                                 * one after the other. NULL: libarchive
+                                 * reads this one. Shared by the clones. */
 };
 
-/* ---- names ----------------------------------------------------------------- */
-
-/* libarchive goes through the language of the system for the names, and
- * where that is not UTF-8 it loses those with an accent. So for this thread,
- * while it works, it is UTF-8. */
-#ifdef G_OS_UNIX
-static locale_t
-utf8_begin (void)
-{
-  static gsize    once;
-  static locale_t utf8;
-
-  if (g_once_init_enter (&once))
-    {
-      utf8 = newlocale (LC_CTYPE_MASK, "C.UTF-8", (locale_t) 0);
-      g_once_init_leave (&once, 1);
-    }
-  if (utf8 == (locale_t) 0 || g_str_equal (nl_langinfo (CODESET), "UTF-8"))
-    return (locale_t) 0;
-  return uselocale (utf8);
-}
-
-static void
-utf8_end (locale_t before)
-{
-  if (before != (locale_t) 0)
-    uselocale (before);
-}
-#define WITH_UTF8(result, call) \
-  G_STMT_START { \
-    locale_t before_ = utf8_begin (); \
-    result = call; \
-    utf8_end (before_); \
-  } G_STMT_END
-#else
-#define WITH_UTF8(result, call) result = call
-#endif
+typedef struct {
+  guint64  size;
+  guint32  crc;
+  gboolean has_crc;
+} Piece;
 
 /* ---- nodes ----------------------------------------------------------------- */
 
@@ -151,9 +124,8 @@ store_node_path (const Node *node)
   return g_string_free (path, FALSE);
 }
 
-/* "./a//b/" as "a/b"; NULL for a name that goes up, or that says nothing. */
-static gchar *
-clean_path (const gchar *raw)
+gchar *
+store_clean_path (const gchar *raw)
 {
   gchar  **parts = g_strsplit (raw, "/", -1);
   GString *path = g_string_new (NULL);
@@ -273,8 +245,21 @@ set_archive_error (GError **error, struct archive *a, const gchar *otherwise)
                why != NULL ? why : otherwise);
 }
 
+gchar *
+store_stamp (const gchar *path)
+{
+  Identity now;
+
+  return identify (path, &now)
+      ? g_strdup_printf ("%" G_GUINT64_FORMAT " %" G_GINT64_FORMAT
+                         " %" G_GINT64_FORMAT " %" G_GUINT64_FORMAT,
+                         now.size, now.mtime, now.nanoseconds, now.inode)
+      : NULL;
+}
+
 static struct archive *
-open_for_reading (const gchar *path, int *fd, GError **error)
+open_for_reading (const gchar *path, const gchar *password, int *fd,
+                  GError **error)
 {
   struct archive *a;
 
@@ -290,6 +275,8 @@ open_for_reading (const gchar *path, int *fd, GError **error)
   a = archive_read_new ();
   archive_read_support_filter_all (a);
   archive_read_support_format_all (a);
+  if (password != NULL)
+    archive_read_add_passphrase (a, password);
   if (archive_read_open_fd (a, *fd, BLOCK) != ARCHIVE_OK)
     {
       set_archive_error (error, a, _("It is not an archive"));
@@ -349,7 +336,7 @@ add_entry (Store *store, struct archive_entry *entry, gint64 index)
       raw = archive_entry_pathname (entry);
       make_read_only (store, _("it has names in an unknown encoding"));
     }
-  path = raw != NULL ? clean_path (raw) : NULL;
+  path = raw != NULL ? store_clean_path (raw) : NULL;
   if (path == NULL)
     {
       make_read_only (store, _("it has names that lead out of it"));
@@ -396,6 +383,8 @@ add_entry (Store *store, struct archive_entry *entry, gint64 index)
     {
       node->encrypted = TRUE;
       make_read_only (store, _("it is protected by a password"));
+      if (store->format == ARCHIVE_FORMAT_ZIP || store->pieces != NULL)
+        store->lock = STORE_CONTENTS_LOCKED;
     }
   if (archive_entry_hardlink (entry) != NULL)
     make_read_only (store, _("it has files that share their contents"));
@@ -432,8 +421,222 @@ check_format (Store *store, struct archive *a)
   g_free (lower);
 }
 
+/* ---- through 7z -------------------------------------------------------------- */
+
+/* One entry of its list, which is `Name = value` lines and an empty one. */
+static void
+add_listed (Store *store, GHashTable *fields)
+{
+  struct archive_entry *entry = archive_entry_new ();
+  const gchar *path = g_hash_table_lookup (fields, "Path");
+  const gchar *attributes = g_hash_table_lookup (fields, "Attributes");
+  const gchar *size = g_hash_table_lookup (fields, "Size");
+  const gchar *crc = g_hash_table_lookup (fields, "CRC");
+  const gchar *modified = g_hash_table_lookup (fields, "Modified");
+  const gchar *rights = attributes != NULL ? strchr (attributes, ' ') : NULL;
+  gboolean     folder = attributes != NULL &&
+                        strchr (attributes, 'D') != NULL &&
+                        (rights == NULL ||
+                         strchr (attributes, 'D') < rights);
+  gboolean     link = rights != NULL && rights[1] == 'l';
+  Piece        piece = { 0 };
+
+  if (size != NULL)
+    piece.size = g_ascii_strtoull (size, NULL, 10);
+  if (crc != NULL && *crc != '\0')
+    {
+      piece.crc = (guint32) g_ascii_strtoull (crc, NULL, 16);
+      piece.has_crc = TRUE;
+    }
+  archive_entry_set_pathname_utf8 (entry, path);
+  archive_entry_set_filetype (entry, folder ? AE_IFDIR
+                                            : link ? AE_IFLNK : AE_IFREG);
+  archive_entry_set_perm (entry, folder ? 0755 : 0644);
+  if (rights != NULL && strlen (rights + 1) == 10)
+    {
+      guint32 mode = 0;
+      guint   i;
+
+      for (i = 0; i < 9; i++)
+        if (rights[2 + i] != '-')
+          mode |= 0400 >> i;
+      archive_entry_set_perm (entry, mode);
+    }
+  archive_entry_set_size (entry, (gint64) piece.size);
+  if (modified != NULL && strlen (modified) >= 19)
+    {
+      gchar     *iso = g_strndup (modified, 19);
+      GTimeZone *here = g_time_zone_new_local ();
+      GDateTime *when;
+
+      iso[10] = 'T';
+      when = g_date_time_new_from_iso8601 (iso, here);
+      if (when != NULL)
+        {
+          archive_entry_set_mtime (entry, g_date_time_to_unix (when), 0);
+          g_date_time_unref (when);
+        }
+      g_time_zone_unref (here);
+      g_free (iso);
+    }
+  if (g_strcmp0 (g_hash_table_lookup (fields, "Encrypted"), "+") == 0)
+    archive_entry_set_is_data_encrypted (entry, 1);
+  add_entry (store, entry, store->pieces->len);
+  g_array_append_val (store->pieces, piece);
+  archive_entry_free (entry);
+}
+
+/* A link, for 7z, is a file that holds where it leads. All of them at once:
+ * they come in the order of the list. */
+#define MOST_LINKS 200
+
+static void
+collect_links (Node *folder, GPtrArray *links)
+{
+  GHashTableIter iter;
+  gpointer       child;
+
+  g_hash_table_iter_init (&iter, folder->children);
+  while (g_hash_table_iter_next (&iter, NULL, &child))
+    if (((Node *) child)->is_symlink)
+      g_ptr_array_add (links, child);
+    else if (((Node *) child)->children != NULL)
+      collect_links (child, links);
+}
+
+static gint
+by_place (gconstpointer a, gconstpointer b)
+{
+  gint64 x = (*(Node *const *) a)->index, y = (*(Node *const *) b)->index;
+
+  return x < y ? -1 : x > y;
+}
+
+static void
+read_links (Store *store, GCancellable *cancellable)
+{
+  GPtrArray *links = g_ptr_array_new (), *args;
+  GString   *all = g_string_new (NULL);
+  Seven     *seven;
+  gchar      buffer[4096];
+  gssize     n;
+  gsize      at = 0;
+  guint      i;
+
+  collect_links (store->top, links);
+  if (links->len == 0 || links->len > MOST_LINKS ||
+      (store->lock != STORE_OPEN && store->password == NULL))
+    {
+      g_ptr_array_unref (links);
+      g_string_free (all, TRUE);
+      return;
+    }
+  g_ptr_array_sort (links, by_place);
+  args = g_ptr_array_new_with_free_func (g_free);
+  for (const gchar *const *a = (const gchar *const[]) {
+           "x", "-so", "-bd", "-spd", "--", store->path, NULL }; *a != NULL; a++)
+    g_ptr_array_add (args, g_strdup (*a));
+  for (i = 0; i < links->len; i++)
+    g_ptr_array_add (args, store_node_path (g_ptr_array_index (links, i)));
+  g_ptr_array_add (args, NULL);
+  seven = seven_start ((const gchar *const *) args->pdata, NULL,
+                       store->password, NULL);
+  while (seven != NULL && all->len < MOST_LINKS * 4096 &&
+         (n = seven_read (seven, buffer, sizeof buffer, cancellable,
+                          NULL)) > 0)
+    g_string_append_len (all, buffer, n);
+  seven_free (seven);
+  for (i = 0; i < links->len; i++)
+    {
+      Node *link = g_ptr_array_index (links, i);
+      gsize size = g_array_index (store->pieces, Piece, link->index).size;
+
+      if (size > all->len - at)
+        break;
+      link->target = g_strndup (all->str + at, size);
+      at += size;
+    }
+  g_ptr_array_unref (args);
+  g_ptr_array_unref (links);
+  g_string_free (all, TRUE);
+}
+
+/* `store` has nothing in it yet. */
+static gboolean
+list_with_seven (Store *store, GCancellable *cancellable, GError **error)
+{
+  const gchar *const args[] = { "l", "-slt", "-ba", "--", store->path, NULL };
+  Seven      *seven = seven_start (args, NULL, store->password, error);
+  GString    *text = g_string_new (NULL);
+  GHashTable *fields;
+  gchar       buffer[16 * 1024], **lines;
+  gssize      n;
+  gboolean    ok;
+  guint       i;
+
+  if (seven == NULL)
+    {
+      g_string_free (text, TRUE);
+      return FALSE;
+    }
+  while ((n = seven_read (seven, buffer, sizeof buffer, cancellable,
+                          error)) > 0)
+    g_string_append_len (text, buffer, n);
+  if (n == 0)
+    {
+      ok = seven_finish (seven, NULL);
+      if (!ok)
+        {
+          store->lock = STORE_ALL_LOCKED;
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "%s",
+                       store->password != NULL
+                           ? _("The password is not right")
+                           : _("It is protected by a password"));
+        }
+    }
+  else
+    ok = FALSE;
+  seven_free (seven);
+
+  store->pieces = g_array_new (FALSE, FALSE, sizeof (Piece));
+  store->format = ARCHIVE_FORMAT_7ZIP;
+  make_read_only (store, _("it is protected by a password"));
+  fields = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  lines = g_strsplit (ok ? text->str : "", "\n", -1);
+  for (i = 0; lines[i] != NULL; i++)
+    {
+      gchar *equals = strstr (lines[i], " =");
+
+      /* A new one starts with its path; what comes before the first is not
+       * about the files. */
+      if (g_str_has_prefix (lines[i], "Path = "))
+        {
+          if (g_hash_table_size (fields) > 0)
+            add_listed (store, fields);
+          g_hash_table_remove_all (fields);
+        }
+      else if (g_hash_table_size (fields) == 0)
+        continue;
+      if (equals != NULL)
+        g_hash_table_replace (fields,
+                              g_strndup (lines[i], equals - lines[i]),
+                              g_strdup (equals[2] == ' ' ? equals + 3 : ""));
+    }
+  if (g_hash_table_size (fields) > 0)
+    add_listed (store, fields);
+  g_strfreev (lines);
+  g_hash_table_unref (fields);
+  g_string_free (text, TRUE);
+  if (ok)
+    read_links (store, cancellable);
+  return ok;
+}
+
+/* ---- opening, and closing ------------------------------------------------------ */
+
 static Store *
-open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
+open_utf8 (const gchar *path, const gchar *password, StoreLock *lock,
+           GCancellable *cancellable, GError **error)
 {
   Store                *store;
   struct archive       *a;
@@ -454,9 +657,10 @@ open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
 #else
   store->path = g_strdup (path);
 #endif
+  store->password = g_strdup (password);
   store->top = node_new ("", TRUE);
   identify (store->path, &store->identity);
-  a = open_for_reading (store->path, &fd, error);
+  a = open_for_reading (store->path, password, &fd, error);
   if (a == NULL)
     {
       store_free (store);
@@ -478,6 +682,35 @@ open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
     }
   if (r == ARCHIVE_EOF && index == 0)
     check_format (store, a);
+  /* A 7z with a password: libarchive stops at the first thing that takes it. */
+  if (r != ARCHIVE_EOF && !g_cancellable_is_cancelled (cancellable) &&
+      (archive_format (a) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_7ZIP &&
+      archive_read_has_encrypted_entries (a) == 1)
+    {
+      archive_read_free (a);
+      close (fd);
+      node_free (store->top);
+      store->top = node_new ("", TRUE);
+      g_clear_pointer (&store->read_only, g_free);
+      if (!seven_available ())
+        {
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                       _("It is protected by a password, and opening it "
+                         "takes the program 7zip, which is not installed"));
+          g_clear_pointer (&store, store_free);
+        }
+      else if (!list_with_seven (store, cancellable, error))
+        {
+          *lock = store->lock;
+          g_clear_pointer (&store, store_free);
+        }
+      else
+        {
+          /* The names too, if they could not be read without. */
+          *lock = store->lock;
+        }
+      return store;
+    }
   /* A damaged end still leaves what was read worth showing. */
   if (r != ARCHIVE_EOF)
     make_read_only (store, _("it is damaged, or cut short"));
@@ -498,16 +731,28 @@ open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
         make_read_only (store, _("you may not write there"));
       g_free (dir);
     }
+  if (store != NULL)
+    *lock = store->lock;
+  return store;
+}
+
+Store *
+store_open_with (const gchar *path, const gchar *password, StoreLock *lock,
+                 GCancellable *cancellable, GError **error)
+{
+  Store    *store;
+  StoreLock found = STORE_OPEN;
+
+  WITH_UTF8 (store, open_utf8 (path, password, &found, cancellable, error));
+  if (lock != NULL)
+    *lock = found;
   return store;
 }
 
 Store *
 store_open (const gchar *path, GCancellable *cancellable, GError **error)
 {
-  Store *store;
-
-  WITH_UTF8 (store, open_utf8 (path, cancellable, error));
-  return store;
+  return store_open_with (path, NULL, NULL, cancellable, error);
 }
 
 void
@@ -516,6 +761,8 @@ store_free (Store *store)
   if (store == NULL || !g_atomic_int_dec_and_test (&store->refs))
     return;
   node_free (store->top);
+  g_clear_pointer (&store->pieces, g_array_unref);
+  g_free (store->password);
   g_free (store->read_only);
   g_free (store->path);
   g_free (store);
@@ -562,6 +809,9 @@ store_clone (const Store *store)
   copy->refs = 1;
   copy->path = g_strdup (store->path);
   copy->read_only = g_strdup (store->read_only);
+  copy->password = g_strdup (store->password);
+  if (store->pieces != NULL)
+    g_array_ref (store->pieces);
   copy->top = node_clone (store->top);
   return copy;
 }
@@ -570,6 +820,24 @@ const gchar *
 store_path (const Store *store)
 {
   return store->path;
+}
+
+StoreLock
+store_get_lock (const Store *store)
+{
+  return store->lock;
+}
+
+const gchar *
+store_get_password (const Store *store)
+{
+  return store->password;
+}
+
+gboolean
+store_needs_seven (const Store *store)
+{
+  return store->pieces != NULL;
 }
 
 const gchar *
@@ -830,7 +1098,7 @@ copy_kept (Store *store, Writing *w)
   int                   fd, r = ARCHIVE_OK;
 
   collect_kept (store->top, kept);
-  in = open_for_reading (store->path, &fd, w->error);
+  in = open_for_reading (store->path, store->password, &fd, w->error);
   if (in == NULL)
     {
       g_hash_table_unref (kept);
@@ -1090,7 +1358,10 @@ store_commit (Store *store, GCancellable *cancellable, GError **error)
 /* ---- reading a file ----------------------------------------------------------------- */
 
 struct _Reader {
-  struct archive *a;
+  struct archive *a;            /* or, if NULL: */
+  Seven          *seven;
+  guint64         left;         /* of the entry it is in */
+  guint32         crc;          /* of what came out of it */
   int             fd;
   gchar          *path;
   Identity        identity;
@@ -1102,16 +1373,44 @@ reader_free (Reader *reader)
 {
   if (reader == NULL)
     return;
-  archive_read_free (reader->a);
-  close (reader->fd);
+  if (reader->a != NULL)
+    {
+      archive_read_free (reader->a);
+      close (reader->fd);
+    }
+  seven_free (reader->seven);
   g_free (reader->path);
   g_free (reader);
+}
+
+static guint32
+crc32_of (guint32 crc, const guchar *data, gsize length)
+{
+  static gsize   once;
+  static guint32 table[256];
+
+  if (g_once_init_enter (&once))
+    {
+      guint32 i, bit, value;
+
+      for (i = 0; i < 256; i++)
+        {
+          for (value = i, bit = 0; bit < 8; bit++)
+            value = (value >> 1) ^ ((value & 1) != 0 ? 0xedb88320u : 0);
+          table[i] = value;
+        }
+      g_once_init_leave (&once, 1);
+    }
+  for (crc = ~crc; length > 0; length--)
+    crc = table[(crc ^ *data++) & 0xff] ^ (crc >> 8);
+  return ~crc;
 }
 
 typedef struct {
   GInputStream parent;
   Reader      *reader;
   Reader     **kept;
+  Piece        piece;           /* what it reads, if 7z does */
 } EntryStream;
 
 typedef struct {
@@ -1119,6 +1418,33 @@ typedef struct {
 } EntryStreamClass;
 
 G_DEFINE_TYPE (EntryStream, entry_stream, G_TYPE_INPUT_STREAM)
+
+/* Some of the entry 7z is writing. */
+static gssize
+read_seven (EntryStream *s, void *buffer, gsize count,
+            GCancellable *cancellable, GError **error)
+{
+  Reader *reader = s->reader;
+  gssize  n;
+
+  if (reader->left == 0 || count == 0)
+    return 0;
+  n = seven_read (reader->seven, buffer, MIN (count, reader->left),
+                  cancellable, error);
+  if (n > 0)
+    {
+      reader->left -= n;
+      reader->crc = crc32_of (reader->crc, buffer, n);
+    }
+  if (n == 0 || (n > 0 && reader->left == 0 && s->piece.has_crc &&
+                 reader->crc != s->piece.crc))
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                   _("The password is not right, or the archive is damaged"));
+      return -1;
+    }
+  return n;
+}
 
 static gssize
 entry_stream_read (GInputStream *stream, void *buffer, gsize count,
@@ -1129,6 +1455,8 @@ entry_stream_read (GInputStream *stream, void *buffer, gsize count,
 
   if (g_cancellable_set_error_if_cancelled (cancellable, error))
     return -1;
+  if (s->reader->seven != NULL)
+    return read_seven (s, buffer, count, cancellable, error);
   do
     n = archive_read_data (s->reader->a, buffer, count);
   while (n == ARCHIVE_RETRY);
@@ -1169,6 +1497,29 @@ entry_stream_init (EntryStream *stream)
 {
 }
 
+/* Past what comes before `index`, to where it starts. */
+static gboolean
+skip_seven (Store *store, Reader *reader, gint64 index,
+            GCancellable *cancellable, GError **error)
+{
+  guchar *buffer = g_malloc (BLOCK);
+  gssize  n = 1;
+
+  while (n > 0 && (reader->left > 0 || reader->next < index))
+    if (reader->left == 0)
+      reader->left = g_array_index (store->pieces, Piece,
+                                    reader->next++).size;
+    else if ((n = seven_read (reader->seven, buffer,
+                              MIN (reader->left, BLOCK), cancellable,
+                              error)) > 0)
+      reader->left -= n;
+  g_free (buffer);
+  if (n == 0)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                 _("The password is not right, or the archive is damaged"));
+  return n > 0;
+}
+
 static GInputStream *
 read_utf8 (Store *store, const Node *node, Reader **kept,
            GCancellable *cancellable, GError **error)
@@ -1185,7 +1536,7 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
       g_object_unref (file);
       return in != NULL ? G_INPUT_STREAM (in) : NULL;
     }
-  if (node->encrypted)
+  if (node->encrypted && store->password == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
                    _("“%s” is protected by a password"), node->name);
@@ -1195,10 +1546,24 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
       g_str_equal ((*kept)->path, store->path) &&
       memcmp (&(*kept)->identity, &store->identity, sizeof (Identity)) == 0)
     reader = g_steal_pointer (kept);
+  if (reader == NULL && store->pieces != NULL)
+    {
+      const gchar *const args[] = { "x", "-so", "-bd", "--", store->path,
+                                    NULL };
+      Seven *seven = seven_start (args, NULL, store->password, error);
+
+      if (seven == NULL)
+        return NULL;
+      reader = g_new0 (Reader, 1);
+      reader->seven = seven;
+      reader->path = g_strdup (store->path);
+      reader->identity = store->identity;
+    }
   if (reader == NULL)
     {
       int             fd;
-      struct archive *a = open_for_reading (store->path, &fd, error);
+      struct archive *a = open_for_reading (store->path, store->password, &fd,
+                                            error);
 
       if (a == NULL)
         return NULL;
@@ -1207,6 +1572,21 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
       reader->fd = fd;
       reader->path = g_strdup (store->path);
       reader->identity = store->identity;
+    }
+  if (reader->seven != NULL)
+    {
+      if (!skip_seven (store, reader, node->index, cancellable, error))
+        {
+          reader_free (reader);
+          return NULL;
+        }
+      stream = g_object_new (entry_stream_get_type (), NULL);
+      stream->piece = g_array_index (store->pieces, Piece, reader->next++);
+      reader->left = stream->piece.size;
+      reader->crc = 0;
+      stream->reader = reader;
+      stream->kept = kept;
+      return G_INPUT_STREAM (stream);
     }
   while (reader->next <= node->index)
     {
@@ -1227,7 +1607,7 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
       if (reader->next++ == node->index &&
           archive_entry_hardlink (entry) != NULL)
         {
-          gchar *path = clean_path (archive_entry_hardlink (entry));
+          gchar *path = store_clean_path (archive_entry_hardlink (entry));
           Node  *first = path != NULL ? store_find (store, path) : NULL;
 
           g_free (path);
@@ -1256,4 +1636,60 @@ store_read (Store *store, const Node *node, Reader **kept,
 
   WITH_UTF8 (stream, read_utf8 (store, node, kept, cancellable, error));
   return stream;
+}
+
+/* ---- is it the right password? ------------------------------------------------------ */
+
+/* The one that is read soonest: in a zip the smallest, each being on its
+ * own; in a 7z the first. */
+static void
+find_witness (Store *store, Node *folder, Node **best)
+{
+  GHashTableIter iter;
+  gpointer       data;
+
+  g_hash_table_iter_init (&iter, folder->children);
+  while (g_hash_table_iter_next (&iter, NULL, &data))
+    {
+      Node *node = data;
+
+      if (node->children != NULL)
+        find_witness (store, node, best);
+      else if (node->encrypted && !node->is_symlink && node->size > 0 &&
+               (*best == NULL ||
+                (store->pieces != NULL ? node->index < (*best)->index
+                                       : node->size < (*best)->size)))
+        *best = node;
+    }
+}
+
+gboolean
+store_try_password (const gchar *path, const gchar *password,
+                    GCancellable *cancellable, GError **error)
+{
+  Store        *store = store_open_with (path, password, NULL, cancellable,
+                                         error);
+  Node         *witness = NULL;
+  GInputStream *stream;
+  guchar       *buffer;
+  gssize        n = 0;
+
+  if (store == NULL)
+    return FALSE;
+  find_witness (store, store->top, &witness);
+  if (witness != NULL)
+    {
+      buffer = g_malloc (BLOCK);
+      stream = store_read (store, witness, NULL, cancellable, NULL);
+      n = stream != NULL ? 1 : -1;
+      while (n > 0)
+        n = g_input_stream_read (stream, buffer, BLOCK, cancellable, NULL);
+      g_clear_object (&stream);
+      g_free (buffer);
+    }
+  store_free (store);
+  if (n < 0 && !g_cancellable_set_error_if_cancelled (cancellable, error))
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "%s",
+                 _("The password is not right"));
+  return n == 0;
 }

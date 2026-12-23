@@ -3012,6 +3012,87 @@ check_path_strip (void)
   CHECK (mc_recent_list ()->len == 0);
 }
 
+/* ---- the question of Compress ------------------------------------------- */
+
+static GtkWidget *
+in_open_sheet (const gchar *name)
+{
+  return open_sheet () != NULL
+      ? find_widget (mc_sheet_get_widget (open_sheet ()), is_named, name)
+      : NULL;
+}
+
+static gboolean
+is_radio_saying (GtkWidget *widget, gconstpointer text)
+{
+  return GTK_IS_RADIO_BUTTON (widget) &&
+         g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), text) == 0;
+}
+
+/* The question is open: what is done with it, that closes it. */
+static gboolean
+when_sheet_is_open (gpointer work)
+{
+  if (open_sheet () == NULL)
+    return G_SOURCE_CONTINUE;
+  ((void (*) (void)) work) ();
+  return G_SOURCE_REMOVE;
+}
+
+static void
+compress_with (void (*work) (void))
+{
+  g_timeout_add (30, when_sheet_is_open, (gpointer) work);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "plugin-action",
+                                  g_variant_new_string ("compress.compress"));
+}
+
+static void
+choose_format (const gchar *name)
+{
+  GtkWidget *button = find_widget (mc_sheet_get_widget (open_sheet ()),
+                                   is_radio_saying, name);
+
+  CHECK (button != NULL);
+  if (button != NULL)
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (button), TRUE);
+}
+
+static void
+compress_all (void)
+{
+  GtkEntry *entry = GTK_ENTRY (in_open_sheet ("compress-name"));
+
+  CHECK (g_strcmp0 (gtk_entry_get_text (entry), "zip-here.zip") == 0);
+  choose_format ("tar.gz");
+  CHECK (g_strcmp0 (gtk_entry_get_text (entry), "zip-here.tar.gz") == 0);
+  mc_sheet_accept (open_sheet ());
+}
+
+static void
+compress_refused (void)
+{
+  McSheet  *sheet = open_sheet ();
+  GtkEntry *entry = GTK_ENTRY (in_open_sheet ("compress-name"));
+
+  CHECK (g_strcmp0 (gtk_entry_get_text (entry), "one.zip") == 0);
+  gtk_entry_set_text (entry, "zip-here.tar.gz");
+  mc_sheet_accept (sheet);
+  CHECK (open_sheet () == sheet);                /* still asking */
+  CHECK (strstr (mc_sheet_get_note (sheet), "already") != NULL);
+  gtk_entry_set_text (entry, "sub/x.tar.gz");
+  mc_sheet_accept (sheet);
+  CHECK (open_sheet () == sheet);
+  CHECK (strstr (mc_sheet_get_note (sheet), "without") != NULL);
+  mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+}
+
+static void
+compress_as_it_is (void)
+{
+  mc_sheet_accept (open_sheet ());
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -3809,69 +3890,23 @@ next_step (gpointer user_data)
       break;
 
     case 24:    /* everything, as a tar.gz: the name follows the format */
-      {
-        GtkWidget *dialog, *entry, *combo;
-
-        CHECK (mc_panel_get_n_entries (panel (1)) == 2);
-        mc_panel_select_all (panel (1));
-        g_action_group_activate_action (G_ACTION_GROUP (window ()),
-                                        "plugin-action",
-                                        g_variant_new_string (
-                                            "compress.compress"));
-        dialog = open_dialog ();
-        CHECK (dialog != NULL &&
-               g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)),
-                          "Compress") == 0);
-        if (dialog == NULL)
-          break;
-        entry = find_descendant (dialog, GTK_TYPE_ENTRY);
-        combo = find_descendant (dialog, GTK_TYPE_COMBO_BOX_TEXT);
-        CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
-                          "zip-here.zip") == 0);
-        gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 1);
-        CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
-                          "zip-here.tar.gz") == 0);
-        gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-      }
+      CHECK (mc_panel_get_n_entries (panel (1)) == 2);
+      mc_panel_select_all (panel (1));
+      compress_with (compress_all);
       break;
 
     case 25:    /* there, in the panel; and a name taken is refused */
       check_activity_contains ("Compressed 2 items to ");
       {
-        gchar     *path = path_of ("zip-here/zip-here.tar.gz");
-        GtkWidget *dialog, *entry, *combo, *problem;
-        GStatBuf   st;
+        gchar   *path = path_of ("zip-here/zip-here.tar.gz");
+        GStatBuf st;
 
         CHECK (g_stat (path, &st) == 0 && st.st_size > 0);
         CHECK (open_dialog () == NULL);          /* the progress is gone */
         CHECK (mc_panel_get_n_entries (panel (1)) == 3);
-
         mc_panel_select_name (panel (1), "one.txt");
-        g_action_group_activate_action (G_ACTION_GROUP (window ()),
-                                        "plugin-action",
-                                        g_variant_new_string (
-                                            "compress.compress"));
-        dialog = open_dialog ();
-        CHECK (dialog != NULL);
-        if (dialog != NULL)
-          {
-            entry = find_descendant (dialog, GTK_TYPE_ENTRY);
-            combo = find_descendant (dialog, GTK_TYPE_COMBO_BOX_TEXT);
-            CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
-                              "one.zip") == 0);
-            gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 1);
-            gtk_entry_set_text (GTK_ENTRY (entry), "zip-here.tar.gz");
-            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-            CHECK (open_dialog () == dialog);     /* still asking */
-            problem = find_label_saying (dialog, "already");
-            CHECK (problem != NULL);
-            gtk_entry_set_text (GTK_ENTRY (entry), "sub/x.tar.gz");
-            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-            CHECK (open_dialog () == dialog);
-            CHECK (find_label_saying (dialog, "without") != NULL);
-            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-            CHECK (open_dialog () == NULL);
-          }
+        compress_with (compress_refused);
+        CHECK (open_sheet () == NULL && open_dialog () == NULL);
         CHECK (g_stat (path, &st) == 0 && st.st_size > 0);
         g_free (path);
       }
@@ -3907,13 +3942,8 @@ next_step (gpointer user_data)
         mc_panel_set_location (panel (1), uri);
         mc_panel_grab_focus (panel (1));
         mc_panel_select_name (panel (1), "big.bin");
-        g_action_group_activate_action (G_ACTION_GROUP (window ()),
-                                        "plugin-action",
-                                        g_variant_new_string (
-                                            "compress.compress"));
-        CHECK (open_dialog () != NULL);
-        if (open_dialog () != NULL)
-          gtk_dialog_response (GTK_DIALOG (open_dialog ()), GTK_RESPONSE_OK);
+        compress_with (compress_as_it_is);
+        CHECK (open_dialog () != NULL);          /* the progress */
         quit_while_compressing = TRUE;
         g_action_group_activate_action (G_ACTION_GROUP (app), "quit", NULL);
         g_free (big);

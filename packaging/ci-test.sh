@@ -16,7 +16,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev libgtk-3-bin libpoppler-glib-dev libarchive-dev \
   dbus bash git fonts-dejavu-core shared-mime-info adwaita-icon-theme \
-  librsvg2-common gvfs gvfs-daemons libgstreamer1.0-dev gstreamer1.0-gtk3 \
+  librsvg2-common gvfs gvfs-daemons 7zip libgstreamer1.0-dev gstreamer1.0-gtk3 \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools >/dev/null
 
 # As a user, not as root: root reads even a file nobody may read, and the
@@ -34,7 +34,7 @@ status=0
 # broadwayd's socket under $HOME, which a test changes.
 mkdir -m 700 /tmp/runtime && chown tester /tmp/runtime
 su tester -c 'export XDG_RUNTIME_DIR=/tmp/runtime &&
-              export MC_TEST_TRASH_SESSION=1 MC_EXPECT_MEDIA=1 &&
+              export MC_TEST_TRASH_SESSION=1 MC_EXPECT_MEDIA=1 MC_EXPECT_SEVEN_ZIP=1 &&
               cd /tmp/work && meson setup build >/dev/null &&
               dbus-run-session -- meson test -C build --print-errorlogs' || status=$?
 if [ -d /out ]; then
