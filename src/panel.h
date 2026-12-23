@@ -125,6 +125,10 @@ guint mc_panel_get_n_entries (McPanel *panel);
 /* Puts the cursor on the row of this name, if there is one. */
 void mc_panel_select_name (McPanel *panel, const gchar *name);
 
+/* The cursor on the next file, or the one before; folders are skipped. FALSE
+ * if there is none. */
+gboolean mc_panel_step_file (McPanel *panel, gboolean forward);
+
 void mc_panel_select_all (McPanel *panel);
 
 /* What Shift+click on the row of this name does: marks every row from the

@@ -151,7 +151,9 @@ typedef struct {
                        gpointer user_data);
   /* The widget that shows the file, or NULL with `error` set. Called in the
    * main thread whenever the cursor rests on a file: it should be quick,
-   * and read only what it shows (the first page, the first lines). */
+   * and read only what it shows (the first page, the first lines). The
+   * room can change later, also to the whole screen; there the widget gets
+   * the keys pressed, as its "key-press-event", before the program does. */
   GtkWidget *(*create) (const McEntry *entry, const gchar *content_type,
                         gint width, gint height, GError **error,
                         gpointer user_data);

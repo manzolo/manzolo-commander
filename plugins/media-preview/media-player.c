@@ -338,6 +338,53 @@ on_volume_changed (GtkScaleButton *button, gdouble value, gpointer data)
   g_object_set (p->playbin, "volume", value, NULL);
 }
 
+/* Five seconds on or back; at the ends it stays inside. */
+static void
+skip (Player *p, gint seconds)
+{
+  gint64 to = position_of (p);
+
+  if (to < 0 || p->duration <= 0)
+    return;
+  to = CLAMP (to + seconds * GST_SECOND, 0, p->duration - GST_MSECOND);
+  gst_element_seek_simple (p->playbin, GST_FORMAT_TIME,
+                           GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE, to);
+  show_time (p, to);
+}
+
+/* With the whole screen the keys come here. */
+static gboolean
+on_key_press (GtkWidget *box, GdkEventKey *event, gpointer data)
+{
+  Player *p = data;
+  gdouble volume = gtk_scale_button_get_value (GTK_SCALE_BUTTON (p->volume));
+
+  if (p->error != NULL || !p->ready)
+    return FALSE;
+  switch (event->keyval)
+    {
+    case GDK_KEY_space:
+      on_play_clicked (NULL, p);
+      return TRUE;
+    case GDK_KEY_Right:
+      skip (p, 5);
+      return TRUE;
+    case GDK_KEY_Left:
+      skip (p, -5);
+      return TRUE;
+    case GDK_KEY_Up:
+      gtk_scale_button_set_value (GTK_SCALE_BUTTON (p->volume),
+                                  MIN (volume + 0.1, 1));
+      return TRUE;
+    case GDK_KEY_Down:
+      gtk_scale_button_set_value (GTK_SCALE_BUTTON (p->volume),
+                                  MAX (volume - 0.1, 0));
+      return TRUE;
+    default:
+      return FALSE;
+    }
+}
+
 /* On screen: paused on the first frame, with the length and the tags;
  * nothing heard. */
 static void
@@ -463,6 +510,7 @@ mc_media_player_new (const gchar *uri)
   /* Paused once it is on screen: gtksink opens a window of its own for a
    * picture that is not in one yet. */
   g_signal_connect (p->box, "map", G_CALLBACK (on_map), p);
+  g_signal_connect (p->box, "key-press-event", G_CALLBACK (on_key_press), p);
   return p->box;
 }
 

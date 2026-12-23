@@ -17,6 +17,8 @@ struct _McPreview {
   gint       width;       /* the room it was drawn for */
   gint       height;
   guint      resize_timer;
+  McEntry   *current;     /* what is on show, NULL for the hint */
+  gdouble    zoom;        /* of a picture; 1 is made to fit */
   McEntry   *pending;     /* to be shown when the timer fires */
   guint      timer;
   gboolean   passive;     /* the preview box must not take keyboard focus */
@@ -69,6 +71,36 @@ image_create (const McEntry *entry, const gchar *content_type, gint width,
     }
   pixbuf = gdk_pixbuf_new_from_file_at_scale (path, MIN (w, width),
                                               MIN (h, height), TRUE, error);
+  g_free (path);
+  if (pixbuf == NULL)
+    return NULL;
+  image = gtk_image_new_from_pixbuf (pixbuf);
+  g_object_unref (pixbuf);
+  return image;
+}
+
+/* The same picture, `zoom` times what it is when made to fit. */
+static GtkWidget *
+image_zoomed (const McEntry *entry, gint width, gint height, gdouble zoom,
+              GError **error)
+{
+  gchar     *path = local_path (entry);
+  GdkPixbuf *pixbuf;
+  GtkWidget *image;
+  gint       w = 0, h = 0;
+  gdouble    scale;
+
+  if (path == NULL || gdk_pixbuf_get_file_info (path, &w, &h) == NULL)
+    {
+      g_free (path);
+      return NULL;
+    }
+  scale = MIN (1.0, MIN ((gdouble) width / w, (gdouble) height / h)) * zoom;
+  /* Enough for any screen, little enough for the memory. */
+  scale = MIN (scale, MIN (8000.0 / w, 8000.0 / h));
+  pixbuf = gdk_pixbuf_new_from_file_at_scale (path, MAX (1, (gint) (w * scale)),
+                                              MAX (1, (gint) (h * scale)), TRUE,
+                                              error);
   g_free (path);
   if (pixbuf == NULL)
     return NULL;
@@ -294,6 +326,29 @@ mc_preview_set_passive (McPreview *p)
   disable_focus (p->box, NULL);
 }
 
+/* A double click is seen wherever nothing else wants it. */
+static void
+hear_buttons (GtkWidget *widget, gpointer user_data)
+{
+  if (!gtk_widget_get_realized (widget))
+    gtk_widget_add_events (widget, GDK_BUTTON_PRESS_MASK);
+  if (GTK_IS_CONTAINER (widget))
+    gtk_container_forall (GTK_CONTAINER (widget), hear_buttons, NULL);
+}
+
+static gboolean
+on_button_press (GtkWidget *widget, GdkEventButton *event, gpointer user_data)
+{
+  GtkWidget *window = gtk_widget_get_toplevel (widget);
+
+  if (event->type != GDK_2BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY
+      || !G_IS_ACTION_GROUP (window))
+    return FALSE;
+  g_action_group_activate_action (G_ACTION_GROUP (window), "full-preview",
+                                  NULL);
+  return TRUE;
+}
+
 static void
 set_content (McPreview *p, GtkWidget *content)
 {
@@ -304,19 +359,28 @@ set_content (McPreview *p, GtkWidget *content)
     {
       if (p->passive)
         disable_focus (content, NULL);
+      hear_buttons (content, NULL);
       gtk_box_pack_start (GTK_BOX (p->holder), content, TRUE, TRUE, 0);
       gtk_widget_show_all (content);
     }
 }
 
-/* Pictures and pages: made to fit, so made again when the room changes. The
- * rest adapts by itself, and a song must not start over. */
+static gboolean
+same_file (const McEntry *a, const McEntry *b)
+{
+  return a != NULL && b != NULL && g_strcmp0 (a->uri, b->uri) == 0
+         && a->size == b->size && a->mtime == b->mtime;
+}
+
+static void show_entry (McPreview *p, const McEntry *entry);
+
+/* Pictures: made to fit, so made again when the room changes. The rest
+ * adapts by itself: a song must not start over, nor a book from page one. */
 static gboolean
 drawn_to_measure (const McPreviewer *previewer)
 {
   return previewer != NULL
          && (g_str_equal (previewer->id, "builtin.image")
-             || g_str_equal (previewer->id, "pdf-preview.pdf")
              || g_str_equal (previewer->id, "thumbnail-preview.thumbnailers"));
 }
 
@@ -329,7 +393,10 @@ on_resize_timer (gpointer user_data)
   p->resize_timer = 0;
   p->shown = NULL;
   if (entry != NULL && p->pending == NULL)
-    mc_preview_show_now (p, entry);
+    show_entry (p, entry);
+  else
+    /* What is about to be shown is drawn anew, also if it is the same. */
+    g_clear_pointer (&p->current, mc_entry_free);
   mc_entry_free (entry);
   return G_SOURCE_REMOVE;
 }
@@ -348,8 +415,8 @@ on_room_changed (GtkWidget *widget, GdkRectangle *room, gpointer user_data)
   p->resize_timer = g_timeout_add (200, on_resize_timer, p);
 }
 
-void
-mc_preview_show_now (McPreview *p, const McEntry *entry)
+static void
+show_entry (McPreview *p, const McEntry *entry)
 {
   const McPreviewer *previewer;
   GtkWidget         *shown = NULL;
@@ -360,6 +427,7 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
     {
       g_source_remove (p->timer);
       p->timer = 0;
+      g_clear_pointer (&p->pending, mc_entry_free);
     }
   if (p->resize_timer != 0)
     {
@@ -367,6 +435,15 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
       p->resize_timer = 0;
     }
   g_clear_pointer (&p->shown, mc_entry_free);
+  if (!same_file (p->current, entry))
+    p->zoom = 1;
+  /* The copy first: `entry` can be the one held here. */
+  {
+    McEntry *copy = entry != NULL ? mc_entry_copy (entry) : NULL;
+
+    g_clear_pointer (&p->current, mc_entry_free);
+    p->current = copy;
+  }
   if (entry == NULL)
     {
       /* On "..": what the pane is for, quietly. */
@@ -391,7 +468,9 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
   previewer = mc_preview_choose (entry);
   if (drawn_to_measure (previewer))
     p->shown = mc_entry_copy (entry);
-  if (previewer != NULL)
+  if (previewer == &image_previewer && p->zoom != 1)
+    shown = image_zoomed (entry, width, height, p->zoom, &error);
+  else if (previewer != NULL)
     {
       gchar *type = mc_entry_get_mime_type (entry);
 
@@ -403,6 +482,23 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
     shown = make_card (entry, error != NULL ? error->message : NULL);
   g_clear_error (&error);
   set_content (p, shown);
+}
+
+/* What is already on show stays: made again whenever a panel takes the focus,
+ * a video would start over and a book go back to its first page. */
+void
+mc_preview_show_now (McPreview *p, const McEntry *entry)
+{
+  if (p->content == NULL || p->current == NULL
+      || !same_file (p->current, entry))
+    {
+      show_entry (p, entry);
+      return;
+    }
+  if (p->timer != 0)
+    g_source_remove (p->timer);
+  p->timer = 0;
+  g_clear_pointer (&p->pending, mc_entry_free);
 }
 
 static gboolean
@@ -428,6 +524,101 @@ mc_preview_show (McPreview *p, const McEntry *entry)
   p->timer = g_timeout_add (150, on_timer, p);
 }
 
+static GtkWidget *
+find_scroller (GtkWidget *widget)
+{
+  GtkWidget *found = NULL;
+  GList     *children, *l;
+
+  if (GTK_IS_SCROLLED_WINDOW (widget))
+    return widget;
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = find_scroller (l->data);
+  g_list_free (children);
+  return found;
+}
+
+static gboolean
+zoom_picture (McPreview *p, guint keyval)
+{
+  gdouble  zoom = p->zoom;
+  McEntry *entry;
+
+  if (p->shown == NULL || mc_preview_choose (p->shown) != &image_previewer)
+    return FALSE;
+  if (keyval == GDK_KEY_plus || keyval == GDK_KEY_equal
+      || keyval == GDK_KEY_KP_Add)
+    zoom = MIN (zoom * 1.25, 16);
+  else if (keyval == GDK_KEY_minus || keyval == GDK_KEY_KP_Subtract)
+    zoom = MAX (zoom / 1.25, 1.0 / 8);
+  else if (keyval == GDK_KEY_0 || keyval == GDK_KEY_KP_0)
+    zoom = 1;
+  else
+    return FALSE;
+  if (ABS (zoom - 1) < 0.01)
+    zoom = 1;
+  p->zoom = zoom;
+  entry = mc_entry_copy (p->shown);
+  show_entry (p, entry);
+  mc_entry_free (entry);
+  return TRUE;
+}
+
+gboolean
+mc_preview_key (McPreview *p, GdkEventKey *event)
+{
+  GtkWidget     *scroller;
+  GtkAdjustment *across, *down;
+  gboolean       done = FALSE;
+
+  if (p->content == NULL)
+    return FALSE;
+  g_signal_emit_by_name (p->content, "key-press-event", event, &done);
+  if (done || zoom_picture (p, event->keyval))
+    return TRUE;
+
+  scroller = find_scroller (p->content);
+  if (scroller == NULL)
+    scroller = p->scroller;
+  across = gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (scroller));
+  down = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scroller));
+  switch (event->keyval)
+    {
+    case GDK_KEY_Down:
+      gtk_adjustment_set_value (down, gtk_adjustment_get_value (down) + 60);
+      return TRUE;
+    case GDK_KEY_Up:
+      gtk_adjustment_set_value (down, gtk_adjustment_get_value (down) - 60);
+      return TRUE;
+    case GDK_KEY_Right:
+      gtk_adjustment_set_value (across, gtk_adjustment_get_value (across) + 60);
+      return TRUE;
+    case GDK_KEY_Left:
+      gtk_adjustment_set_value (across, gtk_adjustment_get_value (across) - 60);
+      return TRUE;
+    case GDK_KEY_space:
+    case GDK_KEY_Page_Down:
+      gtk_adjustment_set_value (down, gtk_adjustment_get_value (down)
+                                + gtk_adjustment_get_page_size (down) * 0.9);
+      return TRUE;
+    case GDK_KEY_Page_Up:
+      gtk_adjustment_set_value (down, gtk_adjustment_get_value (down)
+                                - gtk_adjustment_get_page_size (down) * 0.9);
+      return TRUE;
+    case GDK_KEY_Home:
+      gtk_adjustment_set_value (down, 0);
+      return TRUE;
+    case GDK_KEY_End:
+      gtk_adjustment_set_value (down, gtk_adjustment_get_upper (down));
+      return TRUE;
+    default:
+      return FALSE;
+    }
+}
+
 McPreview *
 mc_preview_new (void)
 {
@@ -446,6 +637,10 @@ mc_preview_new (void)
   gtk_box_pack_start (GTK_BOX (p->box), p->scroller, TRUE, TRUE, 0);
   g_signal_connect (p->scroller, "size-allocate",
                     G_CALLBACK (on_room_changed), p);
+  g_signal_connect (p->box, "button-press-event",
+                    G_CALLBACK (on_button_press), NULL);
+  hear_buttons (p->box, NULL);
+  p->zoom = 1;
   g_object_ref (p->scroller);
   g_object_ref_sink (p->box);
   return p;
@@ -462,6 +657,7 @@ mc_preview_free (McPreview *p)
     g_source_remove (p->resize_timer);
   mc_entry_free (p->pending);
   mc_entry_free (p->shown);
+  mc_entry_free (p->current);
   g_signal_handlers_disconnect_by_data (p->scroller, p);
   g_object_unref (p->scroller);
   g_object_unref (p->box);

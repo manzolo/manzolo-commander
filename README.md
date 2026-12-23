@@ -91,7 +91,7 @@ deleted, renamed or compressed, and what failed.
   text also when the name says nothing (`.profile`, `fstab`, `LICENSE`): the
   first 4 KB are looked at, and without zero bytes or control characters
   they are text, Latin-1 included;
-  the first page of a PDF, as wide as the pane and scrolled, by the
+  a PDF, a page at a time, with its arrows or the wheel, by the
   `pdf-preview` plugin; what an archive
   holds (zip, tar.gz and the other tars, 7z, rar, iso, deb...: how many
   files and folders, their size unpacked, the first 200 names) by
@@ -107,6 +107,10 @@ deleted, renamed or compressed, and what failed.
   read in the background: moving on stops them. Anything else gets a
   card with its icon, kind, size and date. Tab swaps the sides. Plugins can
   add previewers for other kinds of file
+- The preview on the whole screen (Shift+F11, a double click on it, or the
+  button beside its ×), and back with Esc: a PDF to leaf through, a video
+  that goes on from where it was, a picture as large as the screen. The
+  keys are in the second table below; those that act on files do nothing there
 - A preview box (Shift+F9, *View › Preview Box*) below both panels, which
   stay visible and usable. It follows the active panel's cursor with the
   same previewers. It starts at two fifths of the space; drag the divider
@@ -254,6 +258,7 @@ deleted, renamed or compressed, and what failed.
 | F9 | Preview |
 | Shift+F9 | Preview box below both panels |
 | F11 | Full screen, and back |
+| Shift+F11 | The preview on the whole screen, and back (also Esc) |
 | Ctrl+D | Bookmark this folder |
 | Ctrl+R | Refresh |
 | Ctrl+L | Type a path (Tab completes, Esc leaves) |
@@ -261,6 +266,19 @@ deleted, renamed or compressed, and what failed.
 | Ctrl+U / Alt+I | Swap the panels / same folder in the other panel |
 | Alt+Up / Alt+Home | The folder above / the home folder |
 | letters | Jump to the name that starts with them |
+
+With the preview on the whole screen:
+
+| Keys | Action |
+|---|---|
+| Ctrl+Right / Ctrl+Left | The next file / the one before |
+| Right / Left, Page Down / Up | A PDF: the next page / the one before |
+| Home / End | A PDF: the first page / the last |
+| Down / Up, Space | Scroll; from the end of a page of a PDF, the next one |
+| `+` / `-` / `0` | A PDF or a picture: larger, smaller, as it was |
+| Space | A song or a video: play and pause |
+| Right / Left | A song or a video: five seconds on / back |
+| Up / Down | A song or a video: the volume |
 
 In the copy and move dialog the destination can be edited: an existing
 folder receives the items; for a single item, anything else is its new name.

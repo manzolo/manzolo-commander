@@ -20,10 +20,7 @@ static GtkWidget *
 media_create (const McEntry *entry, const gchar *content_type, gint width,
               gint height, GError **error, gpointer user_data)
 {
-  GtkWidget *player = mc_media_player_new (entry->uri);
-
-  gtk_widget_set_size_request (player, MIN (width, 480), -1);
-  return player;
+  return mc_media_player_new (entry->uri);
 }
 
 static const McPreviewer media_previewer = {

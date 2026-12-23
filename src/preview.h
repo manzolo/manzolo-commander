@@ -21,6 +21,12 @@ void mc_preview_show     (McPreview *preview, const McEntry *entry);
 /* The same, at once: for the tests. */
 void mc_preview_show_now (McPreview *preview, const McEntry *entry);
 
+/* A key pressed while the preview has the whole screen: what shows the file
+ * gets it first (pages, a player), then it zooms a picture or scrolls. TRUE
+ * if it did something. A double click on the preview asks for that, with the
+ * action "full-preview" of the window. */
+gboolean mc_preview_key (McPreview *preview, GdkEventKey *event);
+
 /* The previewer that would show `entry`, NULL for the card. */
 const McPreviewer *mc_preview_choose (const McEntry *entry);
 

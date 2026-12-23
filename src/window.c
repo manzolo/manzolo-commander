@@ -38,6 +38,11 @@ typedef struct {
   GtkWidget *preview_kind[2];     /* round each preview, the lines a panel */
   GtkWidget *preview_file[2];     /* has: kind of file, name, size and date */
   GtkWidget *preview_details[2];
+  GtkWidget *preview_close[3];    /* the third is the box's */
+  gboolean   full;                /* the preview has the whole screen */
+  gboolean   full_opened;         /* ... and was not there before */
+  gboolean   full_was;            /* ... and the window had it already */
+  GtkWidget *key_bar;
 
   GtkWidget *preview_split;   /* panels above, preview box below */
   GtkWidget *preview_frame;
@@ -279,7 +284,7 @@ build_activity (McWindow *w)
 static void
 apply_activity_setting (McWindow *w)
 {
-  gboolean on = settings_get ()->activity_log;
+  gboolean on = settings_get ()->activity_log && !w->full;
 
   if (on == gtk_widget_get_visible (w->activity_box))
     return;
@@ -1948,6 +1953,20 @@ line_label (const gchar *style_class)
   return label;
 }
 
+static GtkWidget *
+full_button (void)
+{
+  GtkWidget *button = gtk_button_new_from_icon_name ("view-fullscreen-symbolic",
+                                                     GTK_ICON_SIZE_MENU);
+
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_can_focus (button, FALSE);
+  gtk_widget_set_tooltip_text (button, "On the whole screen, and back "
+                                       "(Shift+F11, or a double click)");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.full-preview");
+  return button;
+}
+
 /* The preview in the place of a panel, made as one: line by line it goes on
  * where the other panel stops. */
 static GtkWidget *
@@ -1976,6 +1995,8 @@ build_side_preview (McWindow *w, gint side)
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (name), w->preview_file[side], TRUE, TRUE, 0);
   gtk_box_pack_end (GTK_BOX (name), close, FALSE, FALSE, 0);
+  gtk_box_pack_end (GTK_BOX (name), full_button (), FALSE, FALSE, 0);
+  w->preview_close[side] = close;
   gtk_box_pack_start (GTK_BOX (box), kind, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), name, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), mc_preview_get_widget (w->previews[side]),
@@ -2032,7 +2053,7 @@ on_preview_split_allocated (GtkWidget *widget, GtkAllocation *allocation,
   McWindow *w = user_data;
   Settings *s = settings_get ();
 
-  if (w->preview_box == NULL)
+  if (w->preview_box == NULL || w->full)
     return;
   if (w->restore_preview_height)
     {
@@ -2101,6 +2122,8 @@ build_preview_split (McWindow *w, GtkWidget *panels)
     gtk_box_pack_start (GTK_BOX (head), title, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (head), w->preview_name, TRUE, TRUE, 0);
     gtk_box_pack_end (GTK_BOX (head), close, FALSE, FALSE, 0);
+    gtk_box_pack_end (GTK_BOX (head), full_button (), FALSE, FALSE, 0);
+    w->preview_close[2] = close;
     gtk_box_pack_start (GTK_BOX (box), head, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (box), scroller, TRUE, TRUE, 0);
     gtk_container_add (GTK_CONTAINER (w->preview_frame), box);
@@ -2173,6 +2196,7 @@ on_marks_changed (McPanel *panel, gpointer user_data)
 static void rebuild_bookmark_bar (McWindow *w);
 static void rebuild_drive_bar (McWindow *w);
 static void apply_bars_setting (McWindow *w);
+static gboolean is_fullscreen (GtkWidget *window);
 static void on_drive_eject (GSimpleAction *a, GVariant *p, gpointer d);
 static void on_drive_unmount (GSimpleAction *a, GVariant *p, gpointer d);
 static void on_mount_removed (GVolumeMonitor *monitor, GMount *mount,
@@ -2326,6 +2350,122 @@ on_add_bookmark (GSimpleAction *action, GVariant *parameter,
   g_ptr_array_add (w->bookmarks, made);
   save_bookmarks (w);
   rebuild_bookmark_bar (w);
+}
+
+/* ---- the preview on the whole screen (Shift+F11) --------------------------- */
+
+static void apply_bars_setting (McWindow *w);
+
+/* Everything but the preview goes, or comes back. The preview itself does not
+ * move: a video goes on playing. */
+static void
+show_around_preview (McWindow *w)
+{
+  Settings *s = settings_get ();
+  gboolean  whole = !w->full;
+  gint      i;
+
+  gtk_application_window_set_show_menubar (GTK_APPLICATION_WINDOW (w->window),
+                                           whole);
+  gtk_widget_set_visible (w->toolbar, whole);
+  gtk_widget_set_visible (w->key_bar, whole);
+  apply_bars_setting (w);
+  apply_activity_setting (w);
+  gtk_widget_set_visible (w->panels_paned, whole || s->preview);
+  for (i = 0; i < 2; i++)
+    {
+      gtk_widget_set_visible (w->sides[i], whole || i != w->active);
+      gtk_widget_set_visible (gtk_widget_get_parent (w->preview_kind[i]), whole);
+      gtk_widget_set_visible (w->preview_details[i], whole);
+    }
+  for (i = 0; i < 3; i++)
+    {
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (w->preview_close[i]),
+                                      w->full ? "win.full-preview"
+                                      : i == 2 ? "app.preview-box"
+                                               : "app.preview");
+      gtk_widget_set_tooltip_text (w->preview_close[i],
+                                   w->full ? "Back to the panels (Esc)"
+                                   : i == 2 ? "Close the preview box (Shift+F9)"
+                                            : "Close the preview (F9)");
+    }
+}
+
+static void
+set_full_preview (McWindow *w, gboolean on)
+{
+  Settings     *s = settings_get ();
+  GActionGroup *app = G_ACTION_GROUP (
+      gtk_window_get_application (GTK_WINDOW (w->window)));
+
+  if (on == w->full)
+    return;
+  if (on)
+    {
+      w->full_opened = !s->preview && !s->preview_box;
+      if (w->full_opened)
+        g_action_group_change_action_state (app, "preview",
+                                            g_variant_new_boolean (TRUE));
+      w->full_was = is_fullscreen (w->window);
+      w->full = TRUE;
+      show_around_preview (w);
+      gtk_window_fullscreen (GTK_WINDOW (w->window));
+    }
+  else
+    {
+      w->full = FALSE;
+      w->restore_preview_height = TRUE;
+      show_around_preview (w);
+      if (!w->full_was)
+        gtk_window_unfullscreen (GTK_WINDOW (w->window));
+      if (w->full_opened && s->preview)
+        g_action_group_change_action_state (app, "preview",
+                                            g_variant_new_boolean (FALSE));
+      mc_panel_grab_focus (active_panel (w));
+    }
+  g_simple_action_set_state (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (w->window),
+                                                   "full-preview")),
+      g_variant_new_boolean (on));
+}
+
+static void
+on_full_preview_changed (GSimpleAction *action, GVariant *state,
+                         gpointer user_data)
+{
+  set_full_preview (user_data, g_variant_get_boolean (state));
+}
+
+/* With the panels out of sight no key may act on their files: only those of
+ * the preview, those that leave, and Quit. */
+static gboolean
+on_key_in_full_preview (GtkWidget *widget, GdkEventKey *event,
+                        gpointer user_data)
+{
+  McWindow  *w = user_data;
+  McPreview *preview;
+  gboolean   control = (event->state & GDK_CONTROL_MASK) != 0;
+
+  if (!w->full)
+    return FALSE;
+  preview = settings_get ()->preview ? w->previews[1 - w->active]
+                                     : w->preview_box;
+  if (event->keyval == GDK_KEY_Escape)
+    {
+      set_full_preview (w, FALSE);
+      return TRUE;
+    }
+  if (control && (event->keyval == GDK_KEY_Right
+                  || event->keyval == GDK_KEY_Left))
+    {
+      mc_panel_step_file (active_panel (w), event->keyval == GDK_KEY_Right);
+      return TRUE;
+    }
+  if (preview != NULL && !control && mc_preview_key (preview, event))
+    return TRUE;
+  return !(event->keyval == GDK_KEY_F9 || event->keyval == GDK_KEY_F10
+           || event->keyval == GDK_KEY_F11
+           || (control && gdk_keyval_to_lower (event->keyval) == GDK_KEY_q));
 }
 
 /* ---- the whole screen (F11) ---------------------------------------------- */
@@ -2486,6 +2626,11 @@ on_window_state (GtkWidget *widget, GdkEventWindowState *event,
         G_SIMPLE_ACTION (action),
         g_variant_new_boolean (
             (event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0));
+  /* The desktop took the whole screen back. */
+  if ((event->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) != 0
+      && (event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) == 0
+      && get_data (widget) != NULL)
+    set_full_preview (get_data (widget), FALSE);
   return FALSE;
 }
 
@@ -2501,6 +2646,7 @@ is_fullscreen (GtkWidget *window)
 static const GActionEntry window_actions[] = {
   { "add-bookmark", on_add_bookmark },
   { "fullscreen", NULL, NULL, "false", on_fullscreen_changed },
+  { "full-preview", NULL, NULL, "false", on_full_preview_changed },
   { "view", on_view },
   { "edit", on_edit },
   { "copy", on_copy },
@@ -3765,8 +3911,10 @@ apply_bars_setting (McWindow *w)
   gtk_widget_set_visible (w->bookmark_strip, s->bookmark_bar);
   gtk_widget_set_visible (w->drive_strip,
                           s->drive_bar && w->drives != NULL && w->drives->len > 0);
-  gtk_widget_set_visible (w->bars, gtk_widget_get_visible (w->bookmark_strip) ||
-                                   gtk_widget_get_visible (w->drive_strip));
+  gtk_widget_set_visible (w->bars,
+                          !w->full
+                              && (gtk_widget_get_visible (w->bookmark_strip) ||
+                                  gtk_widget_get_visible (w->drive_strip)));
 }
 
 static void
@@ -4008,13 +4156,16 @@ mc_window_new (GtkApplication *app)
                       TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_activity (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_notice (w), FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), build_key_bar (), FALSE, FALSE, 0);
+  w->key_bar = build_key_bar ();
+  gtk_box_pack_start (GTK_BOX (box), w->key_bar, FALSE, FALSE, 0);
   gtk_container_add (GTK_CONTAINER (w->window), box);
 
   g_action_map_add_action_entries (G_ACTION_MAP (w->window), window_actions,
                                    G_N_ELEMENTS (window_actions), w);
   g_signal_connect (w->window, "window-state-event",
                     G_CALLBACK (on_window_state), NULL);
+  g_signal_connect (w->window, "key-press-event",
+                    G_CALLBACK (on_key_in_full_preview), w);
   g_signal_connect (w->window, "delete-event", G_CALLBACK (on_delete_event),
                     w);
   g_signal_connect (w->window, "notify::is-active",
@@ -4050,6 +4201,10 @@ mc_window_apply_settings (GtkWidget *window)
                           settings_get ()->column_mode);
   if (w->sides[0] != NULL)
     update_preview (w);
+  if (w->full && !settings_get ()->preview && !settings_get ()->preview_box)
+    set_full_preview (w, FALSE);
+  else if (w->full)
+    show_around_preview (w);
 }
 
 guint

@@ -1741,6 +1741,28 @@ mc_panel_select_name (McPanel *p, const gchar *name)
     while (gtk_tree_model_iter_next (model, &iter));
 }
 
+gboolean
+mc_panel_step_file (McPanel *p, gboolean forward)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+
+  if (!cursor_iter (p, &iter))
+    return FALSE;
+  while (forward ? gtk_tree_model_iter_next (model, &iter)
+                 : gtk_tree_model_iter_previous (model, &iter))
+    {
+      McEntry *entry = entry_at (p, &iter);
+
+      if (entry != NULL && !entry->is_dir)
+        {
+          set_cursor (p, &iter);
+          return TRUE;
+        }
+    }
+  return FALSE;
+}
+
 void
 mc_panel_select_all (McPanel *p)
 {

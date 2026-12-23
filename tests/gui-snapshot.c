@@ -2362,6 +2362,191 @@ check_preview_fits (void)
   g_free (uri);
 }
 
+static void
+press_in (GtkWidget *widget, guint keyval)
+{
+  GdkEvent     *event = gdk_event_new (GDK_KEY_PRESS);
+  gboolean      handled = FALSE;
+  GdkKeymapKey *keys = NULL;
+  gint          n = 0;
+
+  event->key.window = g_object_ref (gtk_widget_get_window (widget));
+  event->key.send_event = TRUE;
+  event->key.keyval = keyval;
+  /* The shortcuts of the window are looked up by the key, not its value. */
+  if (gdk_keymap_get_entries_for_keyval (
+          gdk_keymap_get_for_display (gdk_display_get_default ()), keyval,
+          &keys, &n) && n > 0)
+    event->key.hardware_keycode = keys[0].keycode;
+  g_free (keys);
+  gdk_event_set_device (event, gdk_seat_get_keyboard (
+      gdk_display_get_default_seat (gdk_display_get_default ())));
+  g_signal_emit_by_name (widget, "key-press-event", event, &handled);
+  gdk_event_free (event);
+}
+
+static gboolean
+cancel_if_asked (gpointer asked)
+{
+  GtkWidget *dialog = open_dialog ();
+
+  *(gboolean *) asked = dialog != NULL;
+  if (dialog != NULL)
+    gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+  return G_SOURCE_REMOVE;
+}
+
+/* Whether F8 asks to delete; the answer is no. */
+static gboolean
+f8_asks (void)
+{
+  gboolean asked = FALSE;
+
+  g_timeout_add (300, cancel_if_asked, &asked);
+  press_in (window (), GDK_KEY_F8);
+  wait_ms (500);
+  return asked;
+}
+
+static gint
+picture_width (void)
+{
+  GtkWidget *image = preview_image (NULL);
+
+  return image != NULL
+             ? gdk_pixbuf_get_width (gtk_image_get_pixbuf (GTK_IMAGE (image)))
+             : 0;
+}
+
+static gboolean
+full_preview_is_on (void)
+{
+  GVariant *state = g_action_group_get_action_state (
+      G_ACTION_GROUP (window ()), "full-preview");
+  gboolean  on = g_variant_get_boolean (state);
+
+  g_variant_unref (state);
+  return on;
+}
+
+/* The preview on the whole screen: opened with nothing shown before, its
+ * keys, the files one after the other, and everything back as it was. */
+static void
+check_full_preview (void)
+{
+  GtkWidget       *bar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  gchar           *pdf = path_of ("wide/tre.pdf");
+  gchar           *text = path_of ("wide/folder");
+  cairo_surface_t *surface = cairo_pdf_surface_create (pdf, 400, 560);
+  cairo_t         *cr = cairo_create (surface);
+  gint             fit, i;
+
+  for (i = 0; i < 3; i++)
+    {
+      cairo_rectangle (cr, 40, 40, 100 * (i + 1), 200);
+      cairo_fill (cr);
+      cairo_show_page (cr);
+    }
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  g_mkdir (text, 0755);
+  g_free (text);
+  mc_panel_reload (panel (0));
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "panorama.png");
+  CHECK (!settings_get ()->preview && !settings_get ()->preview_box);
+
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "full-preview",
+                                  NULL);
+  wait_ms (900);
+  CHECK (full_preview_is_on ());
+  CHECK (!gtk_widget_get_mapped (bar));
+  CHECK (!gtk_widget_get_mapped (list_of (0)));
+  CHECK (gtk_widget_get_mapped (preview_pane (1)));
+  fit = picture_width ();
+  CHECK (fit > 800);            /* as wide as the window, or nearly */
+  press_in (window (), GDK_KEY_plus);
+  CHECK (picture_width () > fit * 1.2);
+  press_in (window (), GDK_KEY_0);
+  CHECK (picture_width () == fit);
+
+  /* No key reaches the files out of sight. */
+  CHECK (!f8_asks ());
+  CHECK (exists ("wide/panorama.png"));
+
+  /* The next file, folders skipped; its pages. */
+  CHECK (mc_panel_step_file (panel (0), TRUE));
+  CHECK (cursor_is_on (panel (0), "tre.pdf"));
+  CHECK (!mc_panel_step_file (panel (0), TRUE));
+  wait_ms (700);
+  if (has_plugin_named ("pdf-preview"))
+    {
+      CHECK (preview_label ("Page 1 of 3") != NULL);
+      press_in (window (), GDK_KEY_Right);
+      press_in (window (), GDK_KEY_Right);
+      CHECK (preview_label ("Page 3 of 3") != NULL);
+      press_in (window (), GDK_KEY_Right);
+      CHECK (preview_label ("Page 3 of 3") != NULL);
+      wait_ms (250);
+      take_snapshot ("31-full-preview.png");
+      press_in (window (), GDK_KEY_Left);
+      CHECK (preview_label ("Page 2 of 3") != NULL);
+    }
+  press_in (window (), GDK_KEY_Escape);
+  wait_ms (500);
+  CHECK (!full_preview_is_on ());
+  CHECK (gtk_widget_get_mapped (bar));
+  CHECK (gtk_widget_get_mapped (list_of (0)));
+  CHECK (gtk_widget_get_mapped (list_of (1)));
+  CHECK (gtk_widget_has_focus (list_of (0)));
+  CHECK (!settings_get ()->preview);
+  /* With the panels in sight the same key asks to delete. */
+  mc_panel_select_name (panel (0), "panorama.png");
+  CHECK (f8_asks ());
+  CHECK (exists ("wide/panorama.png"));
+  mc_panel_select_name (panel (0), "tre.pdf");
+
+  /* From the side preview it goes back to it, on the same page; from the box
+   * below, to the box. */
+  set_preview (TRUE);
+  wait_ms (600);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "full-preview",
+                                  NULL);
+  wait_ms (500);
+  if (has_plugin_named ("pdf-preview"))
+    {
+      press_in (window (), GDK_KEY_Page_Down);
+      press_in (window (), GDK_KEY_Escape);
+      wait_ms (500);
+      CHECK (preview_label ("Page 2 of 3") != NULL);
+      /* Nor does anything that looks at the preview again turn it back. */
+      mc_window_apply_settings (window ());
+      wait_ms (300);
+      CHECK (preview_label ("Page 2 of 3") != NULL);
+    }
+  else
+    press_in (window (), GDK_KEY_Escape);
+  CHECK (settings_get ()->preview && preview_in_front (1));
+  set_preview (FALSE);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (600);
+  i = settings_get ()->preview_box_height;
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "full-preview",
+                                  NULL);
+  wait_ms (500);
+  CHECK (!gtk_widget_get_mapped (list_of (0)));
+  CHECK (gtk_widget_get_mapped (preview_box_pane ()));
+  press_in (window (), GDK_KEY_Escape);
+  wait_ms (500);
+  CHECK (gtk_widget_get_mapped (list_of (0)));
+  CHECK (ABS (settings_get ()->preview_box_height - i) < 4);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (200);
+  g_free (pdf);
+}
+
 /* ---- the strip with the path --------------------------------------------- */
 
 static GtkWidget *
@@ -2382,21 +2567,6 @@ crumb_of (gint side, const gchar *text)
                           : NULL;
 
   return button != NULL && gtk_widget_get_mapped (button) ? button : NULL;
-}
-
-static void
-press_in (GtkWidget *widget, guint keyval)
-{
-  GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
-  gboolean  handled = FALSE;
-
-  event->key.window = g_object_ref (gtk_widget_get_window (widget));
-  event->key.send_event = TRUE;
-  event->key.keyval = keyval;
-  gdk_event_set_device (event, gdk_seat_get_keyboard (
-      gdk_display_get_default_seat (gdk_display_get_default ())));
-  g_signal_emit_by_name (widget, "key-press-event", event, &handled);
-  gdk_event_free (event);
 }
 
 static gboolean
@@ -3422,6 +3592,7 @@ next_step (gpointer user_data)
       test_copy_progress ();
       check_path_strip ();
       check_preview_fits ();
+      check_full_preview ();
       break;
 
     case 27:    /* Quit while compressing: the work stops, nothing is left
