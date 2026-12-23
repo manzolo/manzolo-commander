@@ -159,6 +159,19 @@ snapshot (const gchar *name)
   pending_snapshot = name;
 }
 
+/* Drawn by hand, not when GTK says: what changed since the last frame has to
+ * be laid out first, or drawing it is a critical. */
+static void
+lay_out (GtkWidget *widget)
+{
+  GtkWidget    *win = gtk_widget_get_toplevel (widget);
+  GtkAllocation room;
+
+  gtk_widget_get_preferred_size (win, NULL, NULL);
+  gtk_widget_get_allocation (win, &room);
+  gtk_widget_size_allocate (win, &room);
+}
+
 static void
 take_snapshot (const gchar *name)
 {
@@ -170,6 +183,7 @@ take_snapshot (const gchar *name)
   cairo_t         *cr = cairo_create (surface);
   gchar           *path = g_build_filename (out_dir, name, NULL);
 
+  lay_out (win);
   gtk_widget_draw (win, cr);
   CHECK (cairo_surface_write_to_png (surface, path) == CAIRO_STATUS_SUCCESS);
   g_print ("%s\n", path);
@@ -191,6 +205,7 @@ pixel_of (GtkWidget *widget, gint x, gint y)
   cairo_t         *cr = cairo_create (surface);
   guint32          pixel;
 
+  lay_out (widget);
   gtk_widget_draw (widget, cr);
   cairo_surface_flush (surface);
   if (x < 0)
@@ -752,6 +767,7 @@ indigo_points (void)
                                                           width, height);
       cairo_t         *cr = cairo_create (copy);
 
+      lay_out (list);
       gtk_widget_draw (list, cr);
       cairo_destroy (cr);
       cairo_surface_flush (copy);
@@ -845,11 +861,19 @@ check_box_text (const gchar *expected, gint side)
 {
   GtkWidget *pane = preview_box_pane ();
   gchar     *text;
+  gint       i;
 
   CHECK (pane != NULL);
   if (pane == NULL)
     return;
+  /* It follows the cursor a moment later, and a busy machine takes longer. */
   text = text_in_widget (pane);
+  for (i = 0; i < 100 && g_strcmp0 (text, expected) != 0; i++)
+    {
+      wait_ms (50);
+      g_free (text);
+      text = text_in_widget (pane);
+    }
   CHECK (g_strcmp0 (text, expected) == 0);
   g_free (text);
   CHECK (gtk_widget_get_mapped (pane));
@@ -3153,12 +3177,16 @@ next_step (gpointer user_data)
 
     case 15:
       {
-        GtkWidget *image = find_widget (preview_pane (1), is_type,
-                                        GSIZE_TO_POINTER (GTK_TYPE_IMAGE));
-        GdkPixbuf *pixbuf = image != NULL && gtk_image_get_storage_type (
-                                GTK_IMAGE (image)) == GTK_IMAGE_PIXBUF
-                                ? gtk_image_get_pixbuf (GTK_IMAGE (image))
-                                : NULL;
+        GtkWidget *image = preview_image (NULL);
+        GdkPixbuf *pixbuf;
+        gint       i;
+
+        for (i = 0; i < 100 && image == NULL; i++)
+          {
+            wait_ms (50);
+            image = preview_image (NULL);
+          }
+        pixbuf = image != NULL ? gtk_image_get_pixbuf (GTK_IMAGE (image)) : NULL;
 
         /* Small enough to be shown as it is, not blown up. */
         CHECK (pixbuf != NULL && gdk_pixbuf_get_width (pixbuf) == 120 &&
