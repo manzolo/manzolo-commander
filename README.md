@@ -64,8 +64,9 @@ deleted, renamed or compressed, and what failed.
   while hidden: copy, move, delete, rename, new folder/file, compression,
   failures and cancellations. Skipped files are reported separately.
   History is never saved to disk and starts empty on the next launch
-- A bar of icons for the commands used most, and a bar of bookmarks: a
-  name, a location and an icon each, chosen from a grid. Ctrl+D (or the
+- A bar of icons for the commands used most, drawn as one set (the same as
+  Manzolo Notepad's) and coloured with the theme in use, and a bar of
+  bookmarks: a name, a location and an icon each, chosen from a grid. Ctrl+D (or the
   last icon) bookmarks the folder of the active panel; the right button on
   a bookmark edits, moves or removes it. They are kept in
   `~/.config/manzolo-commander/bookmarks.ini`; the first time there is one
@@ -98,8 +99,8 @@ deleted, renamed or compressed, and what failed.
   `settings.ini` (`view/preview-box-size` and `view/preview-box`, off by
   default).
   F9 temporarily hides the box while the side preview is on
-- The desktop's icons; *View › Manzolo Icons* switches to the [Manzolo
-  icon theme](https://github.com/manzolo/manzolo-icons), the dark variant with a dark interface:
+- The desktop's icons for files and folders; *View › Manzolo Icons* switches
+  to the [Manzolo icon theme](https://github.com/manzolo/manzolo-icons), the dark variant with a dark interface:
   offered when that theme is installed
 - Copy, move, delete, rename, new folder, new file. Copy, move and delete
   run in a worker thread, with a dialog to stop them if they take long; a
