@@ -143,6 +143,14 @@ gchar **mc_panel_get_drag_uris (McPanel *panel);
 void    mc_panel_drop_uris     (McPanel *panel, const gchar *const *uris,
                                 const gchar *on_name, gboolean move);
 
+/* Ctrl+F: a field under the list; only the rows whose name matches what is
+ * typed there are shown (as in namematch.h), marks included. Going to
+ * another folder ends it. mc_panel_set_filter() does the same without the
+ * keyboard; NULL ends it. */
+void         mc_panel_edit_filter (McPanel *panel);
+void         mc_panel_set_filter  (McPanel *panel, const gchar *text);
+const gchar *mc_panel_get_filter  (McPanel *panel);
+
 void mc_panel_grab_focus (McPanel *panel);
 /* The path as a field to type in; the list of recent folders. */
 void mc_panel_focus_path  (McPanel *panel);

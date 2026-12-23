@@ -1517,6 +1517,13 @@ mc_window_get_search (GtkWidget *window)
   return w->search;
 }
 
+/* Ctrl+F: only some of the files of the active panel. */
+static void
+on_filter (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  mc_panel_edit_filter (active_panel (user_data));
+}
+
 static void
 on_find (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
@@ -2852,6 +2859,7 @@ static const GActionEntry window_actions[] = {
   { "restore", on_restore },
   { "undo-delete", on_undo_delete },
   { "find", on_find },
+  { "filter", on_filter },
   { "empty-trash", on_empty_trash },
   { "go-trash", on_go_trash },
   { "refresh", on_refresh },

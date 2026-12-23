@@ -184,6 +184,11 @@ deleted, renamed or compressed, and what failed.
   file, and opening the window again shows the results as they were. Links
   to folders are not followed. The text is looked for in every file as it is
   (UTF-8 and Latin-1): not inside a PDF, an ODT or an archive
+- A filter (Ctrl+F, *View › Filter…*): a field under the list, where typing
+  leaves only the names that contain it (`*.pdf;*.odt` for kinds). The arrows
+  move the cursor meanwhile, Enter goes to the list, Esc shows every row
+  again; so does going to another folder. A marked row that is filtered out
+  loses its mark: commands never touch what is not shown
 - Properties (Alt+Enter, *File › Properties*, the right button): name,
   kind, location, exact size, when it was modified, last read, created
   (where the file system records it) and when its details changed,
@@ -262,6 +267,7 @@ deleted, renamed or compressed, and what failed.
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
 | Ctrl+Z | Put back what was last moved to the wastebasket |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
+| Ctrl+F | Show only the names that contain… (Esc ends it) |
 | Alt+F7 or Ctrl+Shift+F | Find files |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |

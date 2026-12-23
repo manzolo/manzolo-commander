@@ -104,6 +104,13 @@ static const gchar STYLE[] =
     "  background-color: @theme_selected_bg_color; "
     "  color: @theme_selected_fg_color; }"
     ".mc-panel scrolledwindow { background-color: @theme_base_color; }"
+    /* Ctrl+F: the field between the list and that line */
+    ".mc-filter { background-color: @theme_base_color; "
+    "  border-top: 1px solid alpha(@theme_selected_bg_color, 0.35); }"
+    ".mc-filter entry { border: none; border-radius: 0; min-height: 26px; "
+    "  background-image: none; background-color: transparent; "
+    "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
+    ".mc-filter button { min-width: 24px; min-height: 22px; padding: 0 4px; }"
     /* the line under the list: what is marked, out of what there is */
     ".mc-status { padding: 3px 8px; font-size: 0.88em; "
     "  color: alpha(@theme_fg_color, 0.78); "
@@ -608,6 +615,7 @@ setup_menubar (GtkApplication *app)
     { "_Theme Colours", "app.theme-colours" },
     { NULL },
     { "Select _All", "win.select-all" },
+    { "F_ilter…", "win.filter" },
     { "_Refresh", "win.refresh" },
     { NULL },
     { "F_ull Screen", "win.fullscreen" },
@@ -648,6 +656,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.move", { "F6" } },
     { "win.make-directory", { "F7" } },
     { "win.delete", { "F8" } },
+    { "win.filter", { "<Primary>f" } },
     { "win.find", { "<Alt>F7", "<Primary><Shift>f" } },
     { "win.delete-for-good", { "<Shift>F8" } },
     { "app.quit", { "F10", "<Primary>q" } },

@@ -206,13 +206,116 @@ test_find (void)
   gtk_widget_hide (mc_search_dialog_get_window (d));
 }
 
+/* ---- the filter --------------------------------------------------------------------- */
+
+static GtkWidget *
+find_child (GtkWidget *widget, GType type, const gchar *style_class)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if (G_TYPE_CHECK_INSTANCE_TYPE (widget, type) &&
+      (style_class == NULL ||
+       gtk_style_context_has_class (gtk_widget_get_style_context (widget),
+                                    style_class)))
+    return widget;
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = find_child (l->data, type, style_class);
+  g_list_free (children);
+  return found;
+}
+
+static gboolean
+press (GtkWidget *widget, guint keyval, GdkModifierType state)
+{
+  GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
+  gboolean  handled = FALSE;
+
+  event->key.window = g_object_ref (gtk_widget_get_window (window ()));
+  event->key.send_event = TRUE;
+  event->key.keyval = keyval;
+  event->key.state = state;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (
+      gdk_display_get_default_seat (gdk_display_get_default ())));
+  g_signal_emit_by_name (widget, "key-press-event", event, &handled);
+  gdk_event_free (event);
+  return handled;
+}
+
+static guint
+n_marked_or_cursor (gint side)
+{
+  GPtrArray *items = mc_panel_get_selection (panel (side));
+  guint      n = items->len;
+
+  g_ptr_array_unref (items);
+  return n;
+}
+
+static void
+test_filter (void)
+{
+  GtkWidget *bar, *entry, *list;
+
+  write_file ("filter/report.pdf", "x");
+  write_file ("filter/Report 2.txt", "x");
+  write_file ("filter/notes.txt", "x");
+  write_file ("filter/.report-hidden", "x");
+  write_file ("filter/inside/report.txt", "x");
+  show (0, "filter");
+  mc_panel_grab_focus (panel (0));
+  bar = find_child (mc_panel_get_widget (panel (0)), GTK_TYPE_BOX, "mc-filter");
+  entry = find_child (bar, GTK_TYPE_ENTRY, NULL);
+  list = find_child (mc_panel_get_widget (panel (0)), GTK_TYPE_TREE_VIEW, NULL);
+  CHECK (!gtk_widget_get_visible (bar));
+  CHECK (mc_panel_get_n_entries (panel (0)) == 4);
+  mc_panel_select_all (panel (0));
+
+  win_action ("filter");
+  CHECK (gtk_widget_get_visible (bar));
+  CHECK (gtk_widget_is_focus (entry));
+  gtk_entry_set_text (GTK_ENTRY (entry), "REPORT");
+  CHECK (mc_panel_get_n_entries (panel (0)) == 2);
+  /* what is not shown is not marked any more */
+  CHECK (n_marked_or_cursor (0) == 2);
+  take_picture (window (), "tools-filter.png");
+  /* a file that comes meanwhile: shown if it matches */
+  write_file ("filter/report 3.txt", "x");
+  write_file ("filter/other.txt", "x");
+  WAIT_FOR (mc_panel_get_n_entries (panel (0)) == 3);
+  gtk_entry_set_text (GTK_ENTRY (entry), "*.pdf;note");
+  CHECK (mc_panel_get_n_entries (panel (0)) == 2);
+  CHECK (cursor_is_on (0, "report.pdf"));
+
+  /* Enter keeps it and goes to the list; there Esc ends it */
+  CHECK (press (entry, GDK_KEY_Return, 0));
+  CHECK (gtk_widget_is_focus (list));
+  CHECK (g_strcmp0 (mc_panel_get_filter (panel (0)), "*.pdf;note") == 0);
+  CHECK (press (list, GDK_KEY_Escape, 0));
+  CHECK (mc_panel_get_filter (panel (0)) == NULL);
+  CHECK (!gtk_widget_get_visible (bar));
+  CHECK (mc_panel_get_n_entries (panel (0)) == 6);
+  CHECK (n_marked_or_cursor (0) == 1);
+  CHECK (cursor_is_on (0, "report.pdf"));
+
+  /* it ends with the folder it was for */
+  mc_panel_set_filter (panel (0), "inside");
+  CHECK (cursor_is_on (0, "inside"));
+  show (0, "filter/inside");
+  CHECK (mc_panel_get_filter (panel (0)) == NULL);
+  CHECK (mc_panel_get_n_entries (panel (0)) == 1);
+}
+
 /* ---- running it --------------------------------------------------------------------- */
 
 static gboolean
 run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
-    test_find,
+    test_find, test_filter,
   };
   guint i;
 

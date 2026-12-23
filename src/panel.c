@@ -6,6 +6,7 @@
  * with none marked, on the row under the cursor.
  */
 #include "dirsize.h"
+#include "namematch.h"
 #include "panel.h"
 #include "pathbar.h"
 #include "pathhints.h"
@@ -67,6 +68,12 @@ struct _McPanel {
   GPtrArray    *back;           /* HistoryStep*, the last one most recent */
   GPtrArray    *forward;        /* HistoryStep*, the last one next */
   gboolean      travelling;     /* a move through them: not a new step */
+
+  /* Ctrl+F: only the names that match are shown. */
+  GtkWidget    *filter_bar;
+  GtkWidget    *filter_entry;
+  McNameMatch  *filter;         /* NULL: every one */
+  gchar        *filter_text;
 
   /* What Ctrl+Space measured in this folder: name -> FolderSize*. Kept
    * while the folder stays the same, reloads included. */
@@ -260,6 +267,14 @@ set_cursor (McPanel *p, GtkTreeIter *iter)
   gtk_tree_path_free (path);
 }
 
+/* Is this entry one of the rows? */
+static gboolean
+is_shown (McPanel *p, const McEntry *entry)
+{
+  return (p->show_hidden || !entry->is_hidden) &&
+         (p->filter == NULL || mc_name_match_test (p->filter, entry->name));
+}
+
 /* ---- the status line ---------------------------------------------------- */
 
 static void
@@ -320,6 +335,14 @@ update_status (McPanel *p)
                           files == 1 ? "file" : "files",
                           marked_folders, folders,
                           folders == 1 ? "folder" : "folders");
+  if (p->filter != NULL)
+    {
+      gchar *with_filter = g_strdup_printf ("%s — only “%s”", text,
+                                            p->filter_text);
+
+      g_free (text);
+      text = with_filter;
+    }
   gtk_label_set_text (GTK_LABEL (p->status), text);
   g_free (text);
   g_free (all);
@@ -502,7 +525,7 @@ fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
     {
       McEntry *entry = g_ptr_array_index (p->entries, i);
 
-      if (p->show_hidden || !entry->is_hidden)
+      if (is_shown (p, entry))
         append_row (p, entry);
     }
 
@@ -538,6 +561,15 @@ forget_folder_sizes (McPanel *p)
   g_object_unref (p->sizes_cancellable);
   p->sizes_cancellable = g_cancellable_new ();
   g_hash_table_remove_all (p->folder_sizes);
+}
+
+/* Another folder: all of it is shown. */
+static void
+forget_filter (McPanel *p)
+{
+  g_clear_pointer (&p->filter, mc_name_match_free);
+  g_clear_pointer (&p->filter_text, g_free);
+  gtk_widget_hide (p->filter_bar);
 }
 
 static void watch (McPanel *p);
@@ -644,7 +676,7 @@ name_to_keep (McPanel *p, GPtrArray *entries)
     {
       McEntry *entry = g_ptr_array_index (entries, i);
 
-      if (p->show_hidden || !entry->is_hidden)
+      if (is_shown (p, entry))
         g_hash_table_add (there, entry->name);
     }
   iter = at;
@@ -688,7 +720,10 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
   p->entries = entries;
 
   if (g_strcmp0 (p->uri, uri) != 0)
-    forget_folder_sizes (p);
+    {
+      forget_folder_sizes (p);
+      forget_filter (p);
+    }
   if (p->uri != uri)
     {
       gboolean moved = g_strcmp0 (p->uri, uri) != 0;
@@ -1327,39 +1362,29 @@ on_drag_data_received (GtkWidget *view, GdkDragContext *context, gint x,
   g_signal_stop_emission_by_name (view, "drag-data-received");
 }
 
-/* Shows `entries` (taken), the folder read again, keeping the cursor, the
- * marks and the scrolling. FALSE if nothing changed. */
-static gboolean
-apply_listing (McPanel *p, GPtrArray *entries)
+/* The names of the marked rows, and the marks put back on the rows that are
+ * (still) there. */
+static GHashTable *
+marked_names (McPanel *p)
 {
-  GtkTreeModel  *model = GTK_TREE_MODEL (p->store);
-  GtkAdjustment *scroll;
-  GtkTreeIter    iter;
-  GHashTable    *marked;
-  gchar         *name;
-  gdouble        offset;
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+  GHashTable   *marked = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                                g_free, NULL);
 
-  g_ptr_array_sort_with_data (entries, compare_entries, p);
-  if (same_listing (p->entries, entries))
-    {
-      g_ptr_array_unref (entries);
-      return FALSE;
-    }
-
-  marked = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   if (gtk_tree_model_get_iter_first (model, &iter))
     do
       if (is_marked (p, &iter))
         g_hash_table_add (marked, g_strdup (entry_at (p, &iter)->name));
     while (gtk_tree_model_iter_next (model, &iter));
-  name = name_to_keep (p, entries);
-  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
-  offset = gtk_adjustment_get_value (scroll);
+  return marked;
+}
 
-  gtk_list_store_clear (p->store);
-  g_ptr_array_unref (p->entries);
-  p->entries = entries;
-  fill (p, NULL, name);
+static void
+mark_names (McPanel *p, GHashTable *marked)
+{
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
 
   if (gtk_tree_model_get_iter_first (model, &iter))
     do
@@ -1371,6 +1396,36 @@ apply_listing (McPanel *p, GPtrArray *entries)
       }
     while (gtk_tree_model_iter_next (model, &iter));
   update_status (p);
+}
+
+/* Shows `entries` (taken), the folder read again, keeping the cursor, the
+ * marks and the scrolling. FALSE if nothing changed. */
+static gboolean
+apply_listing (McPanel *p, GPtrArray *entries)
+{
+  GtkAdjustment *scroll;
+  GHashTable    *marked;
+  gchar         *name;
+  gdouble        offset;
+
+  g_ptr_array_sort_with_data (entries, compare_entries, p);
+  if (same_listing (p->entries, entries))
+    {
+      g_ptr_array_unref (entries);
+      return FALSE;
+    }
+
+  marked = marked_names (p);
+  name = name_to_keep (p, entries);
+  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
+  offset = gtk_adjustment_get_value (scroll);
+
+  gtk_list_store_clear (p->store);
+  g_ptr_array_unref (p->entries);
+  p->entries = entries;
+  fill (p, NULL, name);
+
+  mark_names (p, marked);
   gtk_adjustment_set_value (scroll, offset);
   update_disk (p);      /* what changed may have taken room, or freed it */
 
@@ -1684,6 +1739,122 @@ mc_panel_set_show_hidden (McPanel *p, gboolean show)
   g_free (name);
 }
 
+/* ---- the filter ----------------------------------------------------------- */
+
+/* A mark on a row that is no longer shown is taken off: a command never
+ * touches what one does not see. */
+void
+mc_panel_set_filter (McPanel *p, const gchar *text)
+{
+  GHashTable *marked;
+  gchar      *name;
+
+  if (text != NULL && *text == '\0')
+    text = NULL;
+  if (g_strcmp0 (text, p->filter_text) == 0)
+    return;
+  g_free (p->filter_text);
+  p->filter_text = g_strdup (text);
+  g_clear_pointer (&p->filter, mc_name_match_free);
+  if (text != NULL)
+    {
+      p->filter = mc_name_match_new (text);
+      gtk_widget_show (p->filter_bar);
+    }
+  if (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (p->filter_entry)),
+                 text != NULL ? text : "") != 0)
+    gtk_entry_set_text (GTK_ENTRY (p->filter_entry),
+                        text != NULL ? text : "");
+  if (p->uri == NULL)
+    return;
+  marked = marked_names (p);
+  name = name_to_keep (p, p->entries);
+  fill (p, NULL, name);
+  /* The first that matches, not "..", for Enter to open it. */
+  if (name == NULL && p->filter != NULL)
+    {
+      GtkTreeIter iter;
+
+      if (cursor_iter (p, &iter) && entry_at (p, &iter) == NULL &&
+          gtk_tree_model_iter_next (GTK_TREE_MODEL (p->store), &iter))
+        set_cursor (p, &iter);
+    }
+  mark_names (p, marked);
+  g_free (name);
+  g_hash_table_unref (marked);
+}
+
+const gchar *
+mc_panel_get_filter (McPanel *p)
+{
+  return p->filter_text;
+}
+
+void
+mc_panel_edit_filter (McPanel *p)
+{
+  gtk_entry_set_text (GTK_ENTRY (p->filter_entry),
+                      p->filter_text != NULL ? p->filter_text : "");
+  gtk_widget_show (p->filter_bar);
+  gtk_widget_grab_focus (p->filter_entry);
+}
+
+static void
+end_filter (McPanel *p)
+{
+  mc_panel_set_filter (p, NULL);
+  gtk_widget_hide (p->filter_bar);
+  mc_panel_grab_focus (p);
+}
+
+static void
+on_filter_changed (GtkEditable *entry, gpointer user_data)
+{
+  mc_panel_set_filter (user_data, gtk_entry_get_text (GTK_ENTRY (entry)));
+}
+
+/* The arrows move the cursor of the list while one types; Enter goes to
+ * the list, which stays as it is; Esc shows every row again. */
+static gboolean
+on_filter_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+  McPanel    *p = user_data;
+  GtkTreeIter iter;
+
+  switch (event->keyval)
+    {
+    case GDK_KEY_Escape:
+      end_filter (p);
+      return TRUE;
+    case GDK_KEY_Return:
+    case GDK_KEY_KP_Enter:
+      if (p->filter == NULL)
+        end_filter (p);
+      else
+        mc_panel_grab_focus (p);
+      return TRUE;
+    case GDK_KEY_Down:
+    case GDK_KEY_KP_Down:
+    case GDK_KEY_Up:
+    case GDK_KEY_KP_Up:
+      if (cursor_iter (p, &iter) &&
+          (event->keyval == GDK_KEY_Down || event->keyval == GDK_KEY_KP_Down
+               ? gtk_tree_model_iter_next (GTK_TREE_MODEL (p->store), &iter)
+               : gtk_tree_model_iter_previous (GTK_TREE_MODEL (p->store),
+                                               &iter)))
+        set_cursor (p, &iter);
+      return TRUE;
+    default:
+      return FALSE;
+    }
+}
+
+static void
+on_filter_closed (GtkButton *button, gpointer user_data)
+{
+  end_filter (user_data);
+}
+
 /* ---- what the window asks ----------------------------------------------- */
 
 GPtrArray *
@@ -1872,6 +2043,12 @@ on_view_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
           return TRUE;
         }
       break;
+
+    case GDK_KEY_Escape:
+      if (p->filter == NULL)
+        break;
+      end_filter (p);
+      return TRUE;
 
     case GDK_KEY_BackSpace:
       mc_panel_go_up (p);
@@ -2465,6 +2642,38 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_label_set_xalign (GTK_LABEL (p->status), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (p->status), PANGO_ELLIPSIZE_END);
 
+  /* Ctrl+F: the field under the list. */
+  p->filter_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->filter_bar),
+                               "mc-filter");
+  {
+    GtkWidget *close = gtk_button_new_from_icon_name ("window-close-symbolic",
+                                                      GTK_ICON_SIZE_MENU);
+
+    p->filter_entry = gtk_entry_new ();
+    gtk_entry_set_icon_from_icon_name (GTK_ENTRY (p->filter_entry),
+                                       GTK_ENTRY_ICON_PRIMARY,
+                                       "edit-find-symbolic");
+    gtk_entry_set_placeholder_text (GTK_ENTRY (p->filter_entry),
+                                    "Show only: report, or *.pdf;*.odt");
+    gtk_button_set_relief (GTK_BUTTON (close), GTK_RELIEF_NONE);
+    gtk_widget_set_can_focus (close, FALSE);
+    gtk_widget_set_tooltip_text (close, "Show every file again (Esc)");
+    gtk_box_pack_start (GTK_BOX (p->filter_bar), p->filter_entry, TRUE, TRUE, 0);
+    gtk_box_pack_start (GTK_BOX (p->filter_bar), close, FALSE, FALSE, 0);
+    gtk_widget_show_all (p->filter_bar);
+    gtk_widget_hide (p->filter_bar);
+    gtk_widget_set_no_show_all (p->filter_bar, TRUE);
+    g_signal_connect (p->filter_entry, "changed",
+                      G_CALLBACK (on_filter_changed), p);
+    g_signal_connect (p->filter_entry, "key-press-event",
+                      G_CALLBACK (on_filter_key_press), p);
+    g_signal_connect (p->filter_entry, "focus-in-event",
+                      G_CALLBACK (on_focus_in), p);
+    g_signal_connect (close, "clicked", G_CALLBACK (on_filter_closed), p);
+    g_object_ref (p->filter_entry);
+  }
+
   /* Over the path, as in Total Commander: the room left on the disk of
    * the folder, in words and as a small meter. */
   p->disk_label = gtk_label_new ("");
@@ -2486,6 +2695,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_box_pack_start (GTK_BOX (p->box), p->disk_box, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), mc_path_bar_get_widget (p->path_bar), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (p->box), p->filter_bar, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->status, FALSE, FALSE, 0);
   /* References of our own: a container lets go of its children when it is
    * destroyed, which may be before mc_panel_free(). */
@@ -2552,6 +2762,10 @@ mc_panel_free (McPanel *p)
   g_ptr_array_unref (p->back);
   g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);
+  g_signal_handlers_disconnect_by_data (p->filter_entry, p);
+  g_object_unref (p->filter_entry);
+  mc_name_match_free (p->filter);
+  g_free (p->filter_text);
   mc_path_bar_free (p->path_bar);
   for (i = 0; i < G_N_ELEMENTS (p->sort_columns); i++)
     {
