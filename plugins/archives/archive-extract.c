@@ -196,7 +196,7 @@ open_archive (const Store *store, guint64 *size, GError **error)
 }
 
 static void
-tell (struct archive *a, guint64 size, volatile gint *permille)
+tell_progress (struct archive *a, guint64 size, volatile gint *permille)
 {
   if (permille != NULL && size > 0)
     g_atomic_int_set (permille, (gint) MIN (1000, archive_filter_bytes (a, -1)
@@ -226,7 +226,7 @@ pass_contents (struct archive *a, struct archive *out, guint64 size,
         return fail_archive (error, out);
       if (bytes != NULL)
         *bytes += length;
-      tell (a, size, permille);
+      tell_progress (a, size, permille);
     }
   return r == ARCHIVE_EOF || fail_archive (error, a);
 }

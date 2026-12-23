@@ -513,26 +513,6 @@ find_descendant (GtkWidget *widget, GType type)
   return NULL;
 }
 
-static GtkWidget *
-find_label_saying (GtkWidget *widget, const gchar *words)
-{
-  if (GTK_IS_LABEL (widget) &&
-      strstr (gtk_label_get_text (GTK_LABEL (widget)), words) != NULL)
-    return widget;
-  if (GTK_IS_CONTAINER (widget))
-    {
-      GList     *children = gtk_container_get_children (GTK_CONTAINER (widget));
-      GList     *l;
-      GtkWidget *found = NULL;
-
-      for (l = children; l != NULL && found == NULL; l = l->next)
-        found = find_label_saying (l->data, words);
-      g_list_free (children);
-      return found;
-    }
-  return NULL;
-}
-
 /* ---- launching, recorded instead of done -------------------------------- */
 
 static gchar *opened_uri;       /* what F3 handed to a program */
