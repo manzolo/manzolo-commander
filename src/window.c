@@ -35,6 +35,9 @@ typedef struct {
    * of the other side (F9). */
   GtkWidget *sides[2];        /* GtkStack: "panel" and "preview" */
   McPreview *previews[2];
+  GtkWidget *preview_kind[2];     /* round each preview, the lines a panel */
+  GtkWidget *preview_file[2];     /* has: kind of file, name, size and date */
+  GtkWidget *preview_details[2];
 
   GtkWidget *preview_split;   /* panels above, preview box below */
   GtkWidget *preview_frame;
@@ -1893,6 +1896,94 @@ on_plugin_action (GSimpleAction *simple, GVariant *parameter,
 
 /* ---- the preview ------------------------------------------------------- */
 
+/* The lines round the preview on `side`, for this entry; NULL or "..":
+ * nothing in particular. */
+static void
+describe_preview (McWindow *w, gint side, const McEntry *entry)
+{
+  gboolean   file = entry != NULL && g_strcmp0 (entry->name, "..") != 0;
+  gchar     *type, *kind, *title, *size, *when, *details;
+  GDateTime *date;
+
+  if (!file)
+    {
+      gtk_label_set_text (GTK_LABEL (w->preview_kind[side]), "Preview");
+      gtk_label_set_text (GTK_LABEL (w->preview_file[side]), "");
+      gtk_label_set_text (GTK_LABEL (w->preview_details[side]), "");
+      return;
+    }
+  type = mc_entry_get_content_type (entry);
+  kind = g_content_type_get_description (type);
+  title = g_strdup_printf ("Preview — %s", kind);
+  size = entry->is_dir ? g_strdup ("") : g_format_size (entry->size);
+  date = entry->mtime > 0 ? g_date_time_new_from_unix_local (entry->mtime)
+                          : NULL;
+  when = date != NULL ? g_date_time_format (date, "%Y-%m-%d %H:%M")
+                      : g_strdup ("");
+  details = g_strconcat (size, *size != '\0' && *when != '\0' ? ", " : "",
+                         when, NULL);
+  gtk_label_set_text (GTK_LABEL (w->preview_kind[side]), title);
+  gtk_label_set_text (GTK_LABEL (w->preview_file[side]), entry->name);
+  gtk_label_set_text (GTK_LABEL (w->preview_details[side]), details);
+  if (date != NULL)
+    g_date_time_unref (date);
+  g_free (type);
+  g_free (kind);
+  g_free (title);
+  g_free (size);
+  g_free (when);
+  g_free (details);
+}
+
+static GtkWidget *
+line_label (const gchar *style_class)
+{
+  GtkWidget *label = gtk_label_new ("");
+
+  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_MIDDLE);
+  if (style_class != NULL)
+    gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                                 style_class);
+  return label;
+}
+
+/* The preview in the place of a panel, made as one: line by line it goes on
+ * where the other panel stops. */
+static GtkWidget *
+build_side_preview (McWindow *w, gint side)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *kind = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *name = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *close = gtk_button_new_from_icon_name ("window-close-symbolic",
+                                                    GTK_ICON_SIZE_MENU);
+
+  gtk_style_context_add_class (gtk_widget_get_style_context (box), "mc-panel");
+  gtk_style_context_add_class (gtk_widget_get_style_context (kind), "mc-disk");
+  gtk_style_context_add_class (gtk_widget_get_style_context (name), "mc-path");
+  w->preview_kind[side] = line_label (NULL);
+  w->preview_file[side] = line_label (NULL);
+  w->preview_details[side] = line_label ("mc-status");
+  gtk_widget_set_can_focus (close, FALSE);
+  gtk_widget_set_tooltip_text (close, "Close the preview (F9)");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (close), "app.preview");
+
+  gtk_box_pack_start (GTK_BOX (kind), w->preview_kind[side], TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (name),
+                      gtk_image_new_from_icon_name ("text-x-generic-symbolic",
+                                                    GTK_ICON_SIZE_MENU),
+                      FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (name), w->preview_file[side], TRUE, TRUE, 0);
+  gtk_box_pack_end (GTK_BOX (name), close, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), kind, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), name, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), mc_preview_get_widget (w->previews[side]),
+                      TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), w->preview_details[side], FALSE, FALSE, 0);
+  return box;
+}
+
 /* The box shows the entry, and its header says which one. */
 static void
 show_in_preview_box (McWindow *w, const McEntry *entry)
@@ -2043,8 +2134,13 @@ update_preview (McWindow *w)
       gtk_stack_set_visible_child_name (GTK_STACK (w->sides[i]),
                                         shows_preview ? "preview" : "panel");
       if (shows_preview)
-        mc_preview_show_now (
-            w->previews[i], mc_panel_get_cursor_entry (w->panels[w->active]));
+        {
+          const McEntry *entry = mc_panel_get_cursor_entry (
+              w->panels[w->active]);
+
+          describe_preview (w, i, entry);
+          mc_preview_show_now (w->previews[i], entry);
+        }
       else
         mc_preview_show_now (w->previews[i], NULL);
     }
@@ -2057,7 +2153,10 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
   gint      other = w->active == 0 ? 1 : 0;
 
   if (settings_get ()->preview && panel == w->panels[w->active])
-    mc_preview_show (w->previews[other], mc_panel_get_cursor_entry (panel));
+    {
+      describe_preview (w, other, mc_panel_get_cursor_entry (panel));
+      mc_preview_show (w->previews[other], mc_panel_get_cursor_entry (panel));
+    }
   else if (w->preview_box != NULL && panel == w->panels[w->active])
     show_in_preview_box (w, mc_panel_get_cursor_entry (panel));
   update_commands (w);
@@ -3837,7 +3936,7 @@ mc_window_new (GtkApplication *app)
       gtk_stack_add_named (GTK_STACK (w->sides[i]),
                            mc_panel_get_widget (w->panels[i]), "panel");
       gtk_stack_add_named (GTK_STACK (w->sides[i]),
-                           mc_preview_get_widget (w->previews[i]), "preview");
+                           build_side_preview (w, i), "preview");
     }
 
   paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);

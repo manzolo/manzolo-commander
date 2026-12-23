@@ -9,7 +9,14 @@
 
 struct _McPreview {
   GtkWidget *box;         /* the pane */
+  GtkWidget *scroller;    /* in it: the content never asks for room, or a
+                           * picture would keep the window from shrinking */
+  GtkWidget *holder;      /* in the scroller: the content's box */
   GtkWidget *content;     /* what shows the file now, or the card */
+  McEntry   *shown;       /* the file shown, if it is drawn to measure */
+  gint       width;       /* the room it was drawn for */
+  gint       height;
+  guint      resize_timer;
   McEntry   *pending;     /* to be shown when the timer fires */
   guint      timer;
   gboolean   passive;     /* the preview box must not take keyboard focus */
@@ -297,9 +304,48 @@ set_content (McPreview *p, GtkWidget *content)
     {
       if (p->passive)
         disable_focus (content, NULL);
-      gtk_box_pack_start (GTK_BOX (p->box), content, TRUE, TRUE, 0);
+      gtk_box_pack_start (GTK_BOX (p->holder), content, TRUE, TRUE, 0);
       gtk_widget_show_all (content);
     }
+}
+
+/* Pictures and pages: made to fit, so made again when the room changes. The
+ * rest adapts by itself, and a song must not start over. */
+static gboolean
+drawn_to_measure (const McPreviewer *previewer)
+{
+  return previewer != NULL
+         && (g_str_equal (previewer->id, "builtin.image")
+             || g_str_equal (previewer->id, "pdf-preview.pdf")
+             || g_str_equal (previewer->id, "thumbnail-preview.thumbnailers"));
+}
+
+static gboolean
+on_resize_timer (gpointer user_data)
+{
+  McPreview *p = user_data;
+  McEntry   *entry = p->shown;
+
+  p->resize_timer = 0;
+  p->shown = NULL;
+  if (entry != NULL && p->pending == NULL)
+    mc_preview_show_now (p, entry);
+  mc_entry_free (entry);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_room_changed (GtkWidget *widget, GdkRectangle *room, gpointer user_data)
+{
+  McPreview *p = user_data;
+
+  if (p->shown == NULL
+      || (room->width == p->width && room->height == p->height))
+    return;
+  /* When the dragging stops. */
+  if (p->resize_timer != 0)
+    g_source_remove (p->resize_timer);
+  p->resize_timer = g_timeout_add (200, on_resize_timer, p);
 }
 
 void
@@ -315,6 +361,12 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
       g_source_remove (p->timer);
       p->timer = 0;
     }
+  if (p->resize_timer != 0)
+    {
+      g_source_remove (p->resize_timer);
+      p->resize_timer = 0;
+    }
+  g_clear_pointer (&p->shown, mc_entry_free);
   if (entry == NULL)
     {
       /* On "..": what the pane is for, quietly. */
@@ -332,9 +384,13 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
       return;
     }
 
-  width = MAX (gtk_widget_get_allocated_width (p->box) - 12, 64);
-  height = MAX (gtk_widget_get_allocated_height (p->box) - 12, 64);
+  p->width = gtk_widget_get_allocated_width (p->scroller);
+  p->height = gtk_widget_get_allocated_height (p->scroller);
+  width = MAX (p->width - 2, 64);
+  height = MAX (p->height - 2, 64);
   previewer = mc_preview_choose (entry);
+  if (drawn_to_measure (previewer))
+    p->shown = mc_entry_copy (entry);
   if (previewer != NULL)
     {
       gchar *type = mc_entry_get_mime_type (entry);
@@ -380,6 +436,17 @@ mc_preview_new (void)
   p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
                                "mc-preview");
+  p->holder = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  p->scroller = gtk_scrolled_window_new (NULL, NULL);
+  gtk_widget_set_can_focus (p->scroller, FALSE);
+  gtk_container_add (GTK_CONTAINER (p->scroller), p->holder);
+  gtk_viewport_set_shadow_type (
+      GTK_VIEWPORT (gtk_bin_get_child (GTK_BIN (p->scroller))),
+      GTK_SHADOW_NONE);
+  gtk_box_pack_start (GTK_BOX (p->box), p->scroller, TRUE, TRUE, 0);
+  g_signal_connect (p->scroller, "size-allocate",
+                    G_CALLBACK (on_room_changed), p);
+  g_object_ref (p->scroller);
   g_object_ref_sink (p->box);
   return p;
 }
@@ -391,7 +458,12 @@ mc_preview_free (McPreview *p)
     return;
   if (p->timer != 0)
     g_source_remove (p->timer);
+  if (p->resize_timer != 0)
+    g_source_remove (p->resize_timer);
   mc_entry_free (p->pending);
+  mc_entry_free (p->shown);
+  g_signal_handlers_disconnect_by_data (p->scroller, p);
+  g_object_unref (p->scroller);
   g_object_unref (p->box);
   g_free (p);
 }

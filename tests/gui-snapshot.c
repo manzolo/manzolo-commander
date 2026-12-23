@@ -264,10 +264,11 @@ preview_pane (gint side)
 static gboolean
 preview_in_front (gint side)
 {
-  GtkWidget *pane = preview_pane (side);
+  GtkWidget *sides = gtk_widget_get_ancestor (preview_pane (side),
+                                              GTK_TYPE_STACK);
 
-  return gtk_stack_get_visible_child (
-             GTK_STACK (gtk_widget_get_parent (pane))) == pane;
+  return g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (sides)),
+                    "preview") == 0;
 }
 
 static gchar *
@@ -2321,6 +2322,46 @@ test_folder_tools (void)
   g_free (uri);
 }
 
+/* A picture larger than its pane is made to fit, and leaves the window free
+ * to shrink; round it the lines of a panel say what it is. */
+static void
+check_preview_fits (void)
+{
+  gchar     *path = path_of ("wide");
+  gchar     *uri = uri_of ("wide");
+  GdkPixbuf *wide = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 2400, 900);
+  GtkWidget *side, *image;
+  gint       least;
+
+  g_mkdir (path, 0755);
+  g_free (path);
+  path = path_of ("wide/panorama.png");
+  gdk_pixbuf_fill (wide, 0x3c4fa0ff);
+  CHECK (gdk_pixbuf_save (wide, path, "png", NULL, NULL));
+  g_object_unref (wide);
+  mc_panel_set_location (panel (0), uri);
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "panorama.png");
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (900);
+  image = preview_image (NULL);
+  CHECK (image != NULL
+         && gdk_pixbuf_get_width (gtk_image_get_pixbuf (GTK_IMAGE (image)))
+                > 300);
+  side = gtk_widget_get_parent (preview_pane (1));
+  gtk_widget_get_preferred_width (side, &least, NULL);
+  CHECK (least < 200);
+  CHECK (find_widget (side, is_label_containing, "panorama.png") != NULL);
+  CHECK (find_widget (side, is_label_containing, "Preview — ") != NULL);
+  take_snapshot ("30-preview-panel.png");
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (200);
+  g_free (path);
+  g_free (uri);
+}
+
 /* ---- the strip with the path --------------------------------------------- */
 
 static GtkWidget *
@@ -3380,6 +3421,7 @@ next_step (gpointer user_data)
       test_drag_and_drop ();
       test_copy_progress ();
       check_path_strip ();
+      check_preview_fits ();
       break;
 
     case 27:    /* Quit while compressing: the work stops, nothing is left

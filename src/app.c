@@ -116,7 +116,7 @@ static const gchar STYLE[] =
     ".mc-inset { padding: 5px 8px; border-radius: 4px; "
     "  background-color: alpha(@theme_fg_color, 0.04); "
     "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
-    ".mc-preview-frame { margin: 0; padding: 4px; border-radius: 0; "
+    ".mc-preview-frame { margin: 0; padding: 0; border-radius: 0; "
     "  background-color: @theme_base_color; "
     "  border: 1px solid alpha(@theme_selected_bg_color, 0.55); }"
     ".mc-preview-frame > border { border: none; }"
@@ -192,8 +192,9 @@ static const gchar STYLE[] =
     "  background-color: alpha(@theme_selected_bg_color, 0.16); "
     "  border-color: alpha(@theme_selected_bg_color, 0.45); }"
     /* the preview box: a header with the file's name */
-    ".mc-preview-head { padding: 2px 4px 5px 6px; margin-bottom: 4px; "
-    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.10); }"
+    ".mc-preview { padding: 8px; }"
+    ".mc-preview-head { padding: 2px 4px 2px 8px; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); }"
     ".mc-preview-title { font-weight: 600; }"
     ".mc-preview-name { color: alpha(@theme_fg_color, 0.70); }"
     ".mc-preview-head button { padding: 0 2px; min-height: 20px; min-width: 20px; }";

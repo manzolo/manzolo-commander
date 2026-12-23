@@ -85,7 +85,9 @@ deleted, renamed or compressed, and what failed.
   `~/.config/manzolo-commander/bookmarks.ini`; the first time there is one
   for home and each of the desktop's folders
 - A preview (F9): the other side shows the file under the cursor, a moment
-  after the cursor stops. Images and text are shown by the program itself,
+  after the cursor stops. It is made as a panel: the kind of file, its
+  name and a button to close it above, size and date below; pictures and
+  pages are drawn again when the window changes size. Images and text are shown by the program itself,
   text also when the name says nothing (`.profile`, `fstab`, `LICENSE`): the
   first 4 KB are looked at, and without zero bytes or control characters
   they are text, Latin-1 included;
