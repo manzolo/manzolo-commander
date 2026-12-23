@@ -23,16 +23,28 @@
 static const gchar STYLE[] =
     /* The look is Total Commander's, in today's flat manner: two square panels
      * side by side, nothing wasted around them; over each list the room left on
-     * its disk and the path on a strip, the accent's on the active panel; thin
-     * column titles, close rows; under the window a bar of function keys. */
-    ".mc-panel { margin: 0 3px 3px; padding: 0; border-radius: 0; "
+     * its disk and the path on a strip; thin column titles, close rows; under
+     * the window a bar of function keys.
+     * One colour in several strengths tells the sections apart, with no gaps
+     * between them: the menu and the function keys the deepest, the toolbar
+     * nearly white, then bookmarks, disk, path, titles. The full colour is
+     * only where the keyboard is. See ACCENT for which colour. */
+    /* A colour nothing draws with: a list whose own style does not
+     * change keeps the old one for its selected rows, and an image is not told
+     * to be painted again. This way both follow a change of the accent. */
+    ".mc-panel treeview.view, .mc-toolbar image { "
+    "  -gtk-secondary-caret-color: @theme_selected_bg_color; }"
+    "menubar { background-image: none; box-shadow: none; border: none; "
+    "  background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.32); }"
+    ".mc-panel { margin: 0; padding: 0; border-radius: 0; "
     "  background-color: @theme_base_color; "
-    "  border: 1px solid alpha(@theme_fg_color, 0.20); }"
+    "  border: 1px solid alpha(@theme_selected_bg_color, 0.55); "
+    "  border-top: none; border-bottom: none; }"
     ".mc-panel.mc-active { border-color: @theme_selected_bg_color; }"
     /* the disk of the folder: free room, and a meter */
     ".mc-disk { padding: 3px 8px; font-size: 0.88em; "
     "  color: alpha(@theme_fg_color, 0.78); "
-    "  background-color: @theme_bg_color; }"
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); }"
     ".mc-disk levelbar trough { padding: 0; border: none; border-radius: 3px; "
     "  min-height: 6px; background-image: none; "
     "  background-color: alpha(@theme_fg_color, 0.14); }"
@@ -44,9 +56,9 @@ static const gchar STYLE[] =
     /* the path: a strip, full of the accent where the keyboard is */
     ".mc-path { margin: 0; padding: 2px 8px; min-height: 22px; "
     "  border-radius: 0; background-image: none; "
-    "  background-color: alpha(@theme_fg_color, 0.11); "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.40); "
     "  border: none; box-shadow: none; font-weight: 600; "
-    "  color: alpha(@theme_fg_color, 0.78); }"
+    "  color: @theme_fg_color; }"
     ".mc-path image { color: alpha(@theme_fg_color, 0.50); margin-right: 4px; }"
     ".mc-panel.mc-active .mc-path { color: @theme_selected_fg_color; "
     "  caret-color: @theme_selected_fg_color; "
@@ -58,24 +70,27 @@ static const gchar STYLE[] =
     ".mc-panel .mc-path:focus image { color: @theme_selected_bg_color; }"
     /* column titles: a thin ruled band */
     ".mc-panel treeview header button { background-image: none; "
-    "  background-color: @theme_bg_color; box-shadow: none; border: none; "
-    "  border-radius: 0; "
-    "  border-right: 1px solid alpha(@theme_fg_color, 0.10); "
-    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.16); "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.11); "
+    "  box-shadow: none; border: none; border-radius: 0; "
+    "  border-right: 1px solid alpha(@theme_selected_bg_color, 0.25); "
+    "  border-bottom: 1px solid alpha(@theme_selected_bg_color, 0.25); "
     "  padding: 2px 8px; color: alpha(@theme_fg_color, 0.78); "
     "  font-size: 0.88em; font-weight: 600; }"
     ".mc-panel treeview header button:last-child { border-right: none; }"
     ".mc-panel treeview header button:hover { color: @theme_fg_color; "
-    "  background-color: mix(@theme_bg_color, @theme_fg_color, 0.07); }"
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.22); }"
     ".mc-panel:not(.mc-active) treeview.view:selected { "
     "  background-color: alpha(@theme_selected_bg_color, 0.16); "
     "  color: @theme_fg_color; }"
+    ".mc-panel.mc-active treeview.view:selected { "
+    "  background-color: @theme_selected_bg_color; "
+    "  color: @theme_selected_fg_color; }"
     ".mc-panel scrolledwindow { background-color: @theme_base_color; }"
     /* the line under the list: what is marked, out of what there is */
     ".mc-status { padding: 3px 8px; font-size: 0.88em; "
     "  color: alpha(@theme_fg_color, 0.78); "
-    "  background-color: @theme_bg_color; "
-    "  border-top: 1px solid alpha(@theme_fg_color, 0.14); }"
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); "
+    "  border-top: 1px solid alpha(@theme_selected_bg_color, 0.35); }"
     "#panels > separator, #bars > separator { background: none; "
     "  min-width: 2px; }"
     "#panels > separator:hover { background-color: "
@@ -83,48 +98,51 @@ static const gchar STYLE[] =
     ".mc-inset { padding: 5px 8px; border-radius: 4px; "
     "  background-color: alpha(@theme_fg_color, 0.04); "
     "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
-    ".mc-preview-frame { margin: 0 3px 3px; padding: 4px; border-radius: 0; "
+    ".mc-preview-frame { margin: 0; padding: 4px; border-radius: 0; "
     "  background-color: @theme_base_color; "
-    "  border: 1px solid alpha(@theme_fg_color, 0.20); }"
+    "  border: 1px solid alpha(@theme_selected_bg_color, 0.55); }"
     ".mc-preview-frame > border { border: none; }"
-    /* bookmarks over the left panel, disks over the right one: rows of small
-     * flat buttons, as the drive buttons were */
-    "#bars { padding: 0 0 2px; }"
-    "#bookmark-strip, #drive-strip { margin: 0 3px; padding: 0; }"
+    /* bookmarks over the left panel, disks over the right one: flat entries of
+     * one strip, ruled like the column titles */
+    "#bars { padding: 0; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.30); }"
+    "#bookmark-strip, #drive-strip { margin: 0; padding: 0; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.30); }"
     ".mc-bookmarks { padding: 0; }"
-    ".mc-bookmarks button { padding: 1px 9px 1px 6px; margin: 0 2px 0 0; "
-    "  min-height: 22px; border-radius: 4px; background-image: none; "
-    "  background-color: transparent; "
-    "  border: 1px solid alpha(@theme_fg_color, 0.14); "
+    ".mc-bookmarks button { padding: 3px 11px 3px 8px; margin: 0; "
+    "  min-height: 22px; border-radius: 0; background-image: none; "
+    "  background-color: transparent; border: none; "
+    "  border-right: 1px solid alpha(@theme_selected_bg_color, 0.35); "
     "  box-shadow: none; font-size: 0.92em; "
     "  color: alpha(@theme_fg_color, 0.88); }"
     ".mc-bookmarks button image { margin-right: 2px; }"
     ".mc-bookmarks button:hover { color: @theme_fg_color; "
-    "  background-color: @theme_base_color; "
-    "  border-color: alpha(@theme_selected_bg_color, 0.70); }"
+    "  background-color: alpha(@theme_selected_bg_color, 0.25); }"
     ".mc-bookmarks button:active { "
-    "  background-color: alpha(@theme_selected_bg_color, 0.22); }"
+    "  background-color: alpha(@theme_selected_bg_color, 0.40); }"
     ".mc-bar-arrow { min-width: 26px; min-height: 22px; padding: 0; "
     "  margin: 0; border-radius: 4px; opacity: 0.75; }"
     ".mc-bar-arrow:hover { opacity: 1; "
     "  background-color: alpha(@theme_fg_color, 0.08); }"
     ".mc-bar-arrow:disabled { opacity: 0.25; }"
     /* the function keys: one bar as wide as the window, cut into equal cells */
-    ".mc-keybar { padding: 0; background-color: @theme_bg_color; "
-    "  border-top: 1px solid alpha(@theme_fg_color, 0.16); }"
+    ".mc-keybar { padding: 0; "
+    "  background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.32); "
+    "  border-top: 1px solid alpha(@theme_selected_bg_color, 0.40); }"
     ".mc-keybar button { padding: 5px 4px; margin: 0; border-radius: 0; "
     "  background-image: none; background-color: transparent; "
-    "  border: none; border-left: 1px solid alpha(@theme_fg_color, 0.14); "
+    "  border: none; border-left: 1px solid alpha(@theme_selected_bg_color, 0.35); "
     "  box-shadow: none; }"
     ".mc-keybar button:first-child { border-left: none; }"
     ".mc-keybar button:hover { "
-    "  background-color: alpha(@theme_selected_bg_color, 0.14); }"
+    "  background-color: alpha(@theme_selected_bg_color, 0.25); }"
     ".mc-keybar button:active { "
     "  background-color: alpha(@theme_selected_bg_color, 0.30); }"
     ".mc-keybar button:disabled label { color: alpha(@theme_fg_color, 0.40); }"
     ".mc-key { font-weight: bold; "
-    "  color: mix(@theme_selected_bg_color, @theme_fg_color, 0.30); }"
-    ".mc-activity { margin: 0 3px 3px; }"
+    "  color: mix(@theme_selected_bg_color, @theme_fg_color, 0.45); }"
+    ".mc-activity { margin: 0; padding: 2px 3px 3px; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); }"
     ".mc-activity > box > button { padding: 2px 8px 2px 4px; border-radius: 4px; "
     "  background-image: none; background-color: transparent; "
     "  border: 1px solid transparent; box-shadow: none; "
@@ -142,7 +160,10 @@ static const gchar STYLE[] =
     "#activity-latest.mc-error, .mc-activity image.mc-error { "
     "  color: @error_color; }"
     ".mc-error { color: @error_color; }"
-    ".mc-toolbar { padding: 1px 3px; }"
+    ".mc-toolbar { padding: 3px; background-image: none; box-shadow: none; "
+    "  border: none; "
+    "  border-bottom: 1px solid alpha(@theme_selected_bg_color, 0.40); "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.09); }"
     ".mc-toolbar toolbutton > button { padding: 3px 5px; border-radius: 4px; "
     "  border: 1px solid transparent; background-image: none; box-shadow: none; }"
     ".mc-toolbar toolbutton > button:hover { "
@@ -158,6 +179,12 @@ static const gchar STYLE[] =
     ".mc-preview-title { font-weight: 600; }"
     ".mc-preview-name { color: alpha(@theme_fg_color, 0.70); }"
     ".mc-preview-head button { padding: 0 2px; min-height: 20px; min-width: 20px; }";
+
+/* The colour of the sections: the program's indigo, under the names the theme
+ * uses for its own; without this, View > Theme Colours, it is the theme's. */
+static const gchar ACCENT[] =
+    "@define-color theme_selected_bg_color #5b62c9;"
+    "@define-color theme_selected_fg_color #ffffff;";
 
 static GtkApplication *the_app;
 
@@ -291,6 +318,25 @@ apply_dark_theme (void)
   }
 }
 
+static void
+apply_accent (void)
+{
+  static GtkCssProvider *css;
+  GdkScreen             *screen = gdk_screen_get_default ();
+
+  if (css != NULL)
+    gtk_style_context_remove_provider_for_screen (screen,
+                                                  GTK_STYLE_PROVIDER (css));
+  g_clear_object (&css);
+  if (settings_get ()->theme_colours)
+    return;
+  css = gtk_css_provider_new ();
+  gtk_css_provider_load_from_data (css, ACCENT, -1, NULL);
+  gtk_style_context_add_provider_for_screen (
+      screen, GTK_STYLE_PROVIDER (css),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
 /* The setting behind each check item of the "View" menu. */
 static gboolean *
 toggle_setting (const gchar *action_name)
@@ -309,6 +355,8 @@ toggle_setting (const gchar *action_name)
     return &s->preview_box;
   if (g_str_equal (action_name, "manzolo-icons"))
     return &s->manzolo_icons;
+  if (g_str_equal (action_name, "theme-colours"))
+    return &s->theme_colours;
   if (g_str_equal (action_name, "bookmark-bar"))
     return &s->bookmark_bar;
   if (g_str_equal (action_name, "drive-bar"))
@@ -336,6 +384,8 @@ on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
   g_simple_action_set_state (action, state);
 
   apply_dark_theme ();
+  if (setting == &settings_get ()->theme_colours)
+    apply_accent ();
   if (window != NULL)
     mc_window_apply_settings (window);
 }
@@ -408,6 +458,7 @@ static const GActionEntry app_actions[] = {
   { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "preview-box", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
+  { "theme-colours", NULL, NULL, "false", on_toggle_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
   { "column-ext", NULL, NULL, "true", on_toggle_changed },
@@ -524,6 +575,7 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "_Dark Theme", "app.dark-theme" },
     { "_Manzolo Icons", "app.manzolo-icons" },
+    { "_Theme Colours", "app.theme-colours" },
     { NULL },
     { "Select _All", "win.select-all" },
     { "_Refresh", "win.refresh" },
@@ -608,7 +660,8 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
                                           "preview", "preview-box", "activity-log",
-                                          "manzolo-icons", "bookmark-bar",
+                                          "manzolo-icons", "theme-colours",
+                                          "bookmark-bar",
                                           "drive-bar", "column-ext",
                                           "column-size",
                                           "column-modified",
@@ -643,6 +696,7 @@ on_startup (GApplication *app, gpointer user_data)
       gdk_screen_get_default (), GTK_STYLE_PROVIDER (css),
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   g_object_unref (css);
+  apply_accent ();
 
   /* F10 quits, as in Midnight Commander: GTK must not take it to open the
    * menu bar. */

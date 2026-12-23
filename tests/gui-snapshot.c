@@ -734,6 +734,36 @@ toolbar_seen_in_white (void)
   return light >= 200;
 }
 
+/* How many points of the two lists are of the program's indigo, as drawn:
+ * the row under the cursor of the active panel. */
+static gint
+indigo_points (void)
+{
+  gint side, x, y, points = 0;
+
+  for (side = 0; side < 2; side++)
+    {
+      GtkWidget       *list = list_of (side);
+      gint             width = gtk_widget_get_allocated_width (list);
+      gint             height = gtk_widget_get_allocated_height (list);
+      cairo_surface_t *copy = cairo_image_surface_create (CAIRO_FORMAT_RGB24,
+                                                          width, height);
+      cairo_t         *cr = cairo_create (copy);
+
+      gtk_widget_draw (list, cr);
+      cairo_destroy (cr);
+      cairo_surface_flush (copy);
+      for (y = 0; y < height; y++)
+        for (x = 0; x < width; x++)
+          if ((((guint32 *) (cairo_image_surface_get_data (copy)
+                + y * cairo_image_surface_get_stride (copy)))[x] & 0xffffff)
+              == 0x5b62c9)
+            points++;
+      cairo_surface_destroy (copy);
+    }
+  return points;
+}
+
 /* Every button of the toolbar shows one of the program's own drawings,
  * painted: none is left empty. The ones not painted go to stderr. */
 static gboolean
@@ -1376,6 +1406,16 @@ test_look_and_activity (void)
             take_snapshot (i == 0 ? "20-look-light.png" : "21-look-dark.png");
         }
     }
+  CHECK (indigo_points () > 1000);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "theme-colours",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (250);
+  CHECK (indigo_points () == 0);
+  take_snapshot ("21b-look-theme-colours.png");
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "theme-colours",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (250);
+  CHECK (indigo_points () > 1000);
   g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
                                       g_variant_new_boolean (FALSE));
   set_activity (TRUE);

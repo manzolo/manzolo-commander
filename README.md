@@ -53,11 +53,12 @@ deleted, renamed or compressed, and what failed.
   desktop's own folders (home, Desktop, Downloads...) have theirs, and links
   an arrow
 - The look is Total Commander's, flat: two square panels with nothing
-  wasted around them, the path on a strip filled with the accent on the
-  active side, thin ruled column titles, close rows, small flat buttons for
-  bookmarks and disks, and the function keys as one bar as wide as the
-  window. All of it is GTK 3 CSS on theme colors, in light and dark with
-  desktop or Manzolo icons
+  wasted around them, thin ruled column titles, close rows, bookmarks and
+  disks as flat entries of a strip, and the function keys as one bar as wide
+  as the window. One indigo in several strengths tells the sections apart;
+  the full colour is only on the side where the keyboard is. *View › Theme
+  Colours* takes the accent of the desktop's theme instead. All of it is GTK
+  3 CSS, in light and dark, with desktop or Manzolo icons
 - *View › Activity Log* enables a small button below the panels. Click it
   to slide the history open or closed; each new result also appears beside
   the button for five seconds. The setting is `view/activity-log` in

@@ -30,6 +30,7 @@ settings_set_defaults (Settings *s)
   s->preview_box = FALSE;
   s->preview_box_height = 0;   /* not chosen yet: a share of the window */
   s->manzolo_icons = FALSE;
+  s->theme_colours = FALSE;
   s->bookmark_bar = TRUE;
   s->drive_bar = TRUE;
   s->column_ext = TRUE;
@@ -126,6 +127,8 @@ settings_load_from (Settings *s, const gchar *path)
                                             s->preview_box_height, 0, 10000);
       s->manzolo_icons = read_boolean (kf, GROUP_VIEW, "manzolo-icons",
                                        s->manzolo_icons);
+      s->theme_colours = read_boolean (kf, GROUP_VIEW, "theme-colours",
+                                       s->theme_colours);
       s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
                                       s->bookmark_bar);
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
@@ -163,6 +166,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_integer (kf, GROUP_VIEW, "preview-box-size",
                           s->preview_box_height);
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "theme-colours", s->theme_colours);
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-ext", s->column_ext);
