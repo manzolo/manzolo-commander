@@ -188,6 +188,22 @@ know (const gchar *path, Store *store)
   g_mutex_unlock (&known_lock);
 }
 
+/* It was just written: whatever its date and size say, it is another one. */
+static void
+forget (const gchar *path)
+{
+  guint i;
+
+  g_mutex_lock (&known_lock);
+  for (i = 0; i < KEPT; i++)
+    if (known[i].path != NULL && g_str_equal (known[i].path, path))
+      {
+        g_clear_pointer (&known[i].path, g_free);
+        g_clear_pointer (&known[i].store, store_free);
+      }
+  g_mutex_unlock (&known_lock);
+}
+
 /* The archive as it is on the disk, read again only if it changed. */
 static Store *
 read_store (const gchar *path, GCancellable *cancellable, GError **error)
@@ -279,7 +295,10 @@ batch_end (gboolean commit, GCancellable *cancellable, GError **error)
         ok = store_commit (store, cancellable, error);
         /* Read now, in this thread, and not in the window's. */
         if (ok)
-          store_free (read_store (path, NULL, NULL));
+          {
+            forget (path);
+            store_free (read_store (path, NULL, NULL));
+          }
       }
   g_private_replace (&this_batch, NULL);
   return ok;

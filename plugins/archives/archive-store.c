@@ -234,7 +234,18 @@ identify (const gchar *path, Identity *identity)
 #ifdef __linux__
   identity->nanoseconds = s.st_mtim.tv_nsec;
 #else
-  identity->nanoseconds = 0;
+  {
+    /* stat() counts in seconds there: two changes can fall in one. */
+    GFile     *file = g_file_new_for_path (path);
+    GFileInfo *info = g_file_query_info (file, "time::modified-usec",
+                                         G_FILE_QUERY_INFO_NONE, NULL, NULL);
+
+    identity->nanoseconds = info != NULL
+        ? 1000 * (gint64) g_file_info_get_attribute_uint32 (
+              info, "time::modified-usec") : 0;
+    g_clear_object (&info);
+    g_object_unref (file);
+  }
 #endif
   identity->inode = s.st_ino;
   return TRUE;
