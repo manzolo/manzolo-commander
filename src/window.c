@@ -2970,6 +2970,10 @@ paint_tool_icon (GtkWidget *image)
       colours[2].red += (1 - colours[2].red) * 0.45;
       colours[2].green += (1 - colours[2].green) * 0.45;
       colours[2].blue += (1 - colours[2].blue) * 0.45;
+      /* Pure white lines look thicker than they are. */
+      colours[0].red += (colours[1].red - colours[0].red) * 0.18;
+      colours[0].green += (colours[1].green - colours[0].green) * 0.18;
+      colours[0].blue += (colours[1].blue - colours[0].blue) * 0.18;
     }
   for (i = 0; i < 3; i++)
     hex[i] = hex_colour (&colours[i]);
