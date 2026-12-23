@@ -25,17 +25,19 @@ drag its edge to make it taller.
 For zip, tar.gz and the other tars, 7z, rar, iso, deb: how many files and
 folders, their size unpacked, and the names, without unpacking anything.
 
-![The preview of a video: a frame of it](docs/screenshots/video-preview.png)
+![The preview of a video: a small player, on the first frame](docs/screenshots/video-preview.png)
 
-**Videos, covers, fonts, e-books.** A picture drawn by the thumbnailers
-the system already has, the same a file manager uses. It is made in the
-background, so the window never waits, and kept for the next time. PDFs
-show their first page, images and text are shown by the program itself.
+**A video, in a small player (F9).** On its first frame until Play, with a
+bar to move through it, the time and the volume; songs too. Fonts, e-books
+and comics show a picture drawn by the thumbnailers the system already has,
+the same a file manager uses, made in the background and kept for the next
+time. PDFs show their first page, images and text are shown by the program
+itself.
 
 ![The dark theme with the Manzolo icons and the activity log](docs/screenshots/dark-activity-log.png)
 
-**Dark theme, Manzolo icons, Activity Log.** View › Dark Theme, View ›
-Manzolo Icons (when the [icon theme](https://github.com/manzolo/manzolo-icons)
+**Dark theme, Manzolo icons, Activity Log.** View › Dark Theme (the icons
+of the bar follow it), View › Manzolo Icons (when the [icon theme](https://github.com/manzolo/manzolo-icons)
 is installed) and View › Activity Log, which lists what was copied, moved,
 deleted, renamed or compressed, and what failed.
 
