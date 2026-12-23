@@ -496,7 +496,7 @@ record_open (GAppInfo *program, const gchar *uri, GError **error)
 }
 
 static gboolean
-record_spawn (gchar **argv, GError **error)
+record_spawn (gchar **argv, const gchar *cwd, GError **error)
 {
   g_free (editor_started);
   g_free (edited_path);

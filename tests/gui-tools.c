@@ -547,13 +547,173 @@ test_compare (void)
   CHECK (!mc_window_is_busy (window ()));
 }
 
+/* ---- tabs --------------------------------------------------------------------------------- */
+
+static void
+test_tabs (void)
+{
+  McPanel   *p = panel (0);
+  GtkWidget *strip, *list;
+  gchar    **uris;
+
+  write_file ("tabs/one/a.txt", "x");
+  write_file ("tabs/one/b.txt", "x");
+  write_file ("tabs/two/c.txt", "x");
+  write_file ("tabs/three/d.txt", "x");
+  strip = find_child (mc_panel_get_widget (p), GTK_TYPE_BOX, "mc-tabs");
+  list = find_child (mc_panel_get_widget (p), GTK_TYPE_TREE_VIEW, NULL);
+  show (0, "tabs");
+  show (0, "tabs/one");
+  mc_panel_select_name (p, "b.txt");
+  mc_panel_grab_focus (p);
+  CHECK (mc_panel_get_n_tabs (p) == 1 && !gtk_widget_get_visible (strip));
+  CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (window ()),
+                                             "close-tab"));
+
+  /* The same folder, the cursor where it was, and no way back yet. */
+  win_action ("new-tab");
+  CHECK (mc_panel_get_n_tabs (p) == 2 && mc_panel_get_tab (p) == 1);
+  CHECK (gtk_widget_get_visible (strip));
+  CHECK (shows (0, "tabs/one") && cursor_is_on (0, "b.txt"));
+  CHECK (!mc_panel_can_go_back (p));
+  show (0, "tabs/two");
+  {
+    gchar *uri = uri_of ("tabs/three");
+
+    mc_panel_add_tab (p, uri, TRUE);            /* in the background */
+    g_free (uri);
+  }
+  CHECK (shows (0, "tabs/two") && mc_panel_get_n_tabs (p) == 3);
+  take_picture (window (), "tools-tabs.png");
+
+  /* Each has its own way back; changing tab is not a step of it. */
+  CHECK (press (list, GDK_KEY_Tab, GDK_CONTROL_MASK));
+  CHECK (shows (0, "tabs/three") && mc_panel_get_tab (p) == 2);
+  CHECK (!mc_panel_can_go_back (p));
+  CHECK (press (list, GDK_KEY_Page_Down, GDK_CONTROL_MASK));
+  CHECK (shows (0, "tabs/one") && cursor_is_on (0, "b.txt"));
+  CHECK (mc_panel_go_back (p) && shows (0, "tabs"));
+  CHECK (mc_panel_go_forward (p) && shows (0, "tabs/one"));
+  CHECK (press (list, GDK_KEY_ISO_Left_Tab,
+                GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+  CHECK (shows (0, "tabs/three"));
+  CHECK (press (list, GDK_KEY_Page_Up, GDK_CONTROL_MASK));
+  CHECK (shows (0, "tabs/two"));
+  CHECK (mc_panel_go_back (p) && shows (0, "tabs/one"));
+  CHECK (mc_panel_go_forward (p));
+
+  uris = mc_panel_get_tabs (p);
+  CHECK (g_strv_length (uris) == 3 && g_str_has_suffix (uris[0], "/one") &&
+         g_str_has_suffix (uris[1], "/two") &&
+         g_str_has_suffix (uris[2], "/three"));
+  g_strfreev (uris);
+
+  /* A folder that is gone: the panel stays, and says why. */
+  {
+    gchar *path = path_of ("tabs/three");
+
+    remove_tree (path);
+    g_free (path);
+  }
+  mc_panel_select_tab (p, 2);
+  CHECK (shows (0, "tabs/two") && mc_panel_get_tab (p) == 1);
+  win_action ("close-tab");             /* its neighbour cannot be opened */
+  CHECK (shows (0, "tabs/two") && mc_panel_get_n_tabs (p) == 3);
+  mc_panel_close_tab (p, 2);
+  CHECK (mc_panel_get_n_tabs (p) == 2 && shows (0, "tabs/two"));
+  show (0, "tabs");
+  CHECK (mc_panel_get_n_tabs (p) == 2);
+
+  win_action ("close-tab");
+  CHECK (mc_panel_get_n_tabs (p) == 1 && shows (0, "tabs/one"));
+  CHECK (cursor_is_on (0, "b.txt"));
+  CHECK (!gtk_widget_get_visible (strip));
+  CHECK (mc_panel_can_go_back (p));
+  win_action ("close-tab");
+  CHECK (mc_panel_get_n_tabs (p) == 1 && shows (0, "tabs/one"));
+}
+
+/* ---- a terminal, and what was kept from last time ---------------------------------------- */
+
+static gchar *started, *started_in;
+
+static gboolean
+record_open (GAppInfo *info, const gchar *uri, GError **error)
+{
+  return TRUE;
+}
+
+static gboolean
+record_spawn (gchar **argv, const gchar *cwd, GError **error)
+{
+  g_free (started);
+  g_free (started_in);
+  started = g_path_get_basename (argv[0]);
+  started_in = g_strdup (cwd);
+  return TRUE;
+}
+
+static void
+test_terminal (void)
+{
+  static const McLaunchHooks recorders = { record_open, record_spawn };
+  gchar *path = path_of ("tabs/one");
+
+  mc_window_set_launch_hooks (&recorders);
+  settings_get ()->terminal = g_strdup ("sh");
+  show (0, "tabs/one");
+  mc_panel_grab_focus (panel (0));
+  win_action ("terminal");
+  CHECK (g_strcmp0 (started, "sh") == 0);
+  CHECK (g_strcmp0 (started_in, path) == 0);
+  g_clear_pointer (&started, g_free);
+  g_clear_pointer (&started_in, g_free);
+  mc_window_set_launch_hooks (NULL);
+  g_free (path);
+}
+
+/* The settings of main(): three tabs on the right, the second in front. */
+static void
+test_last_time (void)
+{
+  CHECK (mc_panel_get_n_tabs (panel (1)) == 3);
+  CHECK (mc_panel_get_tab (panel (1)) == 1);
+  CHECK (shows (1, "last/two"));
+  mc_panel_select_tab (panel (1), 0);
+  CHECK (shows (1, "last/one"));
+  while (mc_panel_get_n_tabs (panel (1)) > 1)
+    mc_panel_close_tab (panel (1), 1);
+}
+
+static void
+write_settings (void)
+{
+  Settings  settings;
+  gchar    *path = settings_default_path ();
+
+  write_file ("last/one/x", "x");
+  write_file ("last/two/x", "x");
+  write_file ("last/three/x", "x");
+  settings_set_defaults (&settings);
+  settings.right = uri_of ("last/two");
+  settings.right_tabs = g_new0 (gchar *, 4);
+  settings.right_tabs[0] = uri_of ("last/one");
+  settings.right_tabs[1] = uri_of ("last/two");
+  settings.right_tabs[2] = uri_of ("last/three");
+  settings.right_tab = 1;
+  CHECK (settings_save_to (&settings, path));
+  settings_clear (&settings);
+  g_free (path);
+}
+
 /* ---- running it --------------------------------------------------------------------- */
 
 static gboolean
 run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
-    test_find, test_filter, test_multi_rename, test_compare,
+    test_last_time, test_find, test_filter, test_multi_rename, test_compare,
+    test_tabs, test_terminal,
   };
   guint i;
 
@@ -585,6 +745,7 @@ main (int argc, char **argv)
     g_setenv ("XDG_CACHE_HOME", cache, TRUE);
     g_free (cache);
   }
+  write_settings ();
   app = mc_app_new (G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN);
   g_signal_connect_after (app, "startup", G_CALLBACK (on_startup_done), NULL);
   g_application_run (G_APPLICATION (app), 1, argv);

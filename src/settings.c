@@ -41,6 +41,9 @@ settings_set_defaults (Settings *s)
   s->height = 650;
   s->left = NULL;
   s->right = NULL;
+  s->left_tabs = s->right_tabs = NULL;
+  s->left_tab = s->right_tab = 0;
+  s->terminal = NULL;
   s->editor = g_strdup (SETTINGS_DEFAULT_EDITOR);
 }
 
@@ -49,6 +52,9 @@ settings_clear (Settings *s)
 {
   g_clear_pointer (&s->left, g_free);
   g_clear_pointer (&s->right, g_free);
+  g_clear_pointer (&s->left_tabs, g_strfreev);
+  g_clear_pointer (&s->terminal, g_free);
+  g_clear_pointer (&s->right_tabs, g_strfreev);
   g_clear_pointer (&s->editor, g_free);
 }
 
@@ -106,6 +112,37 @@ read_string (GKeyFile *kf, const gchar *group, const gchar *key,
     g_free (value);
 }
 
+/* The tabs of a panel, and the one in front: always one of them. */
+static void
+read_tabs (GKeyFile *kf, const gchar *list_key, const gchar *index_key,
+           gchar ***tabs, gint *index)
+{
+  gsize   n = 0;
+  gchar **list = g_key_file_get_string_list (kf, GROUP_PANELS, list_key, &n,
+                                             NULL);
+
+  if (n == 0)
+    {
+      g_strfreev (list);
+      return;
+    }
+  g_strfreev (*tabs);
+  *tabs = list;
+  *index = read_integer (kf, GROUP_PANELS, index_key, 0, 0, (gint) n - 1);
+}
+
+static void
+write_tabs (GKeyFile *kf, const gchar *list_key, const gchar *index_key,
+            gchar **tabs, gint index)
+{
+  if (tabs == NULL || g_strv_length (tabs) < 2)
+    return;
+  g_key_file_set_string_list (kf, GROUP_PANELS, list_key,
+                              (const gchar *const *) tabs,
+                              g_strv_length (tabs));
+  g_key_file_set_integer (kf, GROUP_PANELS, index_key, index);
+}
+
 void
 settings_load_from (Settings *s, const gchar *path)
 {
@@ -146,7 +183,10 @@ settings_load_from (Settings *s, const gchar *path)
                                 300, 10000);
       read_string (kf, GROUP_PANELS, "left", &s->left);
       read_string (kf, GROUP_PANELS, "right", &s->right);
+      read_tabs (kf, "left-tabs", "left-tab", &s->left_tabs, &s->left_tab);
+      read_tabs (kf, "right-tabs", "right-tab", &s->right_tabs, &s->right_tab);
       read_string (kf, GROUP_TOOLS, "editor", &s->editor);
+      read_string (kf, GROUP_TOOLS, "terminal", &s->terminal);
     }
   g_key_file_free (kf);
 }
@@ -179,8 +219,12 @@ settings_save_to (const Settings *s, const gchar *path)
     g_key_file_set_string (kf, GROUP_PANELS, "left", s->left);
   if (s->right != NULL)
     g_key_file_set_string (kf, GROUP_PANELS, "right", s->right);
+  write_tabs (kf, "left-tabs", "left-tab", s->left_tabs, s->left_tab);
+  write_tabs (kf, "right-tabs", "right-tab", s->right_tabs, s->right_tab);
   if (s->editor != NULL)
     g_key_file_set_string (kf, GROUP_TOOLS, "editor", s->editor);
+  if (s->terminal != NULL)
+    g_key_file_set_string (kf, GROUP_TOOLS, "terminal", s->terminal);
 
   g_mkdir_with_parents (dir, 0700);
   ok = g_key_file_save_to_file (kf, path, NULL);

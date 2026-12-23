@@ -64,6 +64,7 @@ core = static_library('commander-core',
   'src/searchdialog.c',
   'src/settings.c',
   'src/syncdialog.c',
+  'src/terminal.c',
   'src/untrash.c',
   'src/vfs.c',
   'src/vfs-gio.c',
@@ -129,7 +130,7 @@ unix_tests = ['vfs', 'dirsize']
 suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhints', 'activity',
              'dirsize', 'properties', 'preview',
-             'checksums', 'filemanager1', 'drives', 'search', 'multirename', 'foldersync']
+             'checksums', 'filemanager1', 'drives', 'search', 'multirename', 'foldersync', 'terminal']
   if on_windows and name in unix_tests
     continue
   endif

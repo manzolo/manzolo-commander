@@ -124,7 +124,11 @@ test_replace (void)
   /* as it is written, not a pattern, on either side */
   r.find = ".";
   r.replace = "\\1";
+#ifdef G_OS_WIN32
+  PLAN ("!a\\1b\\1c", "a.b.c", "", &r);           /* not a name there */
+#else
   PLAN ("a\\1b\\1c", "a.b.c", "", &r);
+#endif
   r.regex = TRUE;
   r.find = "(\\w+)-(\\w+)";
   r.replace = "\\2-\\1";

@@ -23,8 +23,14 @@
 #include "searchdialog.h"
 #include "settings.h"
 #include "syncdialog.h"
+#include "terminal.h"
 #include "untrash.h"
 #include "vfs.h"
+
+#ifdef G_OS_WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 #define WINDOW_DATA_KEY "mc-window"
 
@@ -1736,6 +1742,25 @@ mc_window_get_search (GtkWidget *window)
   return w->search;
 }
 
+/* Ctrl+T and Ctrl+W: the tabs of the active panel. */
+static void
+on_new_tab (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McPanel *panel = active_panel (user_data);
+
+  mc_panel_add_tab (panel, NULL, FALSE);
+  mc_panel_grab_focus (panel);
+}
+
+static void
+on_close_tab (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McPanel *panel = active_panel (user_data);
+
+  mc_panel_close_tab (panel, mc_panel_get_tab (panel));
+  mc_panel_grab_focus (panel);
+}
+
 /* Ctrl+F: only some of the files of the active panel. */
 static void
 on_filter (GSimpleAction *action, GVariant *parameter, gpointer user_data)
@@ -1880,11 +1905,46 @@ real_open_with (GAppInfo *app, const gchar *uri, GError **error)
   return ok;
 }
 
+#ifdef G_OS_WIN32
+/* A console program started by one that has no console: Windows gives it a
+ * window of its own only this way. */
 static gboolean
-real_spawn (gchar **argv, GError **error)
+open_console (gchar **argv, const gchar *cwd, GError **error)
 {
+  GString   *text = g_string_new (NULL);
+  gunichar2 *program, *arguments, *dir;
+  gboolean   ok;
+  guint      i;
+
+  for (i = 1; argv[i] != NULL; i++)
+    g_string_append_printf (text, "%s\"%s\"", i > 1 ? " " : "", argv[i]);
+  program = g_utf8_to_utf16 (argv[0], -1, NULL, NULL, NULL);
+  arguments = g_utf8_to_utf16 (text->str, -1, NULL, NULL, NULL);
+  dir = g_utf8_to_utf16 (cwd, -1, NULL, NULL, NULL);
+  ok = (INT_PTR) ShellExecuteW (NULL, L"open", (LPCWSTR) program,
+                                (LPCWSTR) arguments, (LPCWSTR) dir,
+                                SW_SHOWNORMAL) > 32;
+  if (!ok)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                 "Windows could not start “%s”", argv[0]);
+  g_free (program);
+  g_free (arguments);
+  g_free (dir);
+  g_string_free (text, TRUE);
+  return ok;
+}
+#endif
+
+/* `cwd`: the folder a terminal opens in; NULL for the other programs. */
+static gboolean
+real_spawn (gchar **argv, const gchar *cwd, GError **error)
+{
+#ifdef G_OS_WIN32
+  if (cwd != NULL)
+    return open_console (argv, cwd, error);
+#endif
   gchar  **env = mc_app_child_environ ();
-  gboolean ok = g_spawn_async (NULL, argv, env, G_SPAWN_SEARCH_PATH, NULL,
+  gboolean ok = g_spawn_async (cwd, argv, env, G_SPAWN_SEARCH_PATH, NULL,
                                NULL, NULL, error);
 
   g_strfreev (env);
@@ -2114,8 +2174,8 @@ on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
       gchar  *name = g_filename_display_name (entry->name);
       gboolean ok = launch_hooks.spawn != NULL
-                        ? launch_hooks.spawn (argv, &error)
-                        : real_spawn (argv, &error);
+                        ? launch_hooks.spawn (argv, NULL, &error)
+                        : real_spawn (argv, NULL, &error);
 
       if (ok)
         notify (w, GTK_MESSAGE_INFO, "Editing “%s” with %s", name, editor);
@@ -2130,6 +2190,41 @@ on_edit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       g_free (program);
     }
   mc_entry_free (entry);
+}
+
+/* F12: a terminal in the folder of the active panel. One in an archive, or
+ * in a place no program can be started from, is told so. */
+static void
+on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow    *w = user_data;
+  const gchar *here = mc_panel_get_location (active_panel (w));
+  GFile       *file = here != NULL && mc_vfs_for_uri (here) == mc_vfs_gio ()
+      ? g_file_new_for_uri (here) : NULL;
+  gchar       *dir = file != NULL ? g_file_get_path (file) : NULL;
+  gchar      **argv;
+  GError      *error = NULL;
+
+  g_clear_object (&file);
+  if (dir == NULL)
+    {
+      notify (w, GTK_MESSAGE_WARNING,
+              "A terminal opens in the folders of the disks: this is not one");
+      return;
+    }
+  argv = mc_terminal_command (settings_get ()->terminal, dir);
+  if (argv == NULL)
+    show_error (w, "No terminal was found",
+                "Name one in the settings file, as “terminal” under “tools”.");
+  else if (!(launch_hooks.spawn != NULL
+                 ? launch_hooks.spawn (argv, dir, &error)
+                 : real_spawn (argv, dir, &error)))
+    {
+      show_error (w, "Cannot start the terminal", error->message);
+      g_error_free (error);
+    }
+  g_strfreev (argv);
+  g_free (dir);
 }
 
 static void
@@ -3079,6 +3174,9 @@ static const GActionEntry window_actions[] = {
   { "multi-rename", on_multi_rename },
   { "undo-delete", on_undo_delete },
   { "find", on_find },
+  { "terminal", on_terminal },
+  { "new-tab", on_new_tab },
+  { "close-tab", on_close_tab },
   { "compare", on_compare },
   { "filter", on_filter },
   { "empty-trash", on_empty_trash },
@@ -3232,6 +3330,9 @@ update_commands (McWindow *w)
   set_command (w, "empty-trash", w->busy ? busy : trash_why ());
   set_command (w, "go-trash", trash_why ());
   set_command (w, "edit", edit_why);
+  set_command (w, "close-tab",
+               mc_panel_get_n_tabs (panel) > 1
+                   ? NULL : "The last tab stays: Ctrl+T opens another one");
   set_command (w, "go-back", mc_panel_can_go_back (panel)
                                  ? NULL : "Nothing to go back to");
   set_command (w, "go-forward", mc_panel_can_go_forward (panel)
@@ -3571,6 +3672,12 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   g_free (settings->right);
   settings->left = g_strdup (mc_panel_get_location (w->panels[0]));
   settings->right = g_strdup (mc_panel_get_location (w->panels[1]));
+  g_strfreev (settings->left_tabs);
+  g_strfreev (settings->right_tabs);
+  settings->left_tabs = mc_panel_get_tabs (w->panels[0]);
+  settings->right_tabs = mc_panel_get_tabs (w->panels[1]);
+  settings->left_tab = mc_panel_get_tab (w->panels[0]);
+  settings->right_tab = mc_panel_get_tab (w->panels[1]);
   return FALSE;
 }
 
@@ -4623,6 +4730,13 @@ mc_window_new (GtkApplication *app)
                     G_CALLBACK (on_active_changed), w);
 
   mc_window_apply_settings (w->window);
+  if (settings->left_tabs != NULL)
+    mc_panel_set_tabs (w->panels[0], (const gchar *const *) settings->left_tabs,
+                       settings->left_tab);
+  if (settings->right_tabs != NULL)
+    mc_panel_set_tabs (w->panels[1],
+                       (const gchar *const *) settings->right_tabs,
+                       settings->right_tab);
   open_initial (w, w->panels[0], settings->left);
   open_initial (w, w->panels[1], settings->right);
 

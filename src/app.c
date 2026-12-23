@@ -42,6 +42,15 @@ static const gchar STYLE[] =
     "  border-top: none; border-bottom: none; }"
     ".mc-panel.mc-active { border-color: @theme_selected_bg_color; }"
     /* the disk of the folder: free room, and a meter */
+    /* the tabs, over all of it: the one in front goes with the panel below */
+    ".mc-tabs { background-color: alpha(@theme_fg_color, 0.06); }"
+    ".mc-tab { padding: 0 2px 0 10px; min-height: 25px; font-size: 0.92em; "
+    "  border-right: 1px solid alpha(@theme_fg_color, 0.14); }"
+    ".mc-tab.mc-front { font-weight: 600; background-color: @theme_base_color; "
+    "  box-shadow: inset 0 2px @theme_selected_bg_color; }"
+    ".mc-tabs button { min-width: 18px; min-height: 18px; padding: 0 2px; "
+    "  margin: 2px 1px; opacity: 0.55; }"
+    ".mc-tabs button:hover { opacity: 1; }"
     ".mc-disk { padding: 3px 8px; font-size: 0.88em; "
     "  color: alpha(@theme_fg_color, 0.78); "
     "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); }"
@@ -594,10 +603,13 @@ setup_menubar (GtkApplication *app)
     { "_Clear Recent Folders", "win.clear-recent-folders" },
     { "_Wastebasket", "win.go-trash" },
     { NULL },
+    { "New _Tab", "win.new-tab" },
+    { "Cl_ose Tab", "win.close-tab" },
+    { NULL },
     { "_Swap Panels", "win.swap" },
     { NULL },
     { "_Bookmark This Folder…", "win.add-bookmark" },
-    { "Same Folder in the _Other Panel", "win.same-folder" },
+    { "Same Folder in the Other Pa_nel", "win.same-folder" },
   };
   static const MenuItem view_items[] = {
     { "_Hidden Files", "app.show-hidden" },
@@ -624,6 +636,8 @@ setup_menubar (GtkApplication *app)
     { "_Find Files…", "win.find" },
     { "_Rename Many Files…", "win.multi-rename" },
     { "_Compare Folders…", "win.compare" },
+    { NULL },
+    { "_Terminal Here", "win.terminal" },
   };
   static const MenuItem help_items[] = {
     { "Loaded _Plugins", "app.plugins" },
@@ -660,6 +674,9 @@ setup_shortcuts (GtkApplication *app)
     { "win.delete", { "F8" } },
     { "win.multi-rename", { "<Primary>m" } },
     { "win.filter", { "<Primary>f" } },
+    { "win.new-tab", { "<Primary>t" } },
+    { "win.close-tab", { "<Primary>w" } },
+    { "win.terminal", { "F12" } },
     { "win.find", { "<Alt>F7", "<Primary><Shift>f" } },
     { "win.delete-for-good", { "<Shift>F8" } },
     { "app.quit", { "F10", "<Primary>q" } },

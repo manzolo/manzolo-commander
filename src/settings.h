@@ -25,7 +25,12 @@ typedef struct {
   gint     height;
   gchar   *left;          /* the folder of each panel, as a URI; may be NULL */
   gchar   *right;
+  gchar  **left_tabs;     /* all the tabs of each panel; NULL: only one */
+  gchar  **right_tabs;
+  gint     left_tab;      /* and which one is in front */
+  gint     right_tab;
   gchar   *editor;        /* the program F4 starts */
+  gchar   *terminal;      /* the command of F12; NULL: the desktop's */
 } Settings;
 
 /* The settings of the running application. */

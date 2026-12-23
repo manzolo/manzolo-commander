@@ -80,8 +80,12 @@ test_round_trip (void)
   saved.height = 900;
   saved.left = g_strdup ("file:///tmp");
   saved.right = g_strdup ("sftp://utente@host/home/utente");
+  saved.left_tabs = g_strsplit ("file:///tmp file:///a%3Bb", " ", -1);
+  saved.left_tab = 1;
+  saved.right_tabs = g_strsplit ("file:///alone", " ", -1);
   g_free (saved.editor);
   saved.editor = g_strdup ("vim");
+  saved.terminal = g_strdup ("kitty --single-instance");
   g_assert_true (settings_save_to (&saved, path));
 
   settings_set_defaults (&loaded);
@@ -104,6 +108,11 @@ test_round_trip (void)
   g_assert_cmpstr (loaded.left, ==, "file:///tmp");
   g_assert_cmpstr (loaded.right, ==, "sftp://utente@host/home/utente");
   g_assert_cmpstr (loaded.editor, ==, "vim");
+  g_assert_cmpstr (loaded.terminal, ==, "kitty --single-instance");
+  g_assert_cmpuint (g_strv_length (loaded.left_tabs), ==, 2);
+  g_assert_cmpstr (loaded.left_tabs[1], ==, "file:///a%3Bb");
+  g_assert_cmpint (loaded.left_tab, ==, 1);
+  g_assert_null (loaded.right_tabs);            /* one is no list */
 
   settings_clear (&saved);
   settings_clear (&loaded);

@@ -147,6 +147,25 @@ gchar **mc_panel_get_drag_uris (McPanel *panel);
 void    mc_panel_drop_uris     (McPanel *panel, const gchar *const *uris,
                                 const gchar *on_name, gboolean move);
 
+/* Tabs: each is a folder with its own way back; one is in front. The strip
+ * over the panel is there only when they are more than one. */
+guint mc_panel_get_n_tabs (McPanel *panel);
+guint mc_panel_get_tab    (McPanel *panel);
+/* Another one after this, on `uri` or, with NULL, on the same folder, and
+ * then in front. In the background it is only added. */
+void  mc_panel_add_tab    (McPanel *panel, const gchar *uri,
+                           gboolean background);
+/* Brings one in front. A folder that cannot be opened leaves the panel on
+ * the tab it was, saying why. */
+void  mc_panel_select_tab (McPanel *panel, guint n);
+/* The last one stays. */
+void  mc_panel_close_tab  (McPanel *panel, guint n);
+/* The folders of all of them (g_strfreev), and those of last time: they are
+ * not opened, the one in front is what the panel opens next. */
+gchar **mc_panel_get_tabs (McPanel *panel);
+void    mc_panel_set_tabs (McPanel *panel, const gchar *const *uris,
+                           guint current);
+
 /* Ctrl+F: a field under the list; only the rows whose name matches what is
  * typed there are shown (as in namematch.h), marks included. Going to
  * another folder ends it. mc_panel_set_filter() does the same without the

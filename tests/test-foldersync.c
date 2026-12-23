@@ -352,7 +352,7 @@ test_links_and_closed (void)
   g_assert_cmpint (symlink ("nowhere", paths[0]), ==, 0);
   g_assert_cmpint (symlink ("nowhere", paths[1]), ==, 0);
   g_assert_cmpint (symlink ("here", paths[2]), ==, 0);
-  g_assert_cmpint (symlink ("there", paths[3]), ==, 0);
+  g_assert_cmpint (symlink ("away", paths[3]), ==, 0);
   write_text ("a/closed/x", "x", 0);
   g_assert_cmpint (g_mkdir (paths[4], 0), ==, 0);
   if (getuid () != 0)

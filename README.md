@@ -203,6 +203,13 @@ deleted, renamed or compressed, and what failed.
   the same date (≠) is left alone until one chooses. Then only what is marked
   is copied, and nothing is ever deleted; a file that changed after the
   comparison is not covered. By size and date, or by content
+- Tabs in each panel: Ctrl+T opens one on the same folder, the middle button
+  on a folder one for later; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down
+  and Up) go round, Ctrl+W, the × or the middle button close. Each has its
+  own Back and Forward, and they are there again next time. The strip shows
+  only when there is more than one
+- Terminal Here (F12): in the folder of the active panel. The desktop's, or
+  the one named by `terminal` under `[tools]` in the settings file
 - Properties (Alt+Enter, *File › Properties*, the right button): name,
   kind, location, exact size, when it was modified, last read, created
   (where the file system records it) and when its details changed,
@@ -283,6 +290,9 @@ deleted, renamed or compressed, and what failed.
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | Ctrl+F | Show only the names that contain… (Esc ends it) |
 | Ctrl+M | Rename many files |
+| Ctrl+T, Ctrl+W | New tab, close it |
+| Ctrl+Tab, Ctrl+Shift+Tab | The next tab, the one before |
+| F12 | Terminal here |
 | Alt+F7 or Ctrl+Shift+F | Find files |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |

@@ -69,6 +69,15 @@ struct _McPanel {
   GPtrArray    *forward;        /* HistoryStep*, the last one next */
   gboolean      travelling;     /* a move through them: not a new step */
 
+  /* The tabs: Tab*, at least one. Of the one in front the folder and the
+   * history are those above; in the list are those of the others. */
+  GPtrArray    *tabs;
+  guint         tab;            /* the one in front */
+  gpointer      coming;         /* the Tab* asked for, until its folder is
+                                 * shown; NULL: none */
+  gboolean      closing;        /* and the one left then goes */
+  GtkWidget    *tab_strip;
+
   /* Ctrl+F: only the names that match are shown. */
   GtkWidget    *filter_bar;
   GtkWidget    *filter_entry;
@@ -106,6 +115,13 @@ typedef struct {
   gchar *name;
 } HistoryStep;
 
+typedef struct {
+  gchar     *uri;       /* NULL: not known yet */
+  gchar     *name;      /* where the cursor was */
+  GPtrArray *back;      /* while it is not in front */
+  GPtrArray *forward;
+} Tab;
+
 #define HISTORY_MAX 100
 
 static void
@@ -134,6 +150,41 @@ history_push (GPtrArray *steps, HistoryStep *step)
   g_ptr_array_add (steps, step);
   if (steps->len > HISTORY_MAX)
     g_ptr_array_remove_index (steps, 0);
+}
+
+/* ---- tabs --------------------------------------------------------------- */
+
+static Tab *
+tab_new (const gchar *uri)
+{
+  Tab *tab = g_new0 (Tab, 1);
+
+  tab->uri = g_strdup (uri);
+  tab->back = g_ptr_array_new_with_free_func (history_step_free);
+  tab->forward = g_ptr_array_new_with_free_func (history_step_free);
+  return tab;
+}
+
+static void
+tab_free (gpointer data)
+{
+  Tab *tab = data;
+
+  g_clear_pointer (&tab->back, g_ptr_array_unref);
+  g_clear_pointer (&tab->forward, g_ptr_array_unref);
+  g_free (tab->uri);
+  g_free (tab->name);
+  g_free (tab);
+}
+
+static void update_tabs (McPanel *p);
+
+/* The panel goes elsewhere, or could not go there: no tab is waited for. */
+static void
+forget_coming (McPanel *p)
+{
+  p->coming = NULL;
+  p->closing = FALSE;
 }
 
 /* ---- rows --------------------------------------------------------------- */
@@ -693,18 +744,72 @@ name_to_keep (McPanel *p, GPtrArray *entries)
   return name;
 }
 
+/* The tab in front, kept as it is until it comes back; its lists go with
+ * it. With `closing` it goes for good. */
+static void
+put_tab_away (McPanel *p)
+{
+  Tab        *tab = g_ptr_array_index (p->tabs, p->tab);
+  GtkTreeIter iter;
+  McEntry    *at = cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
+
+  if (p->closing)
+    {
+      p->closing = FALSE;
+      g_ptr_array_set_size (p->back, 0);
+      g_ptr_array_set_size (p->forward, 0);
+      g_ptr_array_remove_index (p->tabs, p->tab);
+      return;
+    }
+  g_free (tab->uri);
+  tab->uri = g_strdup (p->uri);
+  g_free (tab->name);
+  tab->name = at != NULL ? g_strdup (at->name) : NULL;
+  {
+    GPtrArray *back = tab->back, *forward = tab->forward;
+
+    tab->back = p->back;
+    tab->forward = p->forward;
+    p->back = back;             /* empty: those of a tab in front are */
+    p->forward = forward;
+  }
+}
+
+static void
+bring_tab (McPanel *p)
+{
+  Tab       *tab = p->coming;
+  GPtrArray *back = p->back, *forward = p->forward;
+
+  p->back = tab->back;
+  p->forward = tab->forward;
+  tab->back = back;
+  tab->forward = forward;
+  g_ptr_array_find (p->tabs, tab, &p->tab);
+  p->coming = NULL;
+}
+
 /* Shows `entries`, the listing of `uri`, which the panel now owns. */
 static void
 show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
               const gchar *select_uri, const gchar *select_name)
 {
+  gboolean moved = g_strcmp0 (p->uri, uri) != 0;
+
   /* Wherever the panel goes, a folder still being opened in the
    * background no longer matters. */
   p->opening++;
 
+  /* The tab asked for is here: the one left keeps its way back. */
+  if (p->coming != NULL && g_strcmp0 (uri, ((Tab *) p->coming)->uri) == 0)
+    {
+      put_tab_away (p);
+      bring_tab (p);
+      moved = TRUE;
+    }
   /* Another folder: the one left is a step back, and the way forward is
    * forgotten, unless this is Back or Forward itself. */
-  if (p->uri != NULL && g_strcmp0 (p->uri, uri) != 0 && !p->travelling)
+  else if (p->uri != NULL && g_strcmp0 (p->uri, uri) != 0 && !p->travelling)
     {
       GtkTreeIter iter;
       McEntry    *at = cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
@@ -719,15 +824,13 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
   g_clear_pointer (&p->entries, g_ptr_array_unref);
   p->entries = entries;
 
-  if (g_strcmp0 (p->uri, uri) != 0)
+  if (moved)
     {
       forget_folder_sizes (p);
       forget_filter (p);
     }
   if (p->uri != uri)
     {
-      gboolean moved = g_strcmp0 (p->uri, uri) != 0;
-
       g_free (p->uri);
       p->uri = g_strdup (uri);
       if (moved || p->monitor == NULL)
@@ -740,6 +843,8 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
 
   fill (p, select_uri, select_name);
   update_disk (p);
+  if (moved)
+    update_tabs (p);
 }
 
 static gboolean
@@ -772,6 +877,7 @@ typedef struct {
   McPanel         *panel;
   gchar           *uri;
   gchar           *select_uri;   /* where the cursor lands, as in load() */
+  gchar           *select_name;  /* or on this name; may be NULL */
   guint            opening;      /* the panel's count when it started */
   gboolean         noted;        /* a folder of last time: failures logged */
   gboolean         mounted;      /* already connected once: no second try */
@@ -850,6 +956,7 @@ wait_free (gpointer data)
   g_object_unref (w->cancel);
   g_free (w->uri);
   g_free (w->select_uri);
+  g_free (w->select_name);
   g_free (w);
 }
 
@@ -883,6 +990,7 @@ wait_failed (Wait *w, const GError *error)
       : g_strdup (error != NULL ? error->message : "cannot reach the location");
 
   set_error (w->panel, why);
+  forget_coming (w->panel);
   if (w->noted)
     note_not_opened (w->panel, w->uri, why);
   g_free (why);
@@ -906,6 +1014,7 @@ on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
       Wait *next = wait_new (w->panel, w->uri, w->select_uri, w->noted);
 
       next->mounted = TRUE;
+      next->select_name = g_strdup (w->select_name);
       open_later (next);
     }
   else
@@ -974,13 +1083,14 @@ on_opened (GObject *source, GAsyncResult *result, gpointer user_data)
   if (!wait_still_wanted (w))
     g_clear_pointer (&entries, g_ptr_array_unref);
   else if (entries != NULL)
-    show_listing (w->panel, w->uri, entries, w->select_uri, NULL);
+    show_listing (w->panel, w->uri, entries, w->select_uri, w->select_name);
   else if (!w->mounted && !w->timed_out &&
            g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
            mc_vfs_for_uri (w->uri) == mc_vfs_gio ())
     {
       Wait *next = wait_new (w->panel, w->uri, w->select_uri, w->noted);
 
+      next->select_name = g_strdup (w->select_name);
       mount_later (next);
     }
   else
@@ -1007,12 +1117,25 @@ open_later (Wait *w)
 void
 mc_panel_open_in_background (McPanel *p, const gchar *uri)
 {
+  forget_coming (p);
   open_later (wait_new (p, uri, NULL, TRUE));
 }
 
-/* Shows a folder, the cursor on `select_uri` if it is in there. */
 static void
-go_to (McPanel *p, const gchar *uri, const gchar *select_uri)
+go_waiting (McPanel *p, void (*how) (Wait *), const gchar *uri,
+            const gchar *select_uri, const gchar *select_name)
+{
+  Wait *w = wait_new (p, uri, select_uri, FALSE);
+
+  w->select_name = g_strdup (select_name);
+  how (w);
+}
+
+/* Shows a folder, the cursor on `select_uri` or `select_name` if it is in
+ * there. */
+static void
+open_folder (McPanel *p, const gchar *uri, const gchar *select_uri,
+             const gchar *select_name)
 {
   GError *error = NULL;
   gchar  *previous = g_strdup (select_uri);
@@ -1022,21 +1145,254 @@ go_to (McPanel *p, const gchar *uri, const gchar *select_uri)
   /* A place on the network is never waited for: the window stays alive,
    * and gives up after a while. */
   if (mc_panel_location_may_wait (target))
-    open_later (wait_new (p, target, previous, FALSE));
+    go_waiting (p, open_later, target, previous, select_name);
   /* Coming up from a folder, the cursor lands on the folder just left. */
-  else if (!load (p, target, previous, NULL, &error))
+  else if (!load (p, target, previous, select_name, &error))
     {
       if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED) &&
           mc_vfs_for_uri (target) == mc_vfs_gio ())
-        mount_later (wait_new (p, target, previous, FALSE));
+        go_waiting (p, mount_later, target, previous, select_name);
       else
         {
           set_error (p, error->message);
+          forget_coming (p);
         }
       g_error_free (error);
     }
   g_free (target);
   g_free (previous);
+}
+
+/* The same, for all but a change of tab: one still waited for is not
+ * wanted any more. */
+static void
+go_to (McPanel *p, const gchar *uri, const gchar *select_uri)
+{
+  forget_coming (p);
+  open_folder (p, uri, select_uri, NULL);
+}
+
+/* ---- the strip of the tabs ------------------------------------------------ */
+
+static guint
+tab_of_button (GtkWidget *button)
+{
+  return GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (button), "mc-tab"));
+}
+
+static gboolean
+on_tab_pressed (GtkWidget *button, GdkEventButton *event, gpointer data)
+{
+  McPanel *p = data;
+
+  if (event->type != GDK_BUTTON_PRESS ||
+      (event->button != GDK_BUTTON_PRIMARY &&
+       event->button != GDK_BUTTON_MIDDLE))
+    return FALSE;
+  /* The strip is made anew by either: nothing more about this button. */
+  if (event->button == GDK_BUTTON_MIDDLE)
+    mc_panel_close_tab (p, tab_of_button (button));
+  else
+    {
+      mc_panel_select_tab (p, tab_of_button (button));
+      mc_panel_grab_focus (p);
+    }
+  return TRUE;
+}
+
+static void
+on_tab_close (GtkWidget *button, gpointer data)
+{
+  mc_panel_close_tab (data, tab_of_button (button));
+}
+
+static void
+on_tab_new (GtkWidget *button, gpointer data)
+{
+  mc_panel_add_tab (data, NULL, FALSE);
+  mc_panel_grab_focus (data);
+}
+
+static GtkWidget *
+strip_button (const gchar *icon, const gchar *tip)
+{
+  GtkWidget *button = gtk_button_new_from_icon_name (icon, GTK_ICON_SIZE_MENU);
+
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_can_focus (button, FALSE);
+  gtk_widget_set_tooltip_text (button, tip);
+  return button;
+}
+
+static GtkWidget *
+tab_widget (McPanel *p, guint n)
+{
+  const gchar *uri = n == p->tab && p->uri != NULL
+      ? p->uri : ((Tab *) g_ptr_array_index (p->tabs, n))->uri;
+  gchar       *shown = uri != NULL ? mc_vfs_for_uri (uri)->display_name (uri)
+                                   : g_strdup ("");
+  gchar       *name = g_path_get_basename (shown);
+  GtkWidget   *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget   *label = gtk_label_new (name);
+  GtkWidget   *press = gtk_event_box_new ();
+  GtkWidget   *close = strip_button ("window-close-symbolic",
+                                     "Close this tab (Ctrl+W)");
+
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars (GTK_LABEL (label), 24);
+  gtk_container_add (GTK_CONTAINER (press), label);
+  gtk_event_box_set_visible_window (GTK_EVENT_BOX (press), FALSE);
+  gtk_widget_set_tooltip_text (press, shown);
+  g_object_set_data (G_OBJECT (press), "mc-tab", GUINT_TO_POINTER (n));
+  g_object_set_data (G_OBJECT (close), "mc-tab", GUINT_TO_POINTER (n));
+  g_signal_connect (press, "button-press-event", G_CALLBACK (on_tab_pressed), p);
+  g_signal_connect (close, "clicked", G_CALLBACK (on_tab_close), p);
+  gtk_box_pack_start (GTK_BOX (box), press, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), close, FALSE, FALSE, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (box), "mc-tab");
+  if (n == p->tab)
+    gtk_style_context_add_class (gtk_widget_get_style_context (box),
+                                 "mc-front");
+  g_free (name);
+  g_free (shown);
+  return box;
+}
+
+/* Made anew whenever a tab comes, goes or changes folder: they are few. */
+static void
+update_tabs (McPanel *p)
+{
+  GtkWidget *more;
+  guint      i;
+
+  if (p->callbacks.marks_changed != NULL)       /* what the commands can do */
+    p->callbacks.marks_changed (p, p->callbacks.user_data);
+
+  gtk_container_foreach (GTK_CONTAINER (p->tab_strip),
+                         (GtkCallback) (void (*) (void)) gtk_widget_destroy,
+                         NULL);
+  if (p->tabs->len < 2)
+    {
+      gtk_widget_hide (p->tab_strip);
+      return;
+    }
+  for (i = 0; i < p->tabs->len; i++)
+    gtk_box_pack_start (GTK_BOX (p->tab_strip), tab_widget (p, i), FALSE, TRUE,
+                        0);
+  more = strip_button ("list-add-symbolic", "Another tab (Ctrl+T)");
+  g_signal_connect (more, "clicked", G_CALLBACK (on_tab_new), p);
+  gtk_box_pack_start (GTK_BOX (p->tab_strip), more, FALSE, FALSE, 0);
+  gtk_container_foreach (GTK_CONTAINER (p->tab_strip),
+                         (GtkCallback) (void (*) (void)) gtk_widget_show_all,
+                         NULL);
+  gtk_widget_show (p->tab_strip);
+}
+
+guint
+mc_panel_get_n_tabs (McPanel *p)
+{
+  return p->tabs->len;
+}
+
+guint
+mc_panel_get_tab (McPanel *p)
+{
+  return p->tab;
+}
+
+/* With `closing` the one in front goes when the other has been opened: the
+ * panel always shows something. */
+static void
+switch_to (McPanel *p, guint n, gboolean closing)
+{
+  Tab *tab;
+
+  forget_coming (p);
+  if (n >= p->tabs->len || n == p->tab)
+    return;
+  tab = g_ptr_array_index (p->tabs, n);
+  if (tab->uri == NULL)
+    return;
+  p->coming = tab;
+  p->closing = closing;
+  open_folder (p, tab->uri, NULL, tab->name);
+}
+
+void
+mc_panel_select_tab (McPanel *p, guint n)
+{
+  switch_to (p, n, FALSE);
+}
+
+void
+mc_panel_add_tab (McPanel *p, const gchar *uri, gboolean background)
+{
+  if (p->uri == NULL)
+    return;
+  g_ptr_array_insert (p->tabs, p->tab + 1, tab_new (uri != NULL ? uri : p->uri));
+  if (background)
+    update_tabs (p);
+  else
+    {
+      GtkTreeIter iter;
+      McEntry    *at = cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
+      Tab        *tab = g_ptr_array_index (p->tabs, p->tab + 1);
+
+      if (uri == NULL && at != NULL)
+        tab->name = g_strdup (at->name);
+      mc_panel_select_tab (p, p->tab + 1);
+      update_tabs (p);
+    }
+}
+
+void
+mc_panel_close_tab (McPanel *p, guint n)
+{
+  if (p->tabs->len < 2 || n >= p->tabs->len)
+    return;
+  if (n == p->tab)
+    {
+      switch_to (p, n + 1 < p->tabs->len ? n + 1 : n - 1, TRUE);
+      return;
+    }
+  if (p->coming == g_ptr_array_index (p->tabs, n))
+    forget_coming (p);
+  g_ptr_array_remove_index (p->tabs, n);
+  if (n < p->tab)
+    p->tab--;
+  update_tabs (p);
+}
+
+gchar **
+mc_panel_get_tabs (McPanel *p)
+{
+  GPtrArray *uris = g_ptr_array_new ();
+  guint      i;
+
+  for (i = 0; i < p->tabs->len; i++)
+    {
+      const Tab *tab = g_ptr_array_index (p->tabs, i);
+
+      g_ptr_array_add (uris, g_strdup (i == p->tab && p->uri != NULL
+                                           ? p->uri
+                                           : tab->uri != NULL ? tab->uri : ""));
+    }
+  g_ptr_array_add (uris, NULL);
+  return (gchar **) g_ptr_array_free (uris, FALSE);
+}
+
+void
+mc_panel_set_tabs (McPanel *p, const gchar *const *uris, guint current)
+{
+  guint i, n = g_strv_length ((gchar **) uris);
+
+  if (n == 0 || p->uri != NULL)
+    return;
+  g_ptr_array_set_size (p->tabs, 0);
+  for (i = 0; i < n; i++)
+    g_ptr_array_add (p->tabs, tab_new (uris[i]));
+  p->tab = MIN (current, n - 1);
+  update_tabs (p);
 }
 
 #ifdef G_OS_UNIX
@@ -1668,6 +2024,7 @@ travel (McPanel *p, gboolean forward)
 
   if (from->len == 0 || p->uri == NULL)
     return FALSE;
+  forget_coming (p);
   step = g_ptr_array_steal_index (from, from->len - 1);
   at = cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
   left_uri = g_strdup (p->uri);
@@ -2050,6 +2407,25 @@ on_view_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
         }
       break;
 
+    case GDK_KEY_Tab:
+    case GDK_KEY_ISO_Left_Tab:
+    case GDK_KEY_Page_Down:
+    case GDK_KEY_KP_Page_Down:
+    case GDK_KEY_Page_Up:
+    case GDK_KEY_KP_Page_Up:
+      /* Ctrl: the next tab, or the one before; round and round. */
+      if ((modifiers & ~GDK_SHIFT_MASK) == GDK_CONTROL_MASK)
+        {
+          gboolean before = (modifiers & GDK_SHIFT_MASK) != 0 ||
+                            event->keyval == GDK_KEY_Page_Up ||
+                            event->keyval == GDK_KEY_KP_Page_Up;
+
+          mc_panel_select_tab (p, (p->tab + (before ? p->tabs->len - 1 : 1)) %
+                                      p->tabs->len);
+          return TRUE;
+        }
+      break;
+
     case GDK_KEY_Escape:
       if (p->filter == NULL)
         break;
@@ -2189,6 +2565,16 @@ on_view_button_press (GtkWidget *widget, GdkEventButton *event,
   if (event->button == 8 || event->button == 9)
     {
       travel (p, event->button == 9);
+      return TRUE;
+    }
+
+  /* The wheel pressed on a folder: a tab for it, for later. */
+  if (event->button == GDK_BUTTON_MIDDLE)
+    {
+      const McEntry *entry = on_row ? entry_at (p, &iter) : NULL;
+
+      if (entry != NULL && entry->is_dir)
+        mc_panel_add_tab (p, entry->uri, TRUE);
       return TRUE;
     }
 
@@ -2557,6 +2943,12 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->folder_sizes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
                                            g_free);
   p->back = g_ptr_array_new_with_free_func (history_step_free);
+  p->tabs = g_ptr_array_new_with_free_func (tab_free);
+  g_ptr_array_add (p->tabs, tab_new (NULL));
+  p->tab_strip = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (p->tab_strip),
+                               "mc-tabs");
+  gtk_widget_set_no_show_all (p->tab_strip, TRUE);
   p->forward = g_ptr_array_new_with_free_func (history_step_free);
   p->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
 
@@ -2698,6 +3090,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   p->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
                                "mc-panel");
+  gtk_box_pack_start (GTK_BOX (p->box), p->tab_strip, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->disk_box, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), mc_path_bar_get_widget (p->path_bar), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
@@ -2766,6 +3159,7 @@ mc_panel_free (McPanel *p)
   g_object_unref (p->sizes_cancellable);
   g_hash_table_unref (p->folder_sizes);
   g_ptr_array_unref (p->back);
+  g_ptr_array_unref (p->tabs);
   g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);
   g_signal_handlers_disconnect_by_data (p->filter_entry, p);

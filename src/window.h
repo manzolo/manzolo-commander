@@ -57,7 +57,7 @@ gpointer mc_window_get_search (GtkWidget *window);
  * the real ones. */
 typedef struct {
   gboolean (*open_with) (GAppInfo *app, const gchar *uri, GError **error);
-  gboolean (*spawn)     (gchar **argv, GError **error);
+  gboolean (*spawn)     (gchar **argv, const gchar *cwd, GError **error);
 } McLaunchHooks;
 void mc_window_set_launch_hooks (const McLaunchHooks *hooks);
 
