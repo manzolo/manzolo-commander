@@ -2,6 +2,7 @@
 #include <gio/gio.h>
 
 #include "bookmarks.h"
+#include "i18n.h"
 
 #define GROUP_PREFIX "bookmark "
 
@@ -83,7 +84,7 @@ mc_bookmarks_defaults (void)
 
     if (schemes != NULL && g_strv_contains (schemes, "trash"))
       g_ptr_array_add (bookmarks,
-                       mc_bookmark_new ("Wastebasket", "trash:///", "user-trash"));
+                       mc_bookmark_new (_("Wastebasket"), "trash:///", "user-trash"));
   }
   return bookmarks;
 }

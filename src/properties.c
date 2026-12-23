@@ -2,6 +2,7 @@
 #include "properties.h"
 
 #include "checksums.h"
+#include "i18n.h"
 
 static void
 row_free (gpointer data)
@@ -33,7 +34,7 @@ format_time (guint64 seconds)
   gchar     *text;
 
   if (when == NULL)
-    return g_strdup ("Not known");
+    return g_strdup (_("Not known"));
   text = g_date_time_format (when, "%Y-%m-%d %H:%M:%S");
   g_date_time_unref (when);
   return text;
@@ -48,7 +49,7 @@ add_time (GPtrArray *rows, GFileInfo *info, const gchar *key,
              format_time (g_file_info_get_attribute_uint64 (info,
                                                             attribute)));
   else
-    add_row (rows, key, label, g_strdup ("Not recorded by the file system"));
+    add_row (rows, key, label, g_strdup (_("Not recorded by the file system")));
 }
 
 /* "rw-r--r-- (644)": the letters, then the number chmod takes. */
@@ -86,13 +87,13 @@ kind_of (const McEntry *entry)
   gchar *type, *description, *text;
 
   if (entry->is_dir && !entry->is_symlink)
-    return g_strdup ("Folder");
+    return g_strdup (_("Folder"));
   type = mc_entry_get_content_type (entry);
   description = g_content_type_get_description (type);
   text = entry->is_symlink
-             ? g_strdup_printf ("Link to a %s", entry->is_dir
-                                                    ? "folder"
-                                                    : "file")
+             ? g_strdup_printf (_("Link to a %s"), entry->is_dir
+                                                    ? _("folder")
+                                                    : _("file"))
              : g_strdup_printf ("%s (%s)", description, type);
   g_free (description);
   g_free (type);
@@ -105,45 +106,45 @@ mc_properties_rows (const McEntry *entry, GFileInfo *info)
   GPtrArray *rows = g_ptr_array_new_with_free_func (row_free);
   gchar     *name = g_filename_display_name (entry->name);
 
-  add_row (rows, "name", "Name", name);
-  add_row (rows, "kind", "Kind", kind_of (entry));
-  add_row (rows, "location", "Location", location_of (entry));
+  add_row (rows, "name", _("Name"), name);
+  add_row (rows, "kind", _("Kind"), kind_of (entry));
+  add_row (rows, "location", _("Location"), location_of (entry));
   if (entry->is_symlink && info != NULL &&
       g_file_info_get_symlink_target (info) != NULL)
-    add_row (rows, "target", "Points to",
+    add_row (rows, "target", _("Points to"),
              g_strdup (g_file_info_get_symlink_target (info)));
 
   if (entry->is_dir && !entry->is_symlink)
-    add_row (rows, "size", "Size", g_strdup ("Counting…"));
+    add_row (rows, "size", _("Size"), g_strdup (_("Counting…")));
   else
-    add_row (rows, "size", "Size",
+    add_row (rows, "size", _("Size"),
              g_format_size_full (entry->size, G_FORMAT_SIZE_LONG_FORMAT));
 
   if (info != NULL)
     {
-      add_time (rows, info, "modified", "Modified", "time::modified");
-      add_time (rows, info, "accessed", "Accessed", "time::access");
-      add_time (rows, info, "created", "Created", "time::created");
-      add_time (rows, info, "changed", "Details changed", "time::changed");
+      add_time (rows, info, "modified", _("Modified"), "time::modified");
+      add_time (rows, info, "accessed", _("Accessed"), "time::access");
+      add_time (rows, info, "created", _("Created"), "time::created");
+      add_time (rows, info, "changed", _("Details changed"), "time::changed");
     }
   else
-    add_row (rows, "modified", "Modified",
+    add_row (rows, "modified", _("Modified"),
              entry->mtime != 0 ? format_time (entry->mtime)
-                               : g_strdup ("Not known"));
+                               : g_strdup (_("Not known")));
 
   if (info != NULL && g_file_info_has_attribute (info, "unix::mode"))
-    add_row (rows, "permissions", "Permissions",
+    add_row (rows, "permissions", _("Permissions"),
              format_mode (g_file_info_get_attribute_uint32 (info,
                                                             "unix::mode")));
   else if (entry->mode != 0)
-    add_row (rows, "permissions", "Permissions", format_mode (entry->mode));
+    add_row (rows, "permissions", _("Permissions"), format_mode (entry->mode));
 
   if (info != NULL && g_file_info_has_attribute (info, "owner::user"))
-    add_row (rows, "owner", "Owner",
+    add_row (rows, "owner", _("Owner"),
              g_strdup (g_file_info_get_attribute_string (info,
                                                          "owner::user")));
   if (info != NULL && g_file_info_has_attribute (info, "owner::group"))
-    add_row (rows, "group", "Group",
+    add_row (rows, "group", _("Group"),
              g_strdup (g_file_info_get_attribute_string (info,
                                                          "owner::group")));
   return rows;
@@ -243,13 +244,13 @@ show_verdict (Sums *sums)
   if (*trimmed == '\0')
     text = g_strdup ("");
   else if (sums->sums == NULL)
-    text = g_strdup ("Calculate the checksums to compare.");
+    text = g_strdup (_("Calculate the checksums to compare."));
   else if ((found = mc_checksum_match (trimmed, sums->sums)) >= 0)
-    text = g_strdup_printf ("\u2714 Same file: the %s matches.",
+    text = g_strdup_printf (_("✔ Same file: the %s matches."),
                             mc_checksum_names[found]);
   else
-    text = g_strdup ("\u2716 Matches none of the four: not the same "
-                     "file, or a checksum of another kind.");
+    text = g_strdup (_("✖ Matches none of the four: not the same "
+                       "file, or a checksum of another kind."));
   gtk_label_set_text (GTK_LABEL (sums->verdict), text);
   g_free (text);
   g_free (trimmed);
@@ -340,7 +341,7 @@ on_copy (GtkButton *button, gpointer user_data)
   gtk_clipboard_set_text (
       gtk_widget_get_clipboard (GTK_WIDGET (button), GDK_SELECTION_CLIPBOARD),
       sums->sums[i], -1);
-  said = g_strdup_printf ("%s copied.", mc_checksum_names[i]);
+  said = g_strdup_printf (_("%s copied."), mc_checksum_names[i]);
   gtk_label_set_text (GTK_LABEL (sums->status), said);
   gtk_widget_show (sums->status);
   g_free (said);
@@ -392,7 +393,7 @@ checksums_part (GtkWidget *dialog, const McEntry *entry)
 
   g_object_set (box, "margin", 18, "margin-top", 0, NULL);
   sums->calculate = gtk_button_new_with_mnemonic (
-      "C_alculate MD5, SHA-1, SHA-256, SHA-512");
+      _("C_alculate MD5, SHA-1, SHA-256, SHA-512"));
   gtk_widget_set_name (sums->calculate, "checksums-calculate");
   g_signal_connect (sums->calculate, "clicked", G_CALLBACK (on_calculate),
                     sums);
@@ -414,7 +415,7 @@ checksums_part (GtkWidget *dialog, const McEntry *entry)
                                                        GTK_ICON_SIZE_BUTTON);
       gchar     *id = g_ascii_strdown (mc_checksum_names[i], -1);
       gchar     *widget_name = g_strdup_printf ("checksum-%s", id);
-      gchar     *tip = g_strdup_printf ("Copy the %s", mc_checksum_names[i]);
+      gchar     *tip = g_strdup_printf (_("Copy the %s"), mc_checksum_names[i]);
 
       gtk_widget_set_halign (name, GTK_ALIGN_END);
       gtk_widget_set_valign (name, GTK_ALIGN_START);
@@ -456,12 +457,12 @@ checksums_part (GtkWidget *dialog, const McEntry *entry)
   gtk_widget_set_no_show_all (sums->status, TRUE);
   gtk_box_pack_start (GTK_BOX (box), sums->status, FALSE, FALSE, 0);
 
-  gtk_box_pack_start (GTK_BOX (compare_row), dim ("Compare with"), FALSE,
+  gtk_box_pack_start (GTK_BOX (compare_row), dim (_("Compare with")), FALSE,
                       FALSE, 0);
   sums->compare = gtk_entry_new ();
   gtk_widget_set_name (sums->compare, "checksums-compare");
   gtk_entry_set_placeholder_text (GTK_ENTRY (sums->compare),
-                                  "paste the checksum the site gives");
+                                  _("paste the checksum the site gives"));
   gtk_widget_set_hexpand (sums->compare, TRUE);
   g_signal_connect (sums->compare, "changed",
                     G_CALLBACK (on_compare_changed), sums);
@@ -500,14 +501,14 @@ mc_properties_show (GtkWindow *parent, const McEntry *entry,
   GFileInfo *info = query (entry);
   GPtrArray *rows = mc_properties_rows (entry, info);
   gchar     *name = g_filename_display_name (entry->name);
-  gchar     *title = g_strdup_printf ("Properties of “%s”", name);
+  gchar     *title = g_strdup_printf (_("Properties of “%s”"), name);
   GtkWidget *dialog, *grid, *icon, *size_label = NULL;
   GIcon     *gicon = mc_entry_get_icon (entry);
   guint      i;
 
   dialog = gtk_dialog_new_with_buttons (title, parent,
                                         GTK_DIALOG_DESTROY_WITH_PARENT,
-                                        "_Close", GTK_RESPONSE_CLOSE, NULL);
+                                        _("_Close"), GTK_RESPONSE_CLOSE, NULL);
   gtk_window_set_position (GTK_WINDOW (dialog), GTK_WIN_POS_CENTER_ON_PARENT);
   g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy),
                     NULL);
@@ -563,9 +564,9 @@ mc_properties_show (GtkWindow *parent, const McEntry *entry,
       gtk_widget_set_name (pages, "properties-pages");
       g_object_set (sums, "margin-top", 18, NULL);
       gtk_notebook_append_page (GTK_NOTEBOOK (pages), grid,
-                                gtk_label_new_with_mnemonic ("_General"));
+                                gtk_label_new_with_mnemonic (_("_General")));
       gtk_notebook_append_page (GTK_NOTEBOOK (pages), sums,
-                                gtk_label_new_with_mnemonic ("C_hecksums"));
+                                gtk_label_new_with_mnemonic (_("C_hecksums")));
       g_object_set (pages, "margin", 8, NULL);
       gtk_container_add (
           GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),

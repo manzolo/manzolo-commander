@@ -1,5 +1,6 @@
 /* untrash.c - puts back what this program moved to the wastebasket. */
 #include "untrash.h"
+#include "i18n.h"
 
 #include <glib/gstdio.h>
 #include <errno.h>
@@ -412,13 +413,13 @@ mc_op_untrash (McTrashIndex *index, const gchar *uri, GError **error)
 
   if (found == NULL)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                 "“%s” is not in the wastebasket any more", shown);
+                 _("“%s” is not in the wastebasket any more"), shown);
   else if (g_mkdir_with_parents (folder, 0777) != 0)
     {
       int code = errno;
 
       g_set_error (error, G_IO_ERROR, g_io_error_from_errno (code),
-                   "The folder of “%s” cannot be made again: %s", shown,
+                   _("The folder of “%s” cannot be made again: %s"), shown,
                    g_strerror (code));
     }
   else
@@ -439,7 +440,7 @@ mc_op_untrash (McTrashIndex *index, const gchar *uri, GError **error)
         }
       else if (g_error_matches (problem, G_IO_ERROR, G_IO_ERROR_EXISTS))
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                     "“%s” is there again: rename or move it first", shown);
+                     _("“%s” is there again: rename or move it first"), shown);
       else
         {
           g_propagate_error (error, problem);

@@ -13,7 +13,7 @@ example_plugin = shared_module('example', 'example/example.c',
 poppler = dependency('poppler-glib', required: false)
 if poppler.found()
   pdf_preview_plugin = shared_module('pdf-preview',
-    'pdf-preview/pdf-preview.c',
+    'pdf-preview/pdf-preview.c', 'plugin-i18n.c',
     include_directories: public_inc,
     dependencies: [gtk, poppler],
     name_prefix: '',
@@ -29,7 +29,7 @@ libarchive = dependency('libarchive', required: false)
 have_compress = libarchive.found() and not on_windows
 if have_compress
   compress_core = static_library('compress-core',
-    'compress/compress-core.c',
+    'compress/compress-core.c', 'plugin-i18n.c',
     dependencies: [gtk, libarchive],
     pic: true,
   )
@@ -59,7 +59,7 @@ if not on_windows
 # Videos, covers, fonts, e-books: the system's thumbnailers. Nothing to
 # build against: GIO runs them.
 thumbnailers_core = static_library('thumbnailers',
-  'thumbnail-preview/thumbnailers.c',
+  'thumbnail-preview/thumbnailers.c', 'plugin-i18n.c',
   dependencies: gtk,
   pic: true,
 )
@@ -85,7 +85,7 @@ endif
 # What an archive holds, where libarchive is there.
 if libarchive.found()
   archive_list_core = static_library('archive-list',
-    'archive-preview/archive-list.c',
+    'archive-preview/archive-list.c', 'plugin-i18n.c',
     dependencies: [gtk, libarchive],
     pic: true,
   )
@@ -110,7 +110,7 @@ endif
 # Archives as folders, to be changed too, where libarchive is there.
 if libarchive.found()
   archive_store_core = static_library('archive-store',
-    'archives/archive-store.c',
+    'archives/archive-store.c', 'plugin-i18n.c',
     dependencies: [gtk, libarchive],
     pic: true,
   )
@@ -145,7 +145,7 @@ endif
 gstreamer = dependency(on_windows ? '' : 'gstreamer-1.0', required: false)
 if gstreamer.found()
   media_player_core = static_library('media-player',
-    'media-preview/media-player.c',
+    'media-preview/media-player.c', 'plugin-i18n.c',
     dependencies: [gtk, gstreamer],
     pic: true,
   )
@@ -172,7 +172,7 @@ endif
 if not on_windows
 # Saved SSH folders, with sshfs where the GIO SFTP backend is missing.
 ssh_places_core = static_library('ssh-places-core',
-  'ssh-places/ssh-places-core.c',
+  'ssh-places/ssh-places-core.c', 'plugin-i18n.c',
   dependencies: gtk,
   pic: true,
 )
@@ -205,7 +205,7 @@ unix_plugins += ssh_places_plugin
 
 # The state of the files in a git repository: it runs git, where there is one.
 git_status_core = static_library('git-status-core',
-  'git-status/git-status-core.c',
+  'git-status/git-status-core.c', 'plugin-i18n.c',
   include_directories: public_inc,
   dependencies: gtk,
   pic: true,

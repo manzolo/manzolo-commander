@@ -248,6 +248,10 @@ typedef struct {
   void (*register_decorator) (const McDecorator *decorator);
   /* `vfs` is one that was registered. */
   void (*register_vfs_batch) (const McVfs *vfs, const McVfsBatch *batch);
+  /* A text in the language of the interface, if the program knows it; or
+   * itself. Not to be freed. From any thread. The labels of the actions and
+   * the description of the plugin go through it by themselves. */
+  const gchar *(*translate) (const gchar *text) G_GNUC_FORMAT (1);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

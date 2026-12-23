@@ -14,6 +14,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../plugin-i18n.h"
+
 #define CHUNK (256 * 1024)
 
 const gchar *
@@ -37,7 +39,7 @@ base_name (const gchar *dir, const gchar *const *names)
       if (g_strcmp0 (folder, "/") == 0 || g_strcmp0 (folder, ".") == 0)
         {
           g_free (folder);
-          return g_strdup ("Archive");
+          return g_strdup (_("Archive"));
         }
       return folder;
     }
@@ -115,7 +117,7 @@ static gboolean
 changed (GError **error, const gchar *what)
 {
   g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-               "%s changed while it was being compressed: try again", what);
+               _("%s changed while it was being compressed: try again"), what);
   return FALSE;
 }
 
@@ -124,7 +126,7 @@ archive_failed (struct archive *a, const gchar *what, GError **error)
 {
   g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s: %s", what,
                archive_error_string (a) != NULL ? archive_error_string (a)
-                                                : "unknown error");
+                                                : _("unknown error"));
   return FALSE;
 }
 
@@ -388,13 +390,13 @@ compress_run (const gchar *archive_path, CompressFormat format,
     if (!valid_name (names[i]))
       {
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                     "Not a name inside the folder: %s", names[i]);
+                     _("Not a name inside the folder: %s"), names[i]);
         ok = FALSE;
       }
   if (ok && !valid_name (name))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
-                   "Not a file name: %s", archive_path);
+                   _("Not a file name: %s"), archive_path);
       ok = FALSE;
     }
   if (ok && (folder = open (folder_path, O_RDONLY | O_DIRECTORY |

@@ -1,5 +1,6 @@
 /* sheet.c - a question asked inside the window. See sheet.h. */
 #include "sheet.h"
+#include "i18n.h"
 
 #include <string.h>
 
@@ -181,7 +182,7 @@ static void
 style_answer (GtkWidget *button, gboolean is_default)
 {
   static const gchar *const destructive[] = {
-    "Delete", "Overwrite", "Replace", "Empty", NULL
+    N_ ("Delete"), N_ ("Overwrite"), N_ ("Empty"), NULL
   };
   GtkStyleContext *style = gtk_widget_get_style_context (button);
   const gchar     *text = g_object_get_data (G_OBJECT (button), "text");
@@ -189,12 +190,12 @@ style_answer (GtkWidget *button, gboolean is_default)
 
   gtk_style_context_remove_class (style, GTK_STYLE_CLASS_SUGGESTED_ACTION);
   for (i = 0; destructive[i] != NULL; i++)
-    if (g_str_has_prefix (text, destructive[i]))
+    if (g_str_has_prefix (text, _(destructive[i])))
       {
         gtk_style_context_add_class (style, GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
         return;
       }
-  if (is_default && !g_str_equal (text, "Cancel"))
+  if (is_default && !g_str_equal (text, _("Cancel")))
     gtk_style_context_add_class (style, GTK_STYLE_CLASS_SUGGESTED_ACTION);
 }
 
@@ -229,11 +230,11 @@ mc_sheet_add_answer (McSheet *s, const gchar *text, gint response)
       style_answer (s->by_default, FALSE);
       show_key (s->by_default,
                 mc_sheet_get_answer (s, GTK_RESPONSE_CANCEL) == s->by_default
-                    ? "Esc" : "");
+                    ? _("Esc") : "");
     }
   s->by_default = button;
   style_answer (button, TRUE);
-  show_key (button, "Enter");
+  show_key (button, _("Enter"));
   gtk_box_pack_start (GTK_BOX (s->answers), button, FALSE, FALSE, 0);
 }
 

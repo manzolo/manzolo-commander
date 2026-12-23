@@ -5,6 +5,7 @@
 
 #include "localcopy.h"
 #include "plugin.h"
+#include "i18n.h"
 #include "preview.h"
 #include "vfs.h"
 
@@ -69,7 +70,7 @@ image_create (const McEntry *entry, const gchar *content_type, gint width,
   if (gdk_pixbuf_get_file_info (path, &w, &h) == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                   "Not an image this program can read");
+                   _("Not an image this program can read"));
       g_free (path);
       return NULL;
     }
@@ -195,7 +196,7 @@ text_create (const McEntry *entry, const gchar *content_type, gint width,
   if (memchr (data, '\0', n) != NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                   "Binary content");
+                   _("Binary content"));
       g_free (data);
       return NULL;
     }
@@ -526,8 +527,8 @@ show_entry (McPreview *p, const McEntry *entry)
   if (entry == NULL)
     {
       /* On "..": what the pane is for, quietly. */
-      GtkWidget *hint = gtk_label_new ("Move the cursor onto a file to "
-                                       "preview it");
+      GtkWidget *hint = gtk_label_new (_("Move the cursor onto a file to "
+                                       "preview it"));
 
       gtk_style_context_add_class (gtk_widget_get_style_context (hint),
                                    "dim-label");

@@ -7,6 +7,7 @@
  */
 #include "dirsize.h"
 #include "namematch.h"
+#include "i18n.h"
 #include "panel.h"
 #include "plugin.h"
 #include "pathbar.h"
@@ -397,12 +398,12 @@ update_status (McPanel *p)
   chosen = g_format_size (marked_size);
   text = g_strdup_printf ("%s / %s in %u / %u %s, %u / %u %s",
                           chosen, all, marked_files, files,
-                          files == 1 ? "file" : "files",
+                          files == 1 ? _("file") : _("files"),
                           marked_folders, folders,
-                          folders == 1 ? "folder" : "folders");
+                          folders == 1 ? _("folder") : _("folders"));
   if (p->filter != NULL)
     {
-      gchar *with_filter = g_strdup_printf ("%s — only “%s”", text,
+      gchar *with_filter = g_strdup_printf (_("%s — only “%s”"), text,
                                             p->filter_text);
 
       g_free (text);
@@ -803,7 +804,7 @@ on_disk_info (GObject *source, GAsyncResult *result, gpointer user_data)
     {
       gchar  *room = g_format_size (free_bytes);
       gchar  *whole = g_format_size (size);
-      gchar  *text = g_strdup_printf ("%s free of %s", room, whole);
+      gchar  *text = g_strdup_printf (_("%s free of %s"), room, whole);
       gdouble used = (gdouble) (size - free_bytes) / (gdouble) size;
 
       gtk_label_set_text (GTK_LABEL (p->disk_label), text);
@@ -1118,8 +1119,8 @@ static void
 note_not_opened (McPanel *p, const gchar *uri, const gchar *why)
 {
   gchar *shown = mc_vfs_for_uri (uri)->display_name (uri);
-  gchar *text = g_strdup_printf ("Could not open %s (%s): the panel shows %s "
-                                 "instead", shown, why,
+  gchar *text = g_strdup_printf (_("Could not open %s (%s): the panel shows %s "
+                                 "instead"), shown, why,
                                  p->uri != NULL ? p->uri : "nothing");
 
   if (p->callbacks.note != NULL)
@@ -1132,8 +1133,8 @@ static void
 wait_failed (Wait *w, const GError *error)
 {
   gchar *why = w->timed_out
-      ? g_strdup_printf ("No answer in %u seconds", (answer_timeout_ms () + 999) / 1000)
-      : g_strdup (error != NULL ? error->message : "cannot reach the location");
+      ? g_strdup_printf (_("No answer in %u seconds"), (answer_timeout_ms () + 999) / 1000)
+      : g_strdup (error != NULL ? error->message : _("cannot reach the location"));
 
   set_error (w->panel, why);
   forget_coming (w->panel);
@@ -1196,7 +1197,7 @@ mount_later (Wait *w)
   g_signal_connect (w->operation, "ask-password", G_CALLBACK (on_asking), w);
   g_signal_connect (w->operation, "ask-question", G_CALLBACK (on_asking), w);
   g_signal_connect (w->operation, "reply", G_CALLBACK (on_answered), w);
-  set_error (w->panel, "Connecting…");
+  set_error (w->panel, _("Connecting…"));
   g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, w->operation,
                                  w->cancel, on_mounted, w);
   g_object_unref (file);
@@ -1254,11 +1255,11 @@ open_later (Wait *w)
   if (mc_vfs_get_batch (mc_vfs_for_uri (w->uri)) != NULL)
     {
       /* An archive of this disk: a large one takes the time it takes. */
-      set_error (w->panel, "Reading…");
+      set_error (w->panel, _("Reading…"));
       wait_clock_stop (w);
     }
   else
-    set_error (w->panel, "Connecting…");
+    set_error (w->panel, _("Connecting…"));
   g_task_set_task_data (task, w, wait_free);
   /* Cancelled (the clock ran out, the panel went), the answer is given at
    * once: the thread may stay stuck in a mount that never answers. */
@@ -1389,7 +1390,7 @@ tab_widget (McPanel *p, guint n)
   GtkWidget   *label = gtk_label_new (name);
   GtkWidget   *press = gtk_event_box_new ();
   GtkWidget   *close = strip_button ("window-close-symbolic",
-                                     "Close this tab (Ctrl+W)");
+                                     _("Close this tab (Ctrl+W)"));
 
   gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
   gtk_label_set_max_width_chars (GTK_LABEL (label), 24);
@@ -1432,7 +1433,7 @@ update_tabs (McPanel *p)
   for (i = 0; i < p->tabs->len; i++)
     gtk_box_pack_start (GTK_BOX (p->tab_strip), tab_widget (p, i), FALSE, TRUE,
                         0);
-  more = strip_button ("list-add-symbolic", "Another tab (Ctrl+T)");
+  more = strip_button ("list-add-symbolic", _("Another tab (Ctrl+T)"));
   g_signal_connect (more, "clicked", G_CALLBACK (on_tab_new), p);
   gtk_box_pack_start (GTK_BOX (p->tab_strip), more, FALSE, FALSE, 0);
   gtk_container_foreach (GTK_CONTAINER (p->tab_strip),
@@ -3045,10 +3046,10 @@ mc_panel_columns_menu (void)
 {
   GMenu *menu = g_menu_new ();
 
-  g_menu_append (menu, "_Ext", "app.column-ext");
-  g_menu_append (menu, "_Size", "app.column-size");
-  g_menu_append (menu, "_Modified", "app.column-modified");
-  g_menu_append (menu, "_Permissions", "app.column-permissions");
+  g_menu_append (menu, _("_Ext"), "app.column-ext");
+  g_menu_append (menu, _("_Size"), "app.column-size");
+  g_menu_append (menu, _("_Modified"), "app.column-modified");
+  g_menu_append (menu, _("_Permissions"), "app.column-permissions");
   return G_MENU_MODEL (menu);
 }
 
@@ -3164,7 +3165,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
 
   /* Name: an icon and the text, in one column that takes the spare room. */
   column = gtk_tree_view_column_new ();
-  gtk_tree_view_column_set_title (column, "Name");
+  gtk_tree_view_column_set_title (column, _("Name"));
   renderer = gtk_cell_renderer_pixbuf_new ();
   g_object_set (renderer, "xpad", 6, NULL);
   gtk_tree_view_column_set_spacing (column, 2);
@@ -3205,7 +3206,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   renderer = gtk_cell_renderer_text_new ();
   g_object_set (renderer, "xpad", 6, "ypad", 1, "scale", 0.92, NULL);
   p->ext_column = gtk_tree_view_column_new_with_attributes (
-      "Ext", renderer, "text", COL_EXT, "weight", COL_WEIGHT, NULL);
+      _("Ext"), renderer, "text", COL_EXT, "weight", COL_WEIGHT, NULL);
   gtk_tree_view_column_set_cell_data_func (p->ext_column, renderer,
                                            paint_cell, p, NULL);
   gtk_tree_view_column_set_resizable (p->ext_column, TRUE);
@@ -3213,9 +3214,9 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_tree_view_append_column (GTK_TREE_VIEW (p->view), p->ext_column);
   make_sortable (p, p->ext_column, MC_SORT_EXT);
 
-  p->columns[0] = add_text_column (p, "Size", COL_SIZE, 1.0);
-  p->columns[1] = add_text_column (p, "Modified", COL_DATE, 0.0);
-  p->columns[2] = add_text_column (p, "Permissions", COL_MODE, 0.0);
+  p->columns[0] = add_text_column (p, _("Size"), COL_SIZE, 1.0);
+  p->columns[1] = add_text_column (p, _("Modified"), COL_DATE, 0.0);
+  p->columns[2] = add_text_column (p, _("Permissions"), COL_MODE, 0.0);
   make_sortable (p, p->columns[0], MC_SORT_SIZE);
   make_sortable (p, p->columns[1], MC_SORT_DATE);
   /* A right click on any header: which columns to show. */
@@ -3255,10 +3256,10 @@ mc_panel_new (const McPanelCallbacks *callbacks)
                                        GTK_ENTRY_ICON_PRIMARY,
                                        "edit-find-symbolic");
     gtk_entry_set_placeholder_text (GTK_ENTRY (p->filter_entry),
-                                    "Show only: report, or *.pdf;*.odt");
+                                    _("Show only: report, or *.pdf;*.odt"));
     gtk_button_set_relief (GTK_BUTTON (close), GTK_RELIEF_NONE);
     gtk_widget_set_can_focus (close, FALSE);
-    gtk_widget_set_tooltip_text (close, "Show every file again (Esc)");
+    gtk_widget_set_tooltip_text (close, _("Show every file again (Esc)"));
     gtk_box_pack_start (GTK_BOX (p->filter_bar), p->filter_entry, TRUE, TRUE, 0);
     gtk_box_pack_start (GTK_BOX (p->filter_bar), close, FALSE, FALSE, 0);
     gtk_widget_show_all (p->filter_bar);

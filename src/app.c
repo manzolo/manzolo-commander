@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "i18n.h"
 #include "plugin.h"
 #include "localcopy.h"
 #include "preview.h"
@@ -499,16 +500,16 @@ on_plugins (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       const McPlugin *plugin = g_ptr_array_index (plugins, i);
 
       g_string_append_printf (text, "%s %s — %s\n%s\n\n", plugin->name,
-                              plugin->version, plugin->description,
+                              plugin->version, _(plugin->description),
                               plugin->path);
     }
   if (plugins->len == 0)
-    g_string_append (text, "No plugins loaded.");
+    g_string_append (text, _("No plugins loaded."));
 
   dialog = gtk_message_dialog_new (
       GTK_WINDOW (main_window (user_data)),
       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO,
-      GTK_BUTTONS_CLOSE, "Loaded Plugins");
+      GTK_BUTTONS_CLOSE, _("Loaded Plugins"));
   gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
                                             "%s", text->str);
   gtk_dialog_run (GTK_DIALOG (dialog));
@@ -523,18 +524,60 @@ on_about (GSimpleAction *action, GVariant *parameter, gpointer user_data)
                          "program-name", "Manzolo Commander",
                          "version", APP_VERSION,
                          "comments",
-                         "A light two-panel file manager, "
-                         "extensible with plugins",
+                         _("A light two-panel file manager, "
+                         "extensible with plugins"),
                          "copyright", "© 2026 Andrea Manzi",
                          "license-type", GTK_LICENSE_MIT_X11,
                          "logo-icon-name", APP_ID,
                          NULL);
 }
 
+static void setup_menubar (GtkApplication *app);
+
+/* The menu and the window made again, in the language asked for. */
+static gboolean
+change_language (gpointer user_data)
+{
+  GtkApplication *app = user_data;
+  GAction        *action = g_action_map_lookup_action (G_ACTION_MAP (app),
+                                                       "language");
+  const gchar    *language = g_object_get_data (G_OBJECT (action), "wanted");
+  GtkWidget      *window = main_window (app);
+
+  if (g_str_equal (language, mc_language_get ()) ||
+      (window != NULL && !mc_window_can_replace (window)))
+    return G_SOURCE_REMOVE;
+  mc_language_set (language);
+  setup_menubar (app);
+  if (window != NULL)
+    mc_window_replace (window);
+  g_free (settings_get ()->language);
+  settings_get ()->language = g_strdup (language);
+  g_simple_action_set_state (G_SIMPLE_ACTION (action),
+                             g_variant_new_string (language));
+  return G_SOURCE_REMOVE;
+}
+
+/* A moment later: the menu it was chosen from goes with the window. */
+static void
+on_language_changed (GSimpleAction *action, GVariant *state,
+                     gpointer user_data)
+{
+  const gchar *language = g_variant_get_string (state, NULL);
+
+  if (!mc_language_exists (language))
+    return;
+  g_object_set_data_full (G_OBJECT (action), "wanted", g_strdup (language),
+                          g_free);
+  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, change_language,
+                   g_object_ref (user_data), g_object_unref);
+}
+
 static const GActionEntry app_actions[] = {
   { "quit", on_quit },
   { "plugins", on_plugins },
   { "about", on_about },
+  { "language", NULL, "s", "'en'", on_language_changed },
   { "show-hidden", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
   { "preview", NULL, NULL, "false", on_toggle_changed },
@@ -556,7 +599,19 @@ typedef struct {
   const gchar *label;     /* NULL starts a new section (a separator) */
   const gchar *action;
   const gchar *accel;     /* a key the panels take themselves, only shown */
+  GMenuModel *(*submenu) (void);
 } MenuItem;
+
+/* Each in its own words, whatever the one of now. */
+static GMenuModel *
+languages_menu (void)
+{
+  GMenu *menu = g_menu_new ();
+
+  g_menu_append (menu, "English", "app.language::en");
+  g_menu_append (menu, "Italiano", "app.language::it");
+  return G_MENU_MODEL (menu);
+}
 
 static void
 append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
@@ -568,18 +623,18 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
 
   for (i = 0; i < n_items; i++)
     {
-      if (items[i].label != NULL && items[i].action == NULL)
+      if (items[i].submenu != NULL)
         {
-          /* the one submenu: the columns, as the panels' headers have it */
-          GMenuModel *columns = mc_panel_columns_menu ();
+          GMenuModel *submenu = items[i].submenu ();
 
-          g_menu_append_submenu (section, items[i].label, columns);
-          g_object_unref (columns);
+          g_menu_append_submenu (section, _(items[i].label), submenu);
+          g_object_unref (submenu);
           continue;
         }
       if (items[i].label != NULL)
         {
-          GMenuItem *item = g_menu_item_new (items[i].label, items[i].action);
+          GMenuItem *item = g_menu_item_new (_(items[i].label),
+                                             items[i].action);
 
           if (items[i].accel != NULL)
             g_menu_item_set_attribute (item, "accel", "s", items[i].accel);
@@ -602,7 +657,7 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
       for (i = 0; i < actions->len; i++)
         {
           const McAction *action = actions->pdata[i];
-          GMenuItem *item = g_menu_item_new (action->label, NULL);
+          GMenuItem *item = g_menu_item_new (_(action->label), NULL);
 
           g_menu_item_set_action_and_target (item, "win.plugin-action", "s",
                                              action->id);
@@ -612,7 +667,7 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
       g_menu_append_section (menu, NULL, G_MENU_MODEL (extra));
       g_object_unref (extra);
     }
-  g_menu_append_submenu (bar, label, G_MENU_MODEL (menu));
+  g_menu_append_submenu (bar, _(label), G_MENU_MODEL (menu));
   g_object_unref (menu);
 }
 
@@ -620,84 +675,86 @@ static void
 setup_menubar (GtkApplication *app)
 {
   static const MenuItem file_items[] = {
-    { "_Open", "win.view" },
-    { "_Edit", "win.edit" },
+    { N_ ("_Open"), "win.view" },
+    { N_ ("_Edit"), "win.edit" },
     { NULL },
-    { "_Copy…", "win.copy" },
-    { "_Move…", "win.move" },
-    { "_Rename…", "win.rename" },
-    { "Move to _Wastebasket", "win.delete" },
-    { "Delete for _Good…", "win.delete-for-good" },
-    { "Res_tore from Wastebasket", "win.restore" },
-    { "Empt_y Wastebasket…", "win.empty-trash" },
-    { "_Undo Delete or Rename", "win.undo-delete", "<Primary>z" },
+    { N_ ("_Copy…"), "win.copy" },
+    { N_ ("_Move…"), "win.move" },
+    { N_ ("_Rename…"), "win.rename" },
+    { N_ ("Move to _Wastebasket"), "win.delete" },
+    { N_ ("Delete for _Good…"), "win.delete-for-good" },
+    { N_ ("Res_tore from Wastebasket"), "win.restore" },
+    { N_ ("Empt_y Wastebasket…"), "win.empty-trash" },
+    { N_ ("_Undo Delete or Rename"), "win.undo-delete", "<Primary>z" },
     { NULL },
-    { "New _Folder…", "win.make-directory" },
-    { "New F_ile…", "win.new-file" },
+    { N_ ("New _Folder…"), "win.make-directory" },
+    { N_ ("New F_ile…"), "win.new-file" },
     { NULL },
-    { "Folder _Size", "win.folder-size" },
-    { "P_roperties", "win.properties" },
+    { N_ ("Folder _Size"), "win.folder-size" },
+    { N_ ("P_roperties"), "win.properties" },
     { NULL },
-    { "_Quit", "app.quit" },
+    { N_ ("_Quit"), "app.quit" },
   };
   static const MenuItem go_items[] = {
-    { "_Back", "win.go-back" },
-    { "_Forward", "win.go-forward" },
-    { "_Up", "win.go-up" },
-    { "_Home Folder", "win.go-home" },
-    { "_Location…", "win.focus-path" },
-    { "B_rowse…", "win.browse" },
-    { "Recent Fol_ders…", "win.recent-folders" },
-    { "_Clear Recent Folders", "win.clear-recent-folders" },
-    { "_Wastebasket", "win.go-trash" },
+    { N_ ("_Back"), "win.go-back" },
+    { N_ ("_Forward"), "win.go-forward" },
+    { N_ ("_Up"), "win.go-up" },
+    { N_ ("_Home Folder"), "win.go-home" },
+    { N_ ("_Location…"), "win.focus-path" },
+    { N_ ("B_rowse…"), "win.browse" },
+    { N_ ("Recent Fol_ders…"), "win.recent-folders" },
+    { N_ ("_Clear Recent Folders"), "win.clear-recent-folders" },
+    { N_ ("_Wastebasket"), "win.go-trash" },
     { NULL },
-    { "New _Tab", "win.new-tab" },
-    { "Cl_ose Tab", "win.close-tab" },
+    { N_ ("New _Tab"), "win.new-tab" },
+    { N_ ("Cl_ose Tab"), "win.close-tab" },
     { NULL },
-    { "_Swap Panels", "win.swap" },
+    { N_ ("_Swap Panels"), "win.swap" },
     { NULL },
-    { "_Bookmark This Folder…", "win.add-bookmark" },
-    { "Same Folder in the Other Pa_nel", "win.same-folder" },
+    { N_ ("_Bookmark This Folder…"), "win.add-bookmark" },
+    { N_ ("Same Folder in the Other Pa_nel"), "win.same-folder" },
   };
   static const MenuItem view_items[] = {
-    { "_Hidden Files", "app.show-hidden" },
-    { "_Preview in the Other Panel", "app.preview" },
-    { "Preview _Below the Panels", "app.preview-box" },
-    { "Preview on the _Whole Screen", "win.full-preview" },
+    { N_ ("_Hidden Files"), "app.show-hidden" },
+    { N_ ("_Preview in the Other Panel"), "app.preview" },
+    { N_ ("Preview _Below the Panels"), "app.preview-box" },
+    { N_ ("Preview on the _Whole Screen"), "win.full-preview" },
     { NULL },
-    { "Book_marks Bar", "app.bookmark-bar" },
-    { "Dis_ks Bar", "app.drive-bar" },
-    { "Activity _Log", "app.activity-log" },
-    { "_Columns", NULL },
+    { N_ ("Book_marks Bar"), "app.bookmark-bar" },
+    { N_ ("Dis_ks Bar"), "app.drive-bar" },
+    { N_ ("Activity _Log"), "app.activity-log" },
+    /* as the panels' headers have it */
+    { N_ ("_Columns"), NULL, NULL, mc_panel_columns_menu },
     { NULL },
-    { "_Dark Theme", "app.dark-theme" },
-    { "_Manzolo Icons", "app.manzolo-icons" },
-    { "_Theme Colours", "app.theme-colours" },
+    { N_ ("_Dark Theme"), "app.dark-theme" },
+    { N_ ("_Manzolo Icons"), "app.manzolo-icons" },
+    { N_ ("_Theme Colours"), "app.theme-colours" },
+    { N_ ("_Language"), NULL, NULL, languages_menu },
     { NULL },
-    { "Select _All", "win.select-all" },
-    { "F_ilter…", "win.filter" },
-    { "_Refresh", "win.refresh" },
+    { N_ ("Select _All"), "win.select-all" },
+    { N_ ("F_ilter…"), "win.filter" },
+    { N_ ("_Refresh"), "win.refresh" },
     { NULL },
-    { "F_ull Screen", "win.fullscreen" },
+    { N_ ("F_ull Screen"), "win.fullscreen" },
   };
   static const MenuItem tools_items[] = {
-    { "_Find Files…", "win.find" },
-    { "_Rename Many Files…", "win.multi-rename" },
-    { "_Compare Folders…", "win.compare" },
+    { N_ ("_Find Files…"), "win.find" },
+    { N_ ("_Rename Many Files…"), "win.multi-rename" },
+    { N_ ("_Compare Folders…"), "win.compare" },
     { NULL },
-    { "_Terminal Here", "win.terminal" },
+    { N_ ("_Terminal Here"), "win.terminal" },
   };
   static const MenuItem help_items[] = {
-    { "Loaded _Plugins", "app.plugins" },
-    { "_About", "app.about" },
+    { N_ ("Loaded _Plugins"), "app.plugins" },
+    { N_ ("_About"), "app.about" },
   };
   GMenu *bar = g_menu_new ();
 
-  append_submenu (bar, "_File", file_items, G_N_ELEMENTS (file_items));
-  append_submenu (bar, "_Go", go_items, G_N_ELEMENTS (go_items));
-  append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
-  append_submenu (bar, "_Tools", tools_items, G_N_ELEMENTS (tools_items));
-  append_submenu (bar, "_Help", help_items, G_N_ELEMENTS (help_items));
+  append_submenu (bar, _("_File"), file_items, G_N_ELEMENTS (file_items));
+  append_submenu (bar, _("_Go"), go_items, G_N_ELEMENTS (go_items));
+  append_submenu (bar, _("_View"), view_items, G_N_ELEMENTS (view_items));
+  append_submenu (bar, _("_Tools"), tools_items, G_N_ELEMENTS (tools_items));
+  append_submenu (bar, _("_Help"), help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
   g_object_unref (bar);
@@ -786,6 +843,7 @@ on_startup (GApplication *app, gpointer user_data)
 
   settings_load_from (settings_get (), path);
   g_free (path);
+  mc_language_set (settings_get ()->language);
 
   the_app = GTK_APPLICATION (app);
   mc_vfs_init ();
@@ -805,6 +863,11 @@ on_startup (GApplication *app, gpointer user_data)
           G_SIMPLE_ACTION (action),
           g_variant_new_boolean (*toggle_setting (toggles[i])));
     }
+
+  g_simple_action_set_state (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app),
+                                                   "language")),
+      g_variant_new_string (mc_language_get ()));
 
   gtk_css_provider_load_from_data (css, STYLE, -1, NULL);
   gtk_style_context_add_provider_for_screen (
@@ -939,9 +1002,9 @@ mc_app_new (GApplicationFlags flags)
 {
   GtkApplication *app;
 
-  /* The interface is in English, GTK's own words too ("Shift+F4", "6
-   * bytes"): without this they follow the language of the system, half and
-   * half. The programs started from here get that language back: see
+  /* The interface is in English until another language is chosen, GTK's own
+   * words too ("Shift+F4", "6 bytes"): without this they follow the language
+   * of the system, half and half. See mc_language_set(). The programs started from here get that language back: see
    * mc_app_launch_context() and mc_app_child_environ(). */
   if (original_language == NULL)
     original_language = g_strdup (g_getenv ("LANGUAGE") != NULL

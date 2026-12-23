@@ -13,6 +13,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../plugin-i18n.h"
+
 void
 ssh_place_free (SshPlace *p)
 {
@@ -45,28 +47,28 @@ ssh_place_validate (const SshPlace *p, GError **error)
 
   if (!plain (p->name, "_.- ") || g_str_equal (p->name, ".") ||
       g_str_equal (p->name, "..") || strlen (p->name) > 100)
-    problem = "Use a connection name of up to 100 letters, digits, spaces, dots, underscores or hyphens.";
+    problem = _("Use a connection name of up to 100 letters, digits, spaces, dots, underscores or hyphens.");
   else if (!plain (p->host, ".-:"))
-    problem = "Enter a host name or IP address, without a scheme, user or brackets.";
+    problem = _("Enter a host name or IP address, without a scheme, user or brackets.");
   else if (strchr (p->host, ':') != NULL)
     {
       GInetAddress *address = g_inet_address_new_from_string (p->host);
 
       if (address == NULL)
-        problem = "Enter a valid IPv6 address, without brackets.";
+        problem = _("Enter a valid IPv6 address, without brackets.");
       g_clear_object (&address);
     }
   if (problem == NULL && !plain (p->user, "_.-"))
-    problem = "Enter an SSH user name (letters, digits, dots, underscores or hyphens).";
+    problem = _("Enter an SSH user name (letters, digits, dots, underscores or hyphens).");
   if (problem == NULL && (p->port == 0 || p->port > 65535))
-    problem = "The port must be between 1 and 65535.";
+    problem = _("The port must be between 1 and 65535.");
   if (problem == NULL && (p->folder == NULL || p->folder[0] != '/' ||
                            !g_utf8_validate (p->folder, -1, NULL)))
-    problem = "Enter an absolute remote folder, starting with /.";
+    problem = _("Enter an absolute remote folder, starting with /.");
   if (problem == NULL)
     for (const gchar *s = p->folder; *s; s++)
       if ((guchar) *s < 32 || *s == 127)
-        problem = "The remote folder cannot contain control characters.";
+        problem = _("The remote folder cannot contain control characters.");
   if (problem != NULL)
     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, problem);
   return problem == NULL;
@@ -129,7 +131,7 @@ ssh_places_load (const gchar *path, GError **error)
           if (g_str_equal (p->name, ((SshPlace *) places->pdata[j])->name))
             {
               g_set_error_literal (&local, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                                   "Duplicate SSH connection name.");
+                                   _("Duplicate SSH connection name."));
               break;
             }
       if (local == NULL)
@@ -169,7 +171,7 @@ ssh_places_save (const gchar *path, GPtrArray *places, GError **error)
         if (g_str_equal (p->name, ((SshPlace *) places->pdata[j])->name))
           {
             g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                                 "There is already a connection with this name.");
+                                 _("There is already a connection with this name."));
             g_free (group);
             goto out;
           }
@@ -183,7 +185,7 @@ ssh_places_save (const gchar *path, GPtrArray *places, GError **error)
   if (g_mkdir_with_parents (dir, 0700) != 0)
     {
       g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno),
-                   "Cannot create %s: %s", dir, g_strerror (errno));
+                   _("Cannot create %s: %s"), dir, g_strerror (errno));
       goto out;
     }
   data = g_key_file_to_data (ini, NULL, NULL);
@@ -223,14 +225,14 @@ private_directory (const gchar *path, GError **error)
   if (g_mkdir (path, 0700) != 0 && errno != EEXIST)
     {
       g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
-                   "Cannot create %s: %s", path, g_strerror (errno));
+                   _("Cannot create %s: %s"), path, g_strerror (errno));
       return FALSE;
     }
   if (g_lstat (path, &st) != 0 || !S_ISDIR (st.st_mode) ||
       st.st_uid != getuid () || (st.st_mode & 0077) != 0)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
-                   "%s must be a private directory owned by you, not a link.", path);
+                   _("%s must be a private directory owned by you, not a link."), path);
       return FALSE;
     }
   return TRUE;
@@ -246,7 +248,7 @@ ssh_place_mountpoint (const SshPlace *p, GError **error)
   if (runtime == NULL || !g_path_is_absolute (runtime))
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                           "sshfs needs an absolute XDG_RUNTIME_DIR for this login session.");
+                           _("sshfs needs an absolute XDG_RUNTIME_DIR for this login session."));
       return NULL;
     }
   return g_build_filename (runtime, "manzolo-commander", "ssh", p->name, NULL);
@@ -288,7 +290,7 @@ run (const gchar *const *argv, const gchar *helper, GCancellable *cancel,
   if (child_output < 0)
     {
       g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
-                   "Cannot capture SSH errors: %s", g_strerror (errno));
+                   _("Cannot capture SSH errors: %s"), g_strerror (errno));
       if (output >= 0)
         close (output);
       return FALSE;
@@ -325,8 +327,8 @@ run (const gchar *const *argv, const gchar *helper, GCancellable *cancel,
     {
       gchar *valid = g_utf8_make_valid (stderr_text, -1);
 
-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s failed: %s",
-                   argv[0], *valid ? valid : "No details returned.");
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("%s failed: %s"),
+                   argv[0], *valid ? valid : _("No details returned."));
       g_free (valid);
       ok = FALSE;
     }
@@ -347,7 +349,7 @@ mounted_here (const gchar *path, const gchar *remote, GError **error)
   if (table == NULL)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                           "Cannot read the mount table.");
+                           _("Cannot read the mount table."));
       return FALSE;
     }
   while (getmntent_r (table, &entry, buffer, sizeof buffer) != NULL)
@@ -358,7 +360,7 @@ mounted_here (const gchar *path, const gchar *remote, GError **error)
             !g_str_has_prefix (entry.mnt_fsname, "sftp://") ||
             (remote != NULL && !g_str_equal (entry.mnt_fsname, remote)))
           g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                               "This connection name is already mounted with different settings. Unmount it first.");
+                               _("This connection name is already mounted with different settings. Unmount it first."));
         break;
       }
   endmntent (table);
@@ -403,7 +405,7 @@ connection_lock (const gchar *path, GError **error)
         close (fd);
       fd = -1;
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_BUSY,
-                           "This SSH connection is already being changed or its lock is not private.");
+                           _("This SSH connection is already being changed or its lock is not private."));
     }
 out:
   g_free (lockpath);
@@ -424,7 +426,7 @@ unmount_path (const gchar *path, GCancellable *cancel, GError **error)
     program = g_find_program_in_path ("fusermount");
   if (program == NULL)
     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                         "Install fusermount3 or fusermount to unmount SSH folders.");
+                         _("Install fusermount3 or fusermount to unmount SSH folders."));
   else
     {
       const gchar *argv[] = { program, "-u", "--", path, NULL };
@@ -457,14 +459,14 @@ explain_host_key (GError **error, const SshPlace *p)
 
   if (strstr ((*error)->message, "IDENTIFICATION HAS CHANGED") != NULL)
     text = g_strdup_printf (
-        "The key of %s is not the one it had before: the server may have been "
+        _("The key of %s is not the one it had before: the server may have been "
         "reinstalled, or someone may be in between. Check with its "
-        "administrator, then remove the old key with: ssh-keygen -R \"%s\"",
+        "administrator, then remove the old key with: ssh-keygen -R \"%s\""),
         p->host, known);
   else if (strstr ((*error)->message, "Host key verification failed") != NULL)
     text = g_strdup_printf (
-        "%s is not known yet, and its key must be accepted once. From a "
-        "terminal: ssh -p %u %s@%s, answer yes, then Connect again.",
+        _("%s is not known yet, and its key must be accepted once. From a "
+        "terminal: ssh -p %u %s@%s, answer yes, then Connect again."),
         p->host, p->port, p->user, p->host);
   if (text != NULL)
     {
@@ -509,7 +511,7 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
   if (!empty)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY,
-                           "The SSH mount folder is not empty.");
+                           _("The SSH mount folder is not empty."));
       g_free (identity);
       goto out;
     }
@@ -535,7 +537,7 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
           ok = run (argv, helper, cancel, &local);
         }
       else
-        g_prefix_error (&local, "Keys and the SSH agent did not connect. For a password or host confirmation, install an SSH askpass helper and set SSH_ASKPASS. ");
+        g_prefix_error (&local, _("Keys and the SSH agent did not connect. For a password or host confirmation, install an SSH askpass helper and set SSH_ASKPASS. "));
     }
   g_free (fsname);
   if (!ok && local != NULL)
@@ -551,7 +553,7 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
         unmount_path (path, NULL, &cleanup_error);
       if (cleanup_error != NULL)
         {
-          g_prefix_error (&local, "The mount at %s may still need Disconnect: %s. ",
+          g_prefix_error (&local, _("The mount at %s may still need Disconnect: %s. "),
                           path, cleanup_error->message);
           g_clear_error (&cleanup_error);
         }
@@ -590,7 +592,7 @@ ssh_place_unmount (const SshPlace *p, GCancellable *cancel, GError **error)
         g_propagate_error (error, local);
       else if (!mounted && g_lstat (path, &st) == 0 && S_ISLNK (st.st_mode))
         g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
-                             "The SSH mount folder must not be a link.");
+                             _("The SSH mount folder must not be a link."));
       else
         ok = unmount_path (path, cancel, error);
       close (lock);

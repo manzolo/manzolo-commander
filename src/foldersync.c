@@ -1,5 +1,6 @@
 /* foldersync.c - what differs between two folders. See foldersync.h. */
 #include "foldersync.h"
+#include "i18n.h"
 
 #include <string.h>
 
@@ -205,7 +206,7 @@ compare_pair (Compare *c, const McEntry *left, const McEntry *right,
   if (is_folder (left) != is_folder (right))
     {
       item = add_item (c, under, left, right, MC_SYNC_BLOCKED);
-      item->note = g_strdup ("a file on one side, a folder on the other");
+      item->note = g_strdup (_("a file on one side, a folder on the other"));
     }
   else if (is_folder (left))
     {

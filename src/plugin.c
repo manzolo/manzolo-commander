@@ -1,5 +1,6 @@
 /* plugin.c - loading plugins, and what they registered. */
 #include "plugin.h"
+#include "i18n.h"
 
 #include <gmodule.h>
 #include <string.h>
@@ -154,6 +155,7 @@ static const McHostApi host_api = {
   host_leave_location,
   host_register_decorator,
   host_register_vfs_batch,
+  mc_tr,
 };
 
 /* ---- loading ------------------------------------------------------------ */

@@ -7,6 +7,7 @@
 #define SETTINGS_DEFAULT_EDITOR "manzolo-notepad"
 
 typedef struct {
+  gchar   *language;      /* "it"; NULL or "en": English */
   gboolean show_hidden;
   gboolean dark_theme;
   gboolean preview;       /* the preview pane (F9) */

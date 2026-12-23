@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "i18n.h"
 #include "panel.h"
 #include "plugin.h"
 #include "searchdialog.h"
@@ -102,6 +103,20 @@ static void
 win_action (const gchar *name)
 {
   g_action_group_activate_action (G_ACTION_GROUP (window ()), name, NULL);
+}
+
+/* Broadway gives the keyboard to a window only after a dialog. */
+static void
+give_keyboard (void)
+{
+  GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
+
+  event->focus_change.window =
+      g_object_ref (gtk_widget_get_window (window ()));
+  event->focus_change.send_event = TRUE;
+  event->focus_change.in = TRUE;
+  gtk_widget_send_focus_change (window (), event);
+  gdk_event_free (event);
 }
 
 static void
@@ -619,17 +634,7 @@ test_sheets (void)
   mc_panel_grab_focus (panel (0));
   wait_ms (100);
 
-  /* Broadway gives the keyboard to a window only after a dialog. */
-  {
-    GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
-
-    event->focus_change.window =
-        g_object_ref (gtk_widget_get_window (window ()));
-    event->focus_change.send_event = TRUE;
-    event->focus_change.in = TRUE;
-    gtk_widget_send_focus_change (window (), event);
-    gdk_event_free (event);
-  }
+  give_keyboard ();
   mc_panel_select_name (panel (0), "report.txt");
   ask ("rename", rename_wrong_then_right);
   CHECK (cursor_is_on (0, "summary.txt"));
@@ -1262,6 +1267,219 @@ test_archive (void)
   g_free (path);
 }
 
+/* ---- the language ------------------------------------------------------------------- */
+
+/* The words of a widget and of all it holds that have a translation, and are
+ * not it: none, once the language has changed. */
+static guint
+count_english (GtkWidget *widget)
+{
+  const gchar *texts[2] = { NULL, NULL };
+  gchar       *tip = gtk_widget_get_tooltip_text (widget);
+  GList       *children, *l;
+  guint        i, n = 0;
+
+  if (GTK_IS_LABEL (widget))
+    texts[0] = gtk_label_get_label (GTK_LABEL (widget));
+  texts[1] = tip;
+  for (i = 0; i < 2; i++)
+    {
+      const McText *t = mc_catalogues[0].texts;
+
+      if (texts[i] == NULL || *texts[i] == '\0')
+        continue;
+      for (; t->text != NULL; t++)
+        if (g_str_equal (t->text, texts[i]) &&
+            !g_str_equal (t->text, t->translated))
+          {
+            g_printerr ("still in English: “%s”\n", texts[i]);
+            n++;
+            break;
+          }
+    }
+  g_free (tip);
+  if (!GTK_IS_CONTAINER (widget))
+    return n;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL; l = l->next)
+    n += count_english (l->data);
+  g_list_free (children);
+  return n;
+}
+
+/* The first menu of the bar, as it is written. */
+static gboolean
+first_menu_is (const gchar *text)
+{
+  gchar   *label = NULL;
+  gboolean same;
+
+  g_menu_model_get_item_attribute (gtk_application_get_menubar (app), 0,
+                                   G_MENU_ATTRIBUTE_LABEL, "s", &label);
+  same = g_strcmp0 (label, text) == 0;
+  g_free (label);
+  return same;
+}
+
+static void
+speak (const gchar *language)
+{
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "language",
+                                      g_variant_new_string (language));
+  wait_ms (300);
+}
+
+static gboolean
+language_is (const gchar *language)
+{
+  GVariant *state = g_action_group_get_action_state (G_ACTION_GROUP (app),
+                                                     "language");
+  gboolean  same = g_str_equal (g_variant_get_string (state, NULL), language)
+                   && g_str_equal (mc_language_get (), language);
+
+  g_variant_unref (state);
+  return same;
+}
+
+static void
+busy_asking (void)
+{
+  GtkWidget *before = window ();
+
+  speak ("it");
+  CHECK (window () == before && language_is ("en"));
+  CHECK (g_strcmp0 (mc_window_get_notice (before),
+                    "Wait for the operation in progress to end") == 0);
+  key (GDK_KEY_Escape, 0);
+}
+
+static void
+delete_in_italian (void)
+{
+  GtkWidget *yes = mc_sheet_get_answer (open_sheet (), GTK_RESPONSE_YES);
+
+  CHECK (says ("Non passa dal cestino: non si può recuperare."));
+  CHECK (gtk_style_context_has_class (gtk_widget_get_style_context (yes),
+                                      GTK_STYLE_CLASS_DESTRUCTIVE_ACTION));
+  CHECK (count_english (window ()) == 0);
+  take_picture (window (), "tools-italian-sheet.png");
+  key (GDK_KEY_Return, 0);              /* as in English: deletes nothing */
+}
+
+/* Written as the program does, picture and all; then closed. */
+static void
+dialog_in_italian (GtkWidget *dialog)
+{
+  static guint n;
+  gchar       *name = g_strdup_printf ("tools-italian-dialog-%u.png", ++n);
+
+  CHECK (count_english (dialog) == 0);
+  take_picture (dialog, name);
+  g_free (name);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+}
+
+static void
+rename_all (GtkWidget *dialog)
+{
+  gtk_entry_set_text (GTK_ENTRY (field_of (dialog, "Name:")), "new [C]");
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+}
+
+static void
+test_language (void)
+{
+  GtkWidget *before;
+  gchar     *second;
+
+  write_file ("words/one.txt", "one");
+  write_file ("words/two.txt", "two");
+  write_file ("words/inner/x", "x");
+  show (0, "words");
+  show (1, "last/one");
+  second = uri_of ("words/inner");
+  mc_panel_add_tab (panel (0), second, TRUE);
+  g_free (second);
+  mc_panel_select_tab (panel (0), 0);
+  mc_panel_grab_focus (panel (1));
+  wait_ms (100);
+  CHECK (language_is ("en") && first_menu_is ("_File"));
+
+  /* not one there is */
+  before = window ();
+  speak ("xx");
+  CHECK (language_is ("en") && window () == before);
+  /* not while it asks */
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "one.txt");
+  ask ("rename", busy_asking);
+  CHECK (language_is ("en"));
+  mc_panel_select_name (panel (0), "two.txt");
+  g_timeout_add (50, when_open, rename_all);
+  win_action ("multi-rename");
+  CHECK (exists ("words/new 01.txt") && !exists ("words/two.txt"));
+  mc_panel_grab_focus (panel (1));
+
+  speak ("it");
+  CHECK (language_is ("it"));
+  CHECK (g_list_length (gtk_application_get_windows (app)) == 1);
+  CHECK (count_english (window ()) == 0);
+  CHECK (g_strcmp0 (settings_get ()->language, "it") == 0);
+  CHECK (g_strcmp0 (g_getenv ("LANGUAGE"), "it") == 0);
+  {
+    gchar *view = NULL;
+
+    g_menu_model_get_item_attribute (gtk_application_get_menubar (app), 2,
+                                     G_MENU_ATTRIBUTE_LABEL, "s", &view);
+    CHECK (g_strcmp0 (view, "Vi_sta") == 0);
+    g_free (view);
+  }
+  /* where it was */
+  CHECK (shows (0, "words") && shows (1, "last/one"));
+  CHECK (mc_panel_get_n_tabs (panel (0)) == 2);
+  CHECK (mc_panel_get_tab (panel (0)) == 0);
+  CHECK (gtk_widget_is_ancestor (
+      gtk_window_get_focus (GTK_WINDOW (window ())),
+      mc_panel_get_widget (panel (1))));
+
+  give_keyboard ();
+  /* what was done before can still be taken back */
+  win_action ("undo-delete");
+  CHECK (exists ("words/two.txt") && !exists ("words/new 01.txt"));
+  CHECK (cursor_is_on (0, "two.txt"));          /* and is seen */
+
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "one.txt");
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "activity-log",
+                                      g_variant_new_boolean (TRUE));
+  take_picture (window (), "tools-italian.png");
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "activity-log",
+                                      g_variant_new_boolean (FALSE));
+  g_timeout_add (50, when_open, dialog_in_italian);
+  win_action ("multi-rename");
+  g_timeout_add (50, when_open, dialog_in_italian);
+  win_action ("properties");
+  WAIT_FOR (open_dialog () == NULL);
+  g_timeout_add (50, when_open, dialog_in_italian);
+  win_action ("compare");
+  WAIT_FOR (open_dialog () == NULL);
+  {
+    GtkWidget *find;
+
+    win_action ("find");
+    find = mc_search_dialog_get_window (mc_window_get_search (window ()));
+    CHECK (count_english (find) == 0);
+    take_picture (find, "tools-italian-find.png");
+    gtk_window_close (GTK_WINDOW (find));
+  }
+  ask ("delete-for-good", delete_in_italian);
+  CHECK (file_is ("words/one.txt", "one"));
+
+  speak ("en");
+  CHECK (language_is ("en") && first_menu_is ("_File"));
+  CHECK (g_strcmp0 (settings_get ()->language, "en") == 0);
+}
+
 /* The settings of main(): three tabs on the right, the second in front. */
 static void
 test_last_time (void)
@@ -1304,7 +1522,7 @@ run_all (gpointer unused)
   static void (*const tests[]) (void) = {
     test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
     test_compare,
-    test_tabs, test_git, test_archive, test_terminal,
+    test_tabs, test_git, test_archive, test_terminal, test_language,
   };
   guint i;
 

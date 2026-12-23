@@ -1,6 +1,7 @@
 /* syncdialog.c - the window that compares the folders of the two panels.
  * See syncdialog.h. */
 #include "syncdialog.h"
+#include "i18n.h"
 
 #include <gdk/gdkkeysyms.h>
 
@@ -115,7 +116,7 @@ describe (const McEntry *entry)
   when = g_date_time_new_from_unix_local (entry->mtime);
   date = when != NULL && entry->mtime != 0
       ? g_date_time_format (when, "%Y-%m-%d %H:%M:%S") : g_strdup ("");
-  size = entry->is_dir ? g_strdup ("folder") : g_format_size (entry->size);
+  size = entry->is_dir ? g_strdup (_("folder")) : g_format_size (entry->size);
   text = g_strdup_printf ("%s   %s", date, size);
   g_free (size);
   g_free (date);
@@ -147,10 +148,10 @@ update_status (Dialog *d)
       }
     while (gtk_tree_model_iter_next (model, &iter));
   if (d->items->len == same)
-    text = g_strdup_printf ("The two folders are the same (%u identical)", same);
+    text = g_strdup_printf (_("The two folders are the same (%u identical)"), same);
   else
-    text = g_strdup_printf ("%u to copy → right, %u ← left, %u left alone; "
-                            "%u identical", to_right, to_left,
+    text = g_strdup_printf (_("%u to copy → right, %u ← left, %u left alone; "
+                            "%u identical"), to_right, to_left,
                             d->items->len - same - to_right - to_left, same);
   gtk_label_set_text (GTK_LABEL (d->status), text);
   g_free (text);
@@ -324,7 +325,7 @@ on_tick (gpointer data)
   g_mutex_lock (&run->lock);
   if (!run->finished)
     {
-      gchar *text = g_strdup_printf ("Comparing… %s",
+      gchar *text = g_strdup_printf (_("Comparing… %s"),
                                      run->where != NULL ? run->where : "");
 
       gtk_label_set_text (GTK_LABEL (d->status), text);
@@ -432,14 +433,14 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
 {
   Dialog     d = { left_uri, right_uri };
   GtkWidget *content, *box, *scroller;
-  gchar     *left = side_title ("Left", left_uri);
-  gchar     *right = side_title ("Right", right_uri);
+  gchar     *left = side_title (_("Left"), left_uri);
+  gchar     *right = side_title (_("Right"), right_uri);
   GPtrArray *copies = NULL;
 
   d.dialog = gtk_dialog_new_with_buttons (
-      "Compare Folders", parent,
-      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "_Close",
-      GTK_RESPONSE_CANCEL, "Co_py What Is Marked", GTK_RESPONSE_OK, NULL);
+      _("Compare Folders"), parent,
+      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, _("_Close"),
+      GTK_RESPONSE_CANCEL, _("Co_py What Is Marked"), GTK_RESPONSE_OK, NULL);
   gtk_window_set_default_size (GTK_WINDOW (d.dialog), 900, 580);
   gtk_style_context_add_class (
       gtk_widget_get_style_context (gtk_dialog_get_widget_for_response (
@@ -453,21 +454,21 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
 
   box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
   d.ways = gtk_combo_box_text_new ();
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.ways), "Both ways ⇄");
+  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.ways), _("Both ways ⇄"));
   gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.ways),
-                                  "Only left → right");
+                                  _("Only left → right"));
   gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.ways),
-                                  "Only left ← right");
+                                  _("Only left ← right"));
   gtk_combo_box_set_active (GTK_COMBO_BOX (d.ways), 0);
   g_signal_connect_swapped (d.ways, "changed", G_CALLBACK (show_items), &d);
   gtk_box_pack_start (GTK_BOX (box), d.ways, FALSE, FALSE, 0);
-  d.subfolders = add_check (&d, box, "_Subfolders", TRUE, compare);
-  d.content = add_check (&d, box, "By co_ntent", FALSE, compare);
+  d.subfolders = add_check (&d, box, _("_Subfolders"), TRUE, compare);
+  d.content = add_check (&d, box, _("By co_ntent"), FALSE, compare);
   gtk_widget_set_tooltip_text (d.content,
-                               "Reads the files of the same size, on both "
-                               "sides: slower, but the dates do not matter");
-  d.hidden = add_check (&d, box, "_Hidden files too", hidden, compare);
-  d.identical = add_check (&d, box, "Show the _identical ones", FALSE,
+                               _("Reads the files of the same size, on both "
+                               "sides: slower, but the dates do not matter"));
+  d.hidden = add_check (&d, box, _("_Hidden files too"), hidden, compare);
+  d.identical = add_check (&d, box, _("Show the _identical ones"), FALSE,
                            show_items);
   gtk_box_pack_start (GTK_BOX (content), box, FALSE, FALSE, 0);
 
@@ -476,7 +477,7 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
   gtk_tree_selection_set_mode (
       gtk_tree_view_get_selection (GTK_TREE_VIEW (d.view)),
       GTK_SELECTION_MULTIPLE);
-  add_text_column (&d, "Name", COL_NAME, 240);
+  add_text_column (&d, _("Name"), COL_NAME, 240);
   add_text_column (&d, left, COL_LEFT, 230);
   {
     GtkCellRenderer *renderer = gtk_cell_renderer_text_new ();
@@ -505,9 +506,9 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
   gtk_label_set_ellipsize (GTK_LABEL (d.status), PANGO_ELLIPSIZE_MIDDLE);
   gtk_box_pack_start (GTK_BOX (content), d.status, FALSE, FALSE, 0);
   {
-    GtkWidget *hint = gtk_label_new ("Click an arrow, or press Space, to turn "
+    GtkWidget *hint = gtk_label_new (_("Click an arrow, or press Space, to turn "
                                      "it or to leave the file alone. Nothing "
-                                     "is deleted.");
+                                     "is deleted."));
 
     gtk_label_set_xalign (GTK_LABEL (hint), 0.0);
     gtk_style_context_add_class (gtk_widget_get_style_context (hint),

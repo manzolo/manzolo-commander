@@ -64,6 +64,7 @@ test_round_trip (void)
   Settings saved, loaded;
 
   settings_set_defaults (&saved);
+  saved.language = g_strdup ("it");
   saved.show_hidden = TRUE;
   saved.dark_theme = TRUE;
   saved.preview = TRUE;
@@ -90,6 +91,7 @@ test_round_trip (void)
 
   settings_set_defaults (&loaded);
   settings_load_from (&loaded, path);
+  g_assert_cmpstr (loaded.language, ==, "it");
   g_assert_true (loaded.show_hidden);
   g_assert_true (loaded.dark_theme);
   g_assert_true (loaded.preview);

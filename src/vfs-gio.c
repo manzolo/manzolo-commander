@@ -5,6 +5,7 @@
  * for them; mounting a location that asks for it is done by the panel.
  */
 #include "vfs.h"
+#include "i18n.h"
 
 #include <string.h>
 
@@ -338,7 +339,7 @@ mc_vfs_gio (void)
 {
   static const McVfs vfs = {
     .id = "gio",
-    .description = "Local files and network locations of GIO/GVfs",
+    .description = N_ ("Local files and network locations of GIO/GVfs"),
     .handles = gio_handles,
     .list = gio_list,
     .stat = gio_stat,

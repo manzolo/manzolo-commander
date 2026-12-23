@@ -3,6 +3,7 @@
 
 #include "bookmarks.h"
 #include "panel.h"
+#include "i18n.h"
 #include "pathbar.h"
 #include "pathhints.h"
 #include "vfs.h"
@@ -574,7 +575,7 @@ place_header (GtkListBoxRow *row, GtkListBoxRow *before, gpointer user_data)
       gtk_list_box_row_set_header (row, NULL);
       return;
     }
-  label = gtk_label_new (bookmark ? "Bookmarks" : "Recent folders");
+  label = gtk_label_new (bookmark ? _("Bookmarks") : _("Recent folders"));
   gtk_label_set_xalign (GTK_LABEL (label), 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (label),
                                "mc-place-title");
@@ -749,11 +750,11 @@ mc_path_bar_show_recent (McPathBar *bar)
                                               320);
   gtk_widget_set_size_request (scroller, 420, -1);
   gtk_container_add (GTK_CONTAINER (scroller), bar->popover_list);
-  clear = gtk_button_new_with_label ("Clear Recent Folders");
+  clear = gtk_button_new_with_label (_("Clear Recent Folders"));
   gtk_button_set_relief (GTK_BUTTON (clear), GTK_RELIEF_NONE);
   gtk_widget_set_sensitive (clear, recent->len > 0);
 
-  gtk_entry_set_placeholder_text (GTK_ENTRY (search), "Type to filter");
+  gtk_entry_set_placeholder_text (GTK_ENTRY (search), _("Type to filter"));
   gtk_box_pack_start (GTK_BOX (box), search, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), scroller, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), clear, FALSE, FALSE, 0);
@@ -802,10 +803,10 @@ mc_path_bar_browse (McPathBar *bar)
     return;
   bar->callbacks.focused (bar->callbacks.user_data);
   bar->chooser = gtk_file_chooser_native_new (
-      bar->field ? "Choose a Folder" : "Go to Folder",
+      bar->field ? _("Choose a Folder") : _("Go to Folder"),
       GTK_WINDOW (gtk_widget_get_toplevel (bar->row)),
       GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-      bar->field ? "_Choose" : "_Open", "_Cancel");
+      bar->field ? _("_Choose") : _("_Open"), _("_Cancel"));
   gtk_native_dialog_set_modal (GTK_NATIVE_DIALOG (bar->chooser), TRUE);
   gtk_file_chooser_set_show_hidden (GTK_FILE_CHOOSER (bar->chooser),
                                     bar->show_hidden);
@@ -879,13 +880,13 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
   bar->browse = gtk_button_new_from_icon_name ("document-open-symbolic",
                                                GTK_ICON_SIZE_MENU);
   gtk_widget_set_can_focus (bar->browse, FALSE);
-  gtk_widget_set_tooltip_text (bar->browse, "Browse for a folder");
+  gtk_widget_set_tooltip_text (bar->browse, _("Browse for a folder"));
 
   bar->arrow = gtk_button_new_from_icon_name ("pan-down-symbolic",
                                               GTK_ICON_SIZE_MENU);
   gtk_widget_set_can_focus (bar->arrow, FALSE);
   gtk_widget_set_tooltip_text (bar->arrow,
-                               "Recent folders and bookmarks (Alt+Down)");
+                               _("Recent folders and bookmarks (Alt+Down)"));
 
   bar->row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (bar->row),

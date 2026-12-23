@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+#include "../plugin-i18n.h"
 #ifdef G_OS_WIN32
 #include <io.h>
 #define fsync _commit
@@ -290,7 +292,7 @@ open_for_reading (const gchar *path, int *fd, GError **error)
   archive_read_support_format_all (a);
   if (archive_read_open_fd (a, *fd, BLOCK) != ARCHIVE_OK)
     {
-      set_archive_error (error, a, "It is not an archive");
+      set_archive_error (error, a, _("It is not an archive"));
       archive_read_free (a);
       close (*fd);
       return NULL;
@@ -343,12 +345,12 @@ add_entry (Store *store, struct archive_entry *entry, gint64 index)
     {
       /* Shown as it is written, but nobody knows how to write it again. */
       raw = archive_entry_pathname (entry);
-      make_read_only (store, "it has names in an unknown encoding");
+      make_read_only (store, _("it has names in an unknown encoding"));
     }
   path = raw != NULL ? clean_path (raw) : NULL;
   if (path == NULL)
     {
-      make_read_only (store, "it has names that lead out of it");
+      make_read_only (store, _("it has names that lead out of it"));
       return;
     }
   if (*path == '\0')            /* "./": the top itself */
@@ -387,10 +389,10 @@ add_entry (Store *store, struct archive_entry *entry, gint64 index)
   if (archive_entry_is_encrypted (entry))
     {
       node->encrypted = TRUE;
-      make_read_only (store, "it is protected by a password");
+      make_read_only (store, _("it is protected by a password"));
     }
   if (archive_entry_hardlink (entry) != NULL)
-    make_read_only (store, "it has files that share their contents");
+    make_read_only (store, _("it has files that share their contents"));
   g_free (path);
 }
 
@@ -408,7 +410,7 @@ check_format (Store *store, struct archive *a)
   if (store->format == ARCHIVE_FORMAT_ZIP)
     {
       if (!g_str_has_suffix (lower, ".zip") || n > 1)
-        make_read_only (store, "only a plain .zip can be changed");
+        make_read_only (store, _("only a plain .zip can be changed"));
     }
   else if (store->format == ARCHIVE_FORMAT_TAR)
     {
@@ -417,10 +419,10 @@ check_format (Store *store, struct archive *a)
                     store->filter != ARCHIVE_FILTER_BZIP2 &&
                     store->filter != ARCHIVE_FILTER_XZ &&
                     store->filter != ARCHIVE_FILTER_ZSTD))
-        make_read_only (store, "it is compressed in a way that is only read");
+        make_read_only (store, _("it is compressed in a way that is only read"));
     }
   else if (store->format != ARCHIVE_FORMAT_7ZIP)
-    make_read_only (store, "archives of this kind are only read");
+    make_read_only (store, _("archives of this kind are only read"));
   g_free (lower);
 }
 
@@ -472,12 +474,12 @@ open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
     check_format (store, a);
   /* A damaged end still leaves what was read worth showing. */
   if (r != ARCHIVE_EOF)
-    make_read_only (store, "it is damaged, or cut short");
+    make_read_only (store, _("it is damaged, or cut short"));
   if (g_cancellable_is_cancelled (cancellable) ||
       (r == ARCHIVE_FATAL && index == 0))
     {
       if (error != NULL && *error == NULL)
-        set_archive_error (error, a, "The archive cannot be read");
+        set_archive_error (error, a, _("The archive cannot be read"));
       g_clear_pointer (&store, store_free);
     }
   archive_read_free (a);
@@ -487,7 +489,7 @@ open_utf8 (const gchar *path, GCancellable *cancellable, GError **error)
       gchar *dir = g_path_get_dirname (store->path);
 
       if (g_access (store->path, W_OK) != 0 || g_access (dir, W_OK) != 0)
-        make_read_only (store, "you may not write there");
+        make_read_only (store, _("you may not write there"));
       g_free (dir);
     }
   return store;
@@ -584,7 +586,7 @@ check_writable (Store *store, GError **error)
   if (store->read_only == NULL)
     return TRUE;
   g_set_error (error, G_IO_ERROR, G_IO_ERROR_READ_ONLY,
-               "This archive cannot be changed: %s", store->read_only);
+               _("This archive cannot be changed: %s"), store->read_only);
   return FALSE;
 }
 
@@ -602,7 +604,7 @@ place_for (Store *store, const gchar *path, const gchar **name, GError **error)
   if (folder == NULL || folder->children == NULL || **name == '\0')
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                   "There is no such folder in the archive");
+                   _("There is no such folder in the archive"));
       return NULL;
     }
   return folder;
@@ -612,7 +614,7 @@ static void
 set_exists_error (GError **error, const gchar *name)
 {
   g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-               "“%s” is already in the archive", name);
+               _("“%s” is already in the archive"), name);
 }
 
 gboolean
@@ -679,13 +681,13 @@ store_remove (Store *store, const gchar *path, GError **error)
   if (node == NULL || node == store->top)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                   "It is not in the archive");
+                   _("It is not in the archive"));
       return FALSE;
     }
   if (node->children != NULL && g_hash_table_size (node->children) > 0)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY,
-                   "“%s” is not empty", node->name);
+                   _("“%s” is not empty"), node->name);
       return FALSE;
     }
   node_detach (node);
@@ -721,7 +723,7 @@ store_move (Store *store, const gchar *from, const gchar *to,
   if (node == NULL || node == store->top)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                   "It is not in the archive");
+                   _("It is not in the archive"));
       return FALSE;
     }
   folder = place_for (store, to, &name, error);
@@ -731,7 +733,7 @@ store_move (Store *store, const gchar *from, const gchar *to,
     if (at == node)
       {
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                     "“%s” cannot go inside itself", node->name);
+                     _("“%s” cannot go inside itself"), node->name);
         return FALSE;
       }
   old = g_hash_table_lookup (folder->children, name);
@@ -780,7 +782,7 @@ write_header (Writing *w, struct archive_entry *entry)
   /* A warning is something that would not be as it was. */
   if (archive_write_header (w->out, entry) == ARCHIVE_OK)
     return TRUE;
-  set_archive_error (w->error, w->out, "An entry could not be written");
+  set_archive_error (w->error, w->out, _("An entry could not be written"));
   return FALSE;
 }
 
@@ -791,7 +793,7 @@ write_block (Writing *w, gsize n)
     return FALSE;
   if (archive_write_data (w->out, w->buffer, n) == (la_ssize_t) n)
     return TRUE;
-  set_archive_error (w->error, w->out, "The contents could not be written");
+  set_archive_error (w->error, w->out, _("The contents could not be written"));
   return FALSE;
 }
 
@@ -857,7 +859,7 @@ copy_kept (Store *store, Writing *w)
 
           if (n <= 0)
             {
-              set_archive_error (w->error, in, "The archive is cut short");
+              set_archive_error (w->error, in, _("The archive is cut short"));
               ok = FALSE;
               break;
             }
@@ -867,7 +869,7 @@ copy_kept (Store *store, Writing *w)
     }
   if (ok && r != ARCHIVE_EOF)
     {
-      set_archive_error (w->error, in, "The archive could not be read again");
+      set_archive_error (w->error, in, _("The archive could not be read again"));
       ok = FALSE;
     }
   archive_read_free (in);
@@ -903,7 +905,7 @@ write_contents (const Node *node, Writing *w)
   if (ok && (fd < 0 || left > 0))
     {
       g_set_error (w->error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                   "“%s” could not be read", node->name);
+                   _("“%s” could not be read"), node->name);
       ok = FALSE;
     }
   return ok;
@@ -1006,7 +1008,7 @@ commit_utf8 (Store *store, GCancellable *cancellable, GError **error)
   if (!store_is_fresh (store) || g_stat (store->path, &old) != 0)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
-                   "The archive was changed by another program meanwhile");
+                   _("The archive was changed by another program meanwhile"));
       return FALSE;
     }
 
@@ -1025,11 +1027,11 @@ commit_utf8 (Store *store, GCancellable *cancellable, GError **error)
   w.buffer = g_malloc (BLOCK);
   ok = archive_write_open_fd (w.out, fd) == ARCHIVE_OK;
   if (!ok)
-    set_archive_error (error, w.out, "The new archive could not be started");
+    set_archive_error (error, w.out, _("The new archive could not be started"));
   ok = ok && copy_kept (store, &w) && write_new (store->top, &w);
   if (ok && archive_write_close (w.out) != ARCHIVE_OK)
     {
-      set_archive_error (error, w.out, "The new archive could not be finished");
+      set_archive_error (error, w.out, _("The new archive could not be finished"));
       ok = FALSE;
     }
   if (!ok)
@@ -1048,7 +1050,7 @@ commit_utf8 (Store *store, GCancellable *cancellable, GError **error)
   if (ok && !store_is_fresh (store))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
-                   "The archive was changed by another program meanwhile");
+                   _("The archive was changed by another program meanwhile"));
       ok = FALSE;
     }
   if (ok)
@@ -1126,7 +1128,7 @@ entry_stream_read (GInputStream *stream, void *buffer, gsize count,
   while (n == ARCHIVE_RETRY);
   if (n < 0)
     {
-      set_archive_error (error, s->reader->a, "The contents cannot be read");
+      set_archive_error (error, s->reader->a, _("The contents cannot be read"));
       return -1;
     }
   return n;
@@ -1180,7 +1182,7 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
   if (node->encrypted)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
-                   "“%s” is protected by a password", node->name);
+                   _("“%s” is protected by a password"), node->name);
       return NULL;
     }
   if (kept != NULL && *kept != NULL && (*kept)->next <= node->index &&
@@ -1211,7 +1213,7 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
         }
       if (r != ARCHIVE_OK && r != ARCHIVE_WARN)
         {
-          set_archive_error (error, reader->a, "The archive cannot be read");
+          set_archive_error (error, reader->a, _("The archive cannot be read"));
           reader_free (reader);
           return NULL;
         }
@@ -1227,7 +1229,7 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
           if (first == NULL || first == node || first->index >= node->index)
             {
               g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                           "The contents of “%s” are not in the archive",
+                           _("The contents of “%s” are not in the archive"),
                            node->name);
               return NULL;
             }

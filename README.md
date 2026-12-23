@@ -3,8 +3,9 @@
 A two-panel file manager for Linux and Windows, after Midnight Commander
 but graphical,
 written in C with GTK3. Light, with few dependencies, and extensible with
-plugins. The interface is in English, GTK's own words included, whatever
-the language of the system; the programs it starts get that language back.
+plugins. The interface is in English or in Italian (*View › Language*), GTK's
+own words included, whatever the language of the system; the programs it
+starts get that language back.
 
 This is version 0.18.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
@@ -241,6 +242,11 @@ deleted, renamed or compressed, and what failed.
 - Hidden files on request, dark theme, the folders of last time. The theme
   is the program's own choice: with the dark theme off it is light even on
   a dark desktop (the light twin of the desktop's theme, or Adwaita)
+- *View › Language*: English, or Italian. It changes at once, plugins
+  included, and is kept (`view/language` in `settings.ini`); English until
+  one chooses. Folders, tabs and what Ctrl+Z can take back stay; the activity
+  log starts again. Not while a copy is running. The translations are part of
+  the program: nothing to install, on Windows neither
 - *Go › SSH Places…* connects to an SSH folder by host, port, user and remote
   folder. Save keeps named connections in `~/.config/manzolo-commander/ssh-places.ini`
   (or under `$XDG_CONFIG_HOME`), without passwords. It uses GVfs SFTP when
@@ -497,6 +503,10 @@ model, but not installed: the checksums are in *Properties*.
   providers go through their streams, so a new protocol works with the
   existing copy, move and delete as soon as it is registered.
 
+`translate(text)` (API 5) gives a text in the language of the interface, if
+`po/` has it; the labels of the actions and the description of a plugin go
+through it by themselves.
+
 **Where plugins are looked for**, in this order:
 
 1. each folder of `$MANZOLO_COMMANDER_PLUGIN_PATH` (separated by `:`)
@@ -576,6 +586,8 @@ None of these needs a display (Compress and the archives need libarchive):
 - `test-drives`: which disks the bar shows, from fake volumes and mounts
   (the system's root and shadowed mounts left out, a mount with a volume
   once)
+- `translations`: every text marked in the sources has its translation, with
+  the same values in the same order, and none is left over
 - `trash-session`: restoring from and emptying the wastebasket through GVfs,
   in a session of its own; run only where `MC_TEST_TRASH_SESSION=1` (the
   container of `packaging/ci-test.sh`), skipped elsewhere
@@ -626,9 +638,14 @@ src/vfs.c             the registry of providers, sorting, formatting
 src/vfs-gio.c         the built-in provider, over GIO
 src/plugin.c          loading plugins
 src/settings.c        the preferences, in ~/.config/manzolo-commander/
+src/i18n.c            the language of the interface, changed while it runs
+po/it.po, po/po.py    the Italian, and the script that builds and checks it
 plugins/example/      a plugin to start from
 tests/                the tests, and three libraries that must be refused
 ```
+
+Another language is a `po/xx.po` like the Italian one, its name in
+`meson.build` and a line in `languages_menu()` of `src/app.c`.
 
 The core never touches a file directly: panels and operations go through
 the provider of each location. That is the line between the core and the

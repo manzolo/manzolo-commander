@@ -3,6 +3,8 @@
 
 #include <gst/gst.h>
 
+#include "../plugin-i18n.h"
+
 #define PLAYER_KEY "mc-media-player"
 
 typedef struct {
@@ -98,7 +100,7 @@ show_play_state (Player *p)
                             p->playing ? "media-playback-pause-symbolic"
                                        : "media-playback-start-symbolic",
                             GTK_ICON_SIZE_BUTTON));
-  gtk_widget_set_tooltip_text (p->play, p->playing ? "Pause" : "Play");
+  gtk_widget_set_tooltip_text (p->play, p->playing ? _("Pause") : _("Play"));
 }
 
 static void
@@ -208,7 +210,7 @@ on_bus (GstBus *bus, GstMessage *message, gpointer data)
         GError *error = NULL;
 
         gst_message_parse_error (message, &error, NULL);
-        show_error (p, error != NULL ? error->message : "It cannot be played");
+        show_error (p, error != NULL ? error->message : _("It cannot be played"));
         g_clear_error (&error);
         p->playing = FALSE;
         show_play_state (p);
@@ -498,7 +500,7 @@ mc_media_player_new (const gchar *uri)
     {
       if (sink != NULL)
         gst_object_unref (gst_object_ref_sink (sink));
-      show_error (p, "GStreamer, or its GTK video sink, is not installed");
+      show_error (p, _("GStreamer, or its GTK video sink, is not installed"));
       return p->box;
     }
   g_signal_connect (p->volume, "value-changed",

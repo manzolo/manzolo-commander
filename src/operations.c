@@ -1,5 +1,6 @@
 /* operations.c - copy, move and delete, on any pair of providers. */
 #include "operations.h"
+#include "i18n.h"
 
 #include <string.h>
 
@@ -37,7 +38,7 @@ check_name (const gchar *name, GError **error)
       g_str_equal (name, ".") || g_str_equal (name, ".."))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
-                   "“%s” is not a valid name", name != NULL ? name : "");
+                   _("“%s” is not a valid name"), name != NULL ? name : "");
       return FALSE;
     }
   return TRUE;
@@ -50,7 +51,7 @@ check_writable (const McVfs *vfs, GError **error)
       vfs->remove == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "“%s” is read-only", vfs->description);
+                   _("“%s” is read-only"), vfs->description);
       return FALSE;
     }
   return TRUE;
@@ -77,13 +78,13 @@ check_destination (const McEntry *src, const gchar *dst_uri,
   if (g_str_equal (src->uri, dst_uri))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                   "“%s”: source and destination are the same", src->name);
+                   _("“%s”: source and destination are the same"), src->name);
       return FALSE;
     }
   if (is_folder (src) && uri_is_inside (dst_uri, src->uri))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                   "The folder “%s” cannot go inside itself",
+                   _("The folder “%s” cannot go inside itself"),
                    src->name);
       return FALSE;
     }
@@ -94,7 +95,7 @@ check_destination (const McEntry *src, const gchar *dst_uri,
     {
       g_free (inside);
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                   "“%s” cannot go inside itself", src->name);
+                   _("“%s” cannot go inside itself"), src->name);
       return FALSE;
     }
   g_free (inside);
@@ -114,8 +115,8 @@ check_destination (const McEntry *src, const gchar *dst_uri,
         {
           g_free (at);
           g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-                       "The archive is in the folder “%s”, which cannot be "
-                       "moved into it", src->name);
+                       _("The archive is in the folder “%s”, which cannot be "
+                       "moved into it"), src->name);
           return FALSE;
         }
     }
@@ -434,7 +435,7 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       if (folder)
         {
           g_set_error (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY,
-                       "In the destination “%s” is a folder", src->name);
+                       _("In the destination “%s” is a folder"), src->name);
           return FALSE;
         }
       if (!ctx->overwrite)
@@ -523,8 +524,8 @@ leave_now (McOpContext *ctx, GPtrArray *leaving, GError **error)
 
       if (now != NULL && (now->size != src->size || now->mtime != src->mtime))
         g_set_error (&local_error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
-                     "“%s” changed while it was being moved: it was copied, "
-                     "and left where it is", src->name);
+                     _("“%s” changed while it was being moved: it was copied, "
+                     "and left where it is"), src->name);
       else
         vfs->remove (src->uri, NULL, &local_error);
       mc_entry_free (now);
@@ -552,7 +553,7 @@ mc_op_end (McOpContext *ctx, gboolean ok, GError **error)
   leaving = g_steal_pointer (&ctx->leaving);
   dropped = mc_vfs_batch_changed ();
   if (ok && dropped)
-    report (ctx, "Writing the archive…");
+    report (ctx, _("Writing the archive…"));
   if (ok)
     ok = mc_vfs_batch_end (TRUE, ctx->cancellable, error);
   else
@@ -668,7 +669,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       if (folder)
         {
           g_set_error (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY,
-                       "In the destination “%s” is a folder", src->name);
+                       _("In the destination “%s” is a folder"), src->name);
           return FALSE;
         }
       if (!ctx->overwrite)
@@ -731,7 +732,7 @@ transfer (const gchar *src_uri, const gchar *dst_dir_uri,
   if (removes_source && src_vfs->remove == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "“%s” is read-only", src_vfs->description);
+                   _("“%s” is read-only"), src_vfs->description);
       return FALSE;
     }
   if (new_name != NULL && !check_name (new_name, error))
@@ -775,7 +776,7 @@ mc_op_describe_progress (guint64 done, guint64 total, gdouble *fraction)
   *fraction = (gdouble) done / (gdouble) total;
   d = g_format_size (done);
   t = g_format_size (total);
-  text = g_strdup_printf ("%s of %s", d, t);
+  text = g_strdup_printf (_("%s of %s"), d, t);
   g_free (d);
   g_free (t);
   return text;
@@ -829,7 +830,7 @@ mc_op_delete (const gchar *uri, McOpContext *ctx, GError **error)
   if (vfs->remove == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "“%s” is read-only", vfs->description);
+                   _("“%s” is read-only"), vfs->description);
       return FALSE;
     }
   entry = vfs->stat (uri, ctx->cancellable, error);
@@ -872,7 +873,7 @@ mc_op_trash (const gchar *uri, McOpContext *ctx, GError **error)
   if (mc_op_in_trash (uri))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "It is already in the wastebasket");
+                   _("It is already in the wastebasket"));
       return FALSE;
     }
   /* Only the built-in provider's files are GIO's: a plugin's location has
@@ -880,7 +881,7 @@ mc_op_trash (const gchar *uri, McOpContext *ctx, GError **error)
   if (vfs != mc_vfs_gio ())
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "“%s” has no wastebasket", vfs->description);
+                   _("“%s” has no wastebasket"), vfs->description);
       return FALSE;
     }
   file = g_file_new_for_uri (uri);
@@ -897,7 +898,7 @@ mc_op_trash (const gchar *uri, McOpContext *ctx, GError **error)
       {
         g_clear_error (&problem);
         g_set_error (&problem, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                     "“%s” is no longer there", name);
+                     _("“%s” is no longer there"), name);
       }
     if (problem != NULL)
       g_propagate_error (error, problem);
@@ -925,8 +926,8 @@ mc_op_restore (const gchar *uri, gchar **restored_uri, GError **error)
   if (!g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH))
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "Where it came from is not known: only what is in the "
-                   "wastebasket can be put back");
+                   _("Where it came from is not known: only what is in the "
+                   "wastebasket can be put back"));
       goto out;
     }
   target = g_file_new_for_path (g_file_info_get_attribute_byte_string (
@@ -936,7 +937,7 @@ mc_op_restore (const gchar *uri, gchar **restored_uri, GError **error)
       gchar *shown = g_file_get_parse_name (target);
 
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                   "“%s” is there again: rename or move it first", shown);
+                   _("“%s” is there again: rename or move it first"), shown);
       g_free (shown);
       goto out;
     }
@@ -1048,7 +1049,7 @@ mc_op_rename (const gchar *uri, const gchar *new_name, GError **error)
   if (vfs->rename == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                   "“%s” is read-only", vfs->description);
+                   _("“%s” is read-only"), vfs->description);
       return FALSE;
     }
   return vfs->rename (uri, new_name, NULL, error);

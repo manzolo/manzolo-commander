@@ -6,6 +6,8 @@
 
 #include "archive-list.h"
 
+#include "../plugin-i18n.h"
+
 #define MAX_ITEMS 200
 #define MAX_ENTRIES 100000
 
@@ -86,15 +88,15 @@ summary_text (const ArchiveListing *l)
   gchar   *size = g_format_size (l->size);
   GString *text = g_string_new (NULL);
 
-  g_string_append_printf (text, l->files == 1 ? "%u file" : "%u files",
+  g_string_append_printf (text, l->files == 1 ? _("%u file") : _("%u files"),
                           l->files);
   if (l->dirs > 0)
-    g_string_append_printf (text, l->dirs == 1 ? ", %u folder"
-                                               : ", %u folders",
+    g_string_append_printf (text, l->dirs == 1 ? _(", %u folder")
+                                               : _(", %u folders"),
                             l->dirs);
-  g_string_append_printf (text, " · %s unpacked", size);
+  g_string_append_printf (text, _(" · %s unpacked"), size);
   if (l->incomplete)
-    g_string_append (text, " · or more: not read to the end");
+    g_string_append (text, _(" · or more: not read to the end"));
   g_free (size);
   return g_string_free (text, FALSE);
 }
@@ -119,7 +121,7 @@ items_text (const ArchiveListing *l)
       g_free (size);
     }
   if (l->files + l->dirs > l->items->len)
-    g_string_append_printf (text, "%10s  … %u more\n", "",
+    g_string_append_printf (text, _("%10s  … %u more\n"), "",
                             l->files + l->dirs - l->items->len);
   if (text->len > 0)
     g_string_truncate (text, text->len - 1);
@@ -167,7 +169,7 @@ on_listed (GObject *source, GAsyncResult *result, gpointer user_data)
         show_listing (job->box, listing);
       else
         {
-          gchar     *text = g_strdup_printf ("The archive cannot be read: %s",
+          gchar     *text = g_strdup_printf (_("The archive cannot be read: %s"),
                                              error->message);
           GtkWidget *label = gtk_label_new (text);
 
@@ -218,9 +220,10 @@ static const McPreviewer archive_previewer = {
 };
 
 MC_PLUGIN_DEFINE ("archive-preview",
-                  "What zip, tar, 7z and other archives hold, in the preview",
+                  N_ ("What zip, tar, 7z and other archives hold, in the preview"),
                   "1.0")
 {
+  plugin_translate = host_api->translate;
   host_api->register_previewer (&archive_previewer);
   return TRUE;
 }

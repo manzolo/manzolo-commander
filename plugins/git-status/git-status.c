@@ -4,6 +4,8 @@
 
 #include "git-status-core.h"
 
+#include "../plugin-i18n.h"
+
 static McDecoration *
 read_folder (const gchar *folder_uri, GCancellable *cancellable,
              gpointer user_data)
@@ -20,9 +22,10 @@ static const McDecorator decorator = {
   "git-status.status", read_folder, NULL
 };
 
-MC_PLUGIN_DEFINE ("git-status", "The state of the files in a git repository",
+MC_PLUGIN_DEFINE ("git-status", N_ ("The state of the files in a git repository"),
                   "1.0")
 {
+  plugin_translate = host_api->translate;
   host_api->register_decorator (&decorator);
   return TRUE;
 }

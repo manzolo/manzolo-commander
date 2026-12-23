@@ -13,6 +13,8 @@
 
 #include "archive-store.h"
 
+#include "../plugin-i18n.h"
+
 #define SCHEME "mcarchive://"
 
 /* ---- locations ------------------------------------------------------------- */
@@ -42,7 +44,7 @@ parse (const gchar *uri, gchar **inner, GError **error)
   if (path == NULL)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
-                   "Not the location of an archive");
+                   _("Not the location of an archive"));
       if (inner != NULL)
         g_clear_pointer (inner, g_free);
     }
@@ -392,7 +394,7 @@ find (Store *store, const gchar *inner, GError **error)
 
   if (node == NULL)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                 "It is not in the archive");
+                 _("It is not in the archive"));
   return node;
 }
 
@@ -444,7 +446,7 @@ list (const gchar *uri, GCancellable *cancellable, GError **error)
     }
   else if (store != NULL && error != NULL && *error == NULL)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY,
-                 "It is not a folder");
+                 _("It is not a folder"));
   store_free (store);
   g_free (inner);
   g_free (path);
@@ -488,10 +490,10 @@ open_read (const gchar *uri, GCancellable *cancellable, GError **error)
       node = store_follow (store, node);
       if (node == NULL)
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                     "The link leads to nothing in the archive");
+                     _("The link leads to nothing in the archive"));
       else if (node->children != NULL)
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_IS_DIRECTORY,
-                     "It is a folder");
+                     _("It is a folder"));
       else
         stream = store_read (store, node, batch != NULL ? &batch->reader : NULL,
                              cancellable, error);
@@ -604,7 +606,7 @@ move_item (const gchar *src, const gchar *dst, gboolean overwrite,
         ok = change (src, do_move, &move, cancellable, error);
       else
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                     "From one archive to another it is a copy");
+                     _("From one archive to another it is a copy"));
       g_free (to);
     }
   g_free (to_archive);
@@ -704,10 +706,10 @@ can_put (const gchar *uri, gboolean overwrite, GCancellable *cancellable,
     ;
   else if (store_read_only (store) != NULL)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_READ_ONLY,
-                 "This archive cannot be changed: %s", store_read_only (store));
+                 _("This archive cannot be changed: %s"), store_read_only (store));
   else if (!overwrite && store_find (store, inner) != NULL)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
-                 "“%s” is already in the archive", inner);
+                 _("“%s” is already in the archive"), inner);
   else
     ok = TRUE;
   store_free (store);
@@ -778,7 +780,7 @@ sweep (void)
 
 static const McVfs vfs = {
   .id = "archives",
-  .description = "Archives",
+  .description = N_ ("Archives"),
   .handles = handles,
   .list = list,
   .stat = stat_entry,
@@ -801,8 +803,9 @@ static const McVfsBatch batch = {
   .end = batch_end,
 };
 
-MC_PLUGIN_DEFINE ("archives", "Archives as folders, to be changed too", "1.0")
+MC_PLUGIN_DEFINE ("archives", N_ ("Archives as folders, to be changed too"), "1.0")
 {
+  plugin_translate = host_api->translate;
   sweep ();
   host_api->register_vfs (&vfs);
   host_api->register_vfs_batch (&vfs, &batch);

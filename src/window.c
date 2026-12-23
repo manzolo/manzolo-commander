@@ -10,6 +10,7 @@
 #include "bookmarks.h"
 #include "drives.h"
 #include "dirsize.h"
+#include "i18n.h"
 #include "localcopy.h"
 #include "operations.h"
 #include "panel.h"
@@ -210,8 +211,8 @@ mc_window_log_activity (GtkWidget *window, const gchar *message)
   /* An error says so: in red, with a sign. The messages of a failure all
    * start with "Error —" or say what "stopped". */
   {
-    gboolean error = g_str_has_prefix (message, "Error") ||
-                     strstr (message, " stopped: ") != NULL;
+    gboolean error = g_str_has_prefix (message, _("Error")) ||
+                     strstr (message, _(" stopped: ")) != NULL;
     GtkStyleContext *style = gtk_widget_get_style_context (w->activity_latest);
 
     if (error)
@@ -262,8 +263,8 @@ build_activity (McWindow *w)
   gtk_widget_set_name (w->activity_box, "activity-log");
   gtk_style_context_add_class (gtk_widget_get_style_context (w->activity_box),
                                "mc-activity");
-  w->activity_button = gtk_toggle_button_new_with_label ("Activity Log");
-  gtk_widget_set_tooltip_text (w->activity_button, "Show or hide recent activity");
+  w->activity_button = gtk_toggle_button_new_with_label (_("Activity Log"));
+  gtk_widget_set_tooltip_text (w->activity_button, _("Show or hide recent activity"));
   gtk_widget_set_can_focus (w->activity_button, FALSE);
   /* Flat, with an arrow that says whether the log is open. */
   gtk_button_set_relief (GTK_BUTTON (w->activity_button), GTK_RELIEF_NONE);
@@ -365,7 +366,7 @@ notify (McWindow *w, GtkMessageType type, const gchar *format, ...)
   text = g_strdup_vprintf (format, args);
   va_end (args);
   if (type == GTK_MESSAGE_ERROR)
-    log_activity (w, "Error — %s", text);
+    log_activity (w, _("Error — %s"), text);
   gtk_label_set_text (GTK_LABEL (w->notice_label), text);
   gtk_info_bar_set_message_type (GTK_INFO_BAR (w->notice_bar), type);
   gtk_revealer_set_reveal_child (GTK_REVEALER (w->notice), TRUE);
@@ -466,7 +467,7 @@ show_error_dialog (McWindow *w, const gchar *summary, const gchar *detail)
   if (is_asking (w))
     show_error (w, summary, detail);
   else
-    ask_choice (w, NULL, summary, NULL, detail, "Close", GTK_RESPONSE_CANCEL,
+    ask_choice (w, NULL, summary, NULL, detail, _("Close"), GTK_RESPONSE_CANCEL,
                 NULL);
 }
 
@@ -531,17 +532,17 @@ job_title (JobKind kind)
     {
     case JOB_COPY:
     case JOB_SYNC:
-      return "Copying";
+      return _("Copying");
     case JOB_MOVE:
-      return "Moving";
+      return _("Moving");
     case JOB_FETCH:
-      return "Taking out of the archive";
+      return _("Taking out of the archive");
     case JOB_TRASH:
-      return "Moving to the wastebasket";
+      return _("Moving to the wastebasket");
     case JOB_EMPTY_TRASH:
-      return "Emptying the wastebasket";
+      return _("Emptying the wastebasket");
     default:
-      return "Deleting";
+      return _("Deleting");
     }
 }
 
@@ -654,38 +655,38 @@ log_job_result (Job *job)
   if (job->kind == JOB_FETCH)
     {
       if (job->error != NULL)
-        log_activity (job->w, "Error — Not taken out of the archive: %s",
+        log_activity (job->w, _("Error — Not taken out of the archive: %s"),
                       job->error->message);
       return;
     }
   if (job->kind == JOB_EMPTY_TRASH)
     {
       if (job->error != NULL)
-        log_activity (job->w, "Error — Emptying the wastebasket stopped: %s "
-                      "(%u deleted)", job->error->message,
+        log_activity (job->w, _("Error — Emptying the wastebasket stopped: %s "
+                      "(%u deleted)"), job->error->message,
                       job->context.files_done);
       else
-        log_activity (job->w, "Emptied the wastebasket: %u %s deleted for good",
+        log_activity (job->w, _("Emptied the wastebasket: %u %s deleted for good"),
                       job->context.files_done,
-                      job->context.files_done == 1 ? "item" : "items");
+                      job->context.files_done == 1 ? _("item") : _("items"));
       return;
     }
   if (job->kind == JOB_SYNC)
     {
       if (job->error != NULL)
-        log_activity (job->w, "Error — Making the folders equal stopped: %s "
-                      "(%u copied)", job->error->message,
+        log_activity (job->w, _("Error — Making the folders equal stopped: %s "
+                      "(%u copied)"), job->error->message,
                       job->context.files_done);
       else if (job->context.files_skipped > 0)
-        log_activity (job->w, "Made the two folders equal: %u %s copied, %u "
-                      "left alone, changed since the comparison",
+        log_activity (job->w, _("Made the two folders equal: %u %s copied, %u "
+                      "left alone, changed since the comparison"),
                       job->context.files_done,
-                      job->context.files_done == 1 ? "file" : "files",
+                      job->context.files_done == 1 ? _("file") : _("files"),
                       job->context.files_skipped);
       else
-        log_activity (job->w, "Made the two folders equal: %u %s copied",
+        log_activity (job->w, _("Made the two folders equal: %u %s copied"),
                       job->context.files_done,
-                      job->context.files_done == 1 ? "file" : "files");
+                      job->context.files_done == 1 ? _("file") : _("files"));
       return;
     }
   if (job->kind == JOB_TRASH && job->error == NULL)
@@ -696,8 +697,8 @@ log_job_result (Job *job)
           ? mc_vfs_for_uri (parent)->display_name (parent)
           : g_strdup (first->uri);
 
-      log_activity (job->w, "Moved %u %s from %s to the wastebasket",
-                    job->items->len, job->items->len == 1 ? "item" : "items",
+      log_activity (job->w, _("Moved %u %s from %s to the wastebasket"),
+                    job->items->len, job->items->len == 1 ? _("item") : _("items"),
                     shown);
       g_free (shown);
       g_free (parent);
@@ -709,8 +710,8 @@ log_job_result (Job *job)
 static void
 log_job_result_general (Job *job)
 {
-  const gchar *verb = job->kind == JOB_COPY ? "Copied"
-                      : job->kind == JOB_MOVE ? "Moved" : "Deleted";
+  const gchar *verb = job->kind == JOB_COPY ? _("Copied")
+                      : job->kind == JOB_MOVE ? _("Moved") : _("Deleted");
   const McEntry *first = g_ptr_array_index (job->items, 0);
   gchar *uri = job->dst_dir != NULL
       ? (job->new_name != NULL
@@ -720,21 +721,21 @@ log_job_result_general (Job *job)
   gchar *shown = uri != NULL ? mc_vfs_for_uri (uri)->display_name (uri)
                               : g_strdup (first->uri);
   const gchar *where = job->kind == JOB_DELETE || job->kind == JOB_TRASH
-                          ? "from" : "to";
+                          ? _("from") : _("to");
 
   if (job->error != NULL)
-    log_activity (job->w, "%s — %s %s %s stopped: %s (%u completed, %u skipped)",
+    log_activity (job->w, _("%s — %s %s %s stopped: %s (%u completed, %u skipped)"),
                   g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
-                      ? "Cancelled" : "Error",
+                      ? _("Cancelled") : _("Error"),
                   job_title (job->kind), where, shown, job->error->message,
                   job->context.files_done, job->context.files_skipped);
   else if (job->context.files_skipped > 0)
-    log_activity (job->w, "%s %s %s finished: %u completed, %u skipped",
+    log_activity (job->w, _("%s %s %s finished: %u completed, %u skipped"),
                   job_title (job->kind), where, shown,
                   job->context.files_done, job->context.files_skipped);
   else
     log_activity (job->w, "%s %u %s %s %s", verb, job->items->len,
-                  job->items->len == 1 ? "item" : "items", where, shown);
+                  job->items->len == 1 ? _("item") : _("items"), where, shown);
   g_free (shown);
   g_free (uri);
 }
@@ -754,17 +755,17 @@ offer_delete_for_good (McWindow *w, Job *job)
   guint          left = job->items->len - job->stopped_at;
   gchar         *name = g_filename_display_name (item->name);
   gchar         *question = left == 1
-      ? g_strdup_printf ("“%s” cannot go to the wastebasket. Delete it for good?",
+      ? g_strdup_printf (_("“%s” cannot go to the wastebasket. Delete it for good?"),
                          name)
-      : g_strdup_printf ("“%s” and %u more cannot go to the wastebasket. "
-                         "Delete them for good?", name, left - 1);
-  gchar         *detail = g_strdup_printf ("%s. Deleted for good, they "
-                                           "cannot be brought back.",
+      : g_strdup_printf (_("“%s” and %u more cannot go to the wastebasket. "
+                         "Delete them for good?"), name, left - 1);
+  gchar         *detail = g_strdup_printf (_("%s. Deleted for good, they "
+                                           "cannot be brought back."),
                                            job->error->message);
 
   if (ask_choice (w, "delete", question, NULL, detail,
-                  "Delete for Good", GTK_RESPONSE_YES,
-                  "Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+                  _("Delete for Good"), GTK_RESPONSE_YES,
+                  _("Cancel"), GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
     {
       GPtrArray *rest = g_ptr_array_new_with_free_func (
           (GDestroyNotify) mc_entry_free);
@@ -862,7 +863,7 @@ job_finish (Job *job)
     offer_delete_for_good (w, job);
   else if (job->error != NULL &&
       !g_error_matches (job->error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-    show_error_dialog (w, "The operation stopped", job->error->message);
+    show_error_dialog (w, _("The operation stopped"), job->error->message);
   if (job->copy != NULL)
     {
       g_ptr_array_add (w->copies, job->copy);
@@ -946,7 +947,7 @@ on_job_response (GtkDialog *dialog, gint response, gpointer user_data)
   Job *job = user_data;
 
   g_cancellable_cancel (job->context.cancellable);
-  gtk_label_set_text (GTK_LABEL (job->label), "Stopping…");
+  gtk_label_set_text (GTK_LABEL (job->label), _("Stopping…"));
 }
 
 static gboolean
@@ -975,7 +976,7 @@ job_new (McWindow *w, JobKind kind, GPtrArray *items)
   job->dialog = gtk_dialog_new_with_buttons (
       job_title (kind), GTK_WINDOW (w->window),
       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-      "_Stop", GTK_RESPONSE_CANCEL, NULL);
+      _("_Stop"), GTK_RESPONSE_CANCEL, NULL);
   job->label = gtk_label_new ("");
   job->bar = gtk_progress_bar_new ();
   gtk_label_set_xalign (GTK_LABEL (job->label), 0.0);
@@ -1097,7 +1098,7 @@ do_change (McWindow *w, const gchar *uri, void (*work) (gpointer data),
   update_commands (w);
   waiting.loop = g_main_loop_new (NULL, FALSE);
   waiting.dialog = gtk_dialog_new ();
-  gtk_window_set_title (GTK_WINDOW (waiting.dialog), "Archive");
+  gtk_window_set_title (GTK_WINDOW (waiting.dialog), _("Archive"));
   gtk_window_set_transient_for (GTK_WINDOW (waiting.dialog),
                                 GTK_WINDOW (w->window));
   gtk_window_set_modal (GTK_WINDOW (waiting.dialog), TRUE);
@@ -1105,7 +1106,7 @@ do_change (McWindow *w, const gchar *uri, void (*work) (gpointer data),
                     NULL);
   content = gtk_dialog_get_content_area (GTK_DIALOG (waiting.dialog));
   g_object_set (content, "margin", 12, "spacing", 8, NULL);
-  label = gtk_label_new ("Writing the archive…");
+  label = gtk_label_new (_("Writing the archive…"));
   waiting.bar = gtk_progress_bar_new ();
   gtk_widget_set_size_request (waiting.bar, 420, -1);
   gtk_box_pack_start (GTK_BOX (content), label, FALSE, FALSE, 0);
@@ -1200,9 +1201,9 @@ join (GString *text, const gchar *part)
 }
 
 static gchar *
-plural (guint n, const gchar *thing)
+plural (guint n, const gchar *one, const gchar *many)
 {
-  return g_strdup_printf ("%u %s%s", n, thing, n == 1 ? "" : "s");
+  return g_strdup_printf ("%u %s", n, n == 1 ? one : many);
 }
 
 static void
@@ -1213,8 +1214,8 @@ about_show (About *a)
 
   if (a->folders->len > 0 && counted)
     {
-      gchar *dirs = plural (a->dirs, "folder");
-      gchar *files = plural (a->files, "file");
+      gchar *dirs = plural (a->dirs, _("folder"), _("folders"));
+      gchar *files = plural (a->files, _("file"), _("files"));
       gchar *both = g_strdup_printf ("%s, %s", dirs, files);
 
       join (text, both);
@@ -1225,14 +1226,14 @@ about_show (About *a)
   if (counted)
     {
       gchar *size = g_format_size (a->bytes);
-      gchar *known = g_strconcat (a->partial ? "at least " : "", size, NULL);
+      gchar *known = g_strconcat (a->partial ? _("at least ") : "", size, NULL);
 
       join (text, known);
       g_free (known);
       g_free (size);
     }
   else
-    join (text, "counting…");
+    join (text, _("counting…"));
   join (text, a->from);
   mc_sheet_set_detail (a->sheet, text->str);
   g_string_free (text, TRUE);
@@ -1307,7 +1308,7 @@ tell_about (McSheet *sheet, const GPtrArray *items, gboolean names,
           g_free (name);
         }
       if (items->len > 3)
-        g_string_append_printf (text, " and %u more", items->len - 3);
+        g_string_append_printf (text, _(" and %u more"), items->len - 3);
       a->names = g_string_free (text, FALSE);
     }
   about_show (a);
@@ -1345,7 +1346,7 @@ title_for (const gchar *verb, const GPtrArray *items, const gchar *end)
   gchar         *name, *title;
 
   if (items->len > 1)
-    return g_strdup_printf ("%s %u items%s", verb, items->len, end);
+    return g_strdup_printf (_("%s %u items%s"), verb, items->len, end);
   name = g_filename_display_name (first->name);
   title = g_strdup_printf ("%s “%s”%s", verb, name, end);
   g_free (name);
@@ -1363,10 +1364,10 @@ ask_removal (McWindow *w, const GPtrArray *items, const gchar *question,
 
   mc_sheet_set_note (sheet, text, FALSE);
   if (for_good)
-    mc_sheet_add_answer (sheet, "Delete for Good", GTK_RESPONSE_YES);
-  mc_sheet_add_answer (sheet, "Cancel", GTK_RESPONSE_CANCEL);
+    mc_sheet_add_answer (sheet, _("Delete for Good"), GTK_RESPONSE_YES);
+  mc_sheet_add_answer (sheet, _("Cancel"), GTK_RESPONSE_CANCEL);
   if (!for_good)
-    mc_sheet_add_answer (sheet, "Move to Wastebasket", GTK_RESPONSE_YES);
+    mc_sheet_add_answer (sheet, _("Move to Wastebasket"), GTK_RESPONSE_YES);
   response = mc_sheet_run (sheet, NULL);
   stop_telling (telling);
   mc_sheet_free (sheet);
@@ -1405,7 +1406,7 @@ resolve_destination (const gchar *dest_uri, guint n_items, gchar **dst_dir,
       mc_entry_free (parent_entry);
       g_free (parent);
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY,
-                           "The destination is not an existing folder");
+                           _("The destination is not an existing folder"));
       return FALSE;
     }
   mc_entry_free (parent_entry);
@@ -1443,8 +1444,8 @@ copy_name (const gchar *dir, const gchar *name, gboolean is_dir)
     {
       g_free (candidate);
       candidate = n == 1
-          ? g_strdup_printf ("%s (copy)%s", stem, extension)
-          : g_strdup_printf ("%s (copy %d)%s", stem, n, extension);
+          ? g_strdup_printf (_("%s (copy)%s"), stem, extension)
+          : g_strdup_printf (_("%s (copy %d)%s"), stem, n, extension);
       if (!mc_op_exists (dir, candidate))
         break;
     }
@@ -1476,9 +1477,9 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
           {
             gchar *name = g_filename_display_name (item->name);
             gchar *text = g_strdup_printf (
-                "“%s” would go onto itself: give it another name.", name);
+                _("“%s” would go onto itself: give it another name."), name);
 
-            show_error (w, move ? "Cannot move" : "Cannot copy", text);
+            show_error (w, move ? _("Cannot move") : _("Cannot copy"), text);
             g_free (text);
             g_free (name);
             g_ptr_array_unref (items);
@@ -1497,16 +1498,16 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
   if (conflicts > 0)
     {
       gchar *question = g_strdup_printf (
-          conflicts == 1 ? "%u item is already in the destination"
-                         : "%u items are already in the destination",
+          conflicts == 1 ? _("%u item is already in the destination")
+                         : _("%u items are already in the destination"),
           conflicts);
       gint   response = ask_choice (
           w, move ? "move" : "copy", question, NULL,
-          "Folders of the same name are merged. Files of the same name "
-          "can be skipped or overwritten.",
-          "Cancel", GTK_RESPONSE_CANCEL,
-          "Overwrite", GTK_RESPONSE_YES,
-          "Skip", GTK_RESPONSE_NO, NULL);
+          _("Folders of the same name are merged. Files of the same name "
+          "can be skipped or overwritten."),
+          _("Cancel"), GTK_RESPONSE_CANCEL,
+          _("Overwrite"), GTK_RESPONSE_YES,
+          _("Skip"), GTK_RESPONSE_NO, NULL);
 
       g_free (question);
       if (response != GTK_RESPONSE_YES && response != GTK_RESPONSE_NO)
@@ -1600,7 +1601,7 @@ on_room_known (GObject *source, GAsyncResult *result, gpointer user_data)
     {
       gchar *size = g_format_size (g_file_info_get_attribute_uint64 (
           info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE));
-      gchar *text = g_strdup_printf ("%s free there", size);
+      gchar *text = g_strdup_printf (_("%s free there"), size);
 
       mc_sheet_set_note (d->sheet, text, FALSE);
       g_free (text);
@@ -1667,9 +1668,9 @@ static const gchar *
 wrong_name (const gchar *name)
 {
   if (strchr (name, '/') != NULL)
-    return "A name cannot have “/” in it";
+    return _("A name cannot have “/” in it");
   if (g_str_equal (name, ".") || g_str_equal (name, ".."))
-    return "This name is taken by the system";
+    return _("This name is taken by the system");
   return NULL;
 }
 
@@ -1699,17 +1700,17 @@ check_destination (McSheet *sheet, gpointer user_data)
   if (wrong == NULL &&
       (uri == NULL || !resolve_destination (uri, d->items->len, &d->dst_dir,
                                             &d->new_name, &error)))
-    wrong = "There is no such folder";
+    wrong = _("There is no such folder");
   else if (wrong == NULL && d->new_name != NULL &&
            !g_str_equal (name, d->proposed))
-    wrong = "There is no such folder";
+    wrong = _("There is no such folder");
   if (wrong == NULL && d->new_name == NULL && name != NULL &&
       !g_str_equal (name, own_name))
     d->new_name = g_filename_from_utf8 (name, -1, NULL, NULL, NULL);
   if (wrong == NULL && g_strcmp0 (from, d->dst_dir) == 0 &&
       (d->new_name == NULL || g_str_equal (d->new_name, first->name)))
-    wrong = d->name != NULL ? "It is there already: give it another name"
-                            : "They are there already";
+    wrong = d->name != NULL ? _("It is there already: give it another name")
+                            : _("They are there already");
   if (wrong != NULL)
     {
       forget_room (d);
@@ -1786,7 +1787,7 @@ recent_chips (Destination *d)
   const gchar     *here = mc_panel_get_location (active_panel (d->w));
   const gchar     *there = mc_panel_get_location (other_panel (d->w));
   GtkWidget       *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget       *title = gtk_label_new ("Recent");
+  GtkWidget       *title = gtk_label_new (_("Recent"));
   guint            i, n = 0;
 
   gtk_widget_set_name (row, "sheet-recent");
@@ -1857,9 +1858,9 @@ transfer (McWindow *w, gboolean move)
     }
 
   first = g_ptr_array_index (d.items, 0);
-  title = title_for (move ? "Move" : "Copy", d.items, "");
+  title = title_for (move ? _("Move") : _("Copy"), d.items, "");
   folder = folder_name (mc_panel_get_location (active_panel (w)));
-  from = g_strdup_printf ("from %s", folder);
+  from = g_strdup_printf (_("from %s"), folder);
   d.sheet = sheet_new (w, move ? "move" : "copy", title, NULL);
   telling = tell_about (d.sheet, d.items, FALSE, from);
   g_free (from);
@@ -1871,7 +1872,7 @@ transfer (McWindow *w, gboolean move)
   gtk_widget_set_name (d.to, "sheet-to");
   mc_path_bar_set_show_hidden (d.bar, settings_get ()->show_hidden);
   mc_path_bar_set_text (d.bar, dst_location);
-  mc_sheet_add_field (d.sheet, "To", mc_path_bar_get_widget (d.bar));
+  mc_sheet_add_field (d.sheet, _("To"), mc_path_bar_get_widget (d.bar));
   chips = recent_chips (&d);
   if (chips != NULL)
     gtk_box_pack_start (GTK_BOX (mc_sheet_get_body (d.sheet)), chips, FALSE,
@@ -1884,7 +1885,7 @@ transfer (McWindow *w, gboolean move)
                            : g_strdup (first->name);
 
       d.proposed = g_filename_display_name (name);
-      d.name = mc_sheet_add_entry (d.sheet, "Name", d.proposed);
+      d.name = mc_sheet_add_entry (d.sheet, _("Name"), d.proposed);
       gtk_widget_set_name (d.name, "sheet-name");
       if (beside)
         select_stem (d.name, first->is_dir);
@@ -1892,8 +1893,8 @@ transfer (McWindow *w, gboolean move)
                         G_CALLBACK (on_destination_changed), &d);
       g_free (name);
     }
-  mc_sheet_add_answer (d.sheet, "Cancel", GTK_RESPONSE_CANCEL);
-  mc_sheet_add_answer (d.sheet, move ? "Move" : "Copy", GTK_RESPONSE_OK);
+  mc_sheet_add_answer (d.sheet, _("Cancel"), GTK_RESPONSE_CANCEL);
+  mc_sheet_add_answer (d.sheet, move ? _("Move") : _("Copy"), GTK_RESPONSE_OK);
   mc_sheet_set_check (d.sheet, check_destination, &d);
   g_signal_connect (d.to, "changed", G_CALLBACK (on_destination_changed), &d);
   g_signal_connect_swapped (d.to, "activate", G_CALLBACK (mc_sheet_accept),
@@ -1951,16 +1952,16 @@ delete_for_good (McWindow *w, GPtrArray *items)
 
       question = g_strdup_printf (
           item->is_dir && !item->is_symlink
-              ? "Delete the folder “%s” and everything in it for good?"
-              : "Delete “%s” for good?",
+              ? _("Delete the folder “%s” and everything in it for good?")
+              : _("Delete “%s” for good?"),
           name);
       g_free (name);
     }
   else
-    question = g_strdup_printf ("Delete %u items for good?", items->len);
+    question = g_strdup_printf (_("Delete %u items for good?"), items->len);
 
   if (ask_removal (w, items, question,
-                   "Not to the wastebasket: they cannot be brought back.",
+                   _("Not to the wastebasket: they cannot be brought back."),
                    TRUE))
     job_start (w, JOB_DELETE, items, NULL, NULL, FALSE);
   else
@@ -1983,18 +1984,18 @@ move_to_wastebasket (McWindow *w, GPtrArray *items)
 
       question = g_strdup_printf (
           item->is_dir && !item->is_symlink
-              ? "Move the folder “%s” and everything in it to the wastebasket?"
-              : "Move “%s” to the wastebasket?",
+              ? _("Move the folder “%s” and everything in it to the wastebasket?")
+              : _("Move “%s” to the wastebasket?"),
           name);
       g_free (name);
     }
   else
-    question = g_strdup_printf ("Move %u items to the wastebasket?",
+    question = g_strdup_printf (_("Move %u items to the wastebasket?"),
                                 items->len);
 
   if (ask_removal (w, items, question,
-                   items->len == 1 ? "Ctrl+Z puts it back."
-                                   : "Ctrl+Z puts them back.", FALSE))
+                   items->len == 1 ? _("Ctrl+Z puts it back.")
+                                   : _("Ctrl+Z puts them back."), FALSE))
     job_start (w, JOB_TRASH, items, NULL, NULL, FALSE);
   else
     g_ptr_array_unref (items);
@@ -2074,7 +2075,7 @@ on_restore (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
           g_string_append_printf (failed, "%s%s: %s", failed->len ? "\n" : "",
                                   name, error->message);
-          log_activity (w, "Error — Restoring “%s” failed: %s", name,
+          log_activity (w, _("Error — Restoring “%s” failed: %s"), name,
                         error->message);
           g_free (name);
           g_error_free (error);
@@ -2084,14 +2085,14 @@ on_restore (GSimpleAction *action, GVariant *parameter, gpointer user_data)
     {
       gchar *shown = g_filename_from_uri (last, NULL, NULL);
 
-      log_activity (w, "Put back %u %s from the wastebasket%s%s", done,
-                    done == 1 ? "item" : "items", done == 1 ? ": " : "",
+      log_activity (w, _("Put back %u %s from the wastebasket%s%s"), done,
+                    done == 1 ? _("item") : _("items"), done == 1 ? ": " : "",
                     done == 1 && shown != NULL ? shown : "");
       g_free (shown);
     }
   reload_both (w);
   if (failed->len > 0)
-    show_error_dialog (w, "Not everything could be put back", failed->str);
+    show_error_dialog (w, _("Not everything could be put back"), failed->str);
   g_string_free (failed, TRUE);
   g_free (last);
   g_ptr_array_unref (items);
@@ -2139,14 +2140,14 @@ undo_renames (McWindow *w, Undo *undo)
   do_change (w, undo->folder, make_change, &change);
   error = change.error;
   if (change.ok)
-    log_activity (w, "Took back the names of %u %s", changes,
-                  changes == 1 ? "item" : "items");
+    log_activity (w, _("Took back the names of %u %s"), changes,
+                  changes == 1 ? _("item") : _("items"));
   reload_both (w);
   if (error != NULL)
     {
-      log_activity (w, "Error — Taking back the names stopped: %s",
+      log_activity (w, _("Error — Taking back the names stopped: %s"),
                     error->message);
-      show_error_dialog (w, "The names could not be taken back",
+      show_error_dialog (w, _("The names could not be taken back"),
                          error->message);
       g_error_free (error);
     }
@@ -2157,8 +2158,8 @@ undo_renames (McWindow *w, Undo *undo)
                                                              step->to);
 
       if (!show_in_panels (w, uri))
-        notify (w, GTK_MESSAGE_INFO, "Took back the names of %u %s", changes,
-                changes == 1 ? "item" : "items");
+        notify (w, GTK_MESSAGE_INFO, _("Took back the names of %u %s"), changes,
+                changes == 1 ? _("item") : _("items"));
       g_free (uri);
     }
 }
@@ -2207,7 +2208,7 @@ on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
           g_string_append_printf (failed, "%s%s", failed->len ? "\n" : "",
                                   error->message);
-          log_activity (w, "Error — Putting back from the wastebasket: %s",
+          log_activity (w, _("Error — Putting back from the wastebasket: %s"),
                         error->message);
           g_error_free (error);
           if (again)
@@ -2228,19 +2229,19 @@ on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       gchar *path = g_filename_from_uri (first, NULL, NULL);
       gchar *shown = g_filename_display_name (path);
 
-      log_activity (w, "Put back %u %s from the wastebasket%s%s", done,
-                    done == 1 ? "item" : "items", done == 1 ? ": " : "",
+      log_activity (w, _("Put back %u %s from the wastebasket%s%s"), done,
+                    done == 1 ? _("item") : _("items"), done == 1 ? ": " : "",
                     done == 1 ? shown : "");
       if (!show_in_panels (w, first))
         notify (w, GTK_MESSAGE_INFO, done == 1
-                    ? "Put back “%s”" : "Put back “%s” and what went with it",
+                    ? _("Put back “%s”") : _("Put back “%s” and what went with it"),
                 shown);
       g_free (shown);
       g_free (path);
     }
   update_commands (w);
   if (failed->len > 0)
-    show_error_dialog (w, "Not everything could be put back", failed->str);
+    show_error_dialog (w, _("Not everything could be put back"), failed->str);
   g_string_free (failed, TRUE);
   g_free (first);
 }
@@ -2252,11 +2253,11 @@ on_empty_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
   if (w->busy)
     return;
-  if (ask_choice (w, "delete", "Empty the wastebasket?", NULL,
-                  "Everything in it is deleted for good: it cannot be "
-                  "brought back.",
-                  "Empty", GTK_RESPONSE_YES,
-                  "Cancel", GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+  if (ask_choice (w, "delete", _("Empty the wastebasket?"), NULL,
+                  _("Everything in it is deleted for good: it cannot be "
+                  "brought back."),
+                  _("Empty"), GTK_RESPONSE_YES,
+                  _("Cancel"), GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
     job_start (w, JOB_EMPTY_TRASH,
                g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free),
                NULL, NULL, FALSE);
@@ -2313,8 +2314,8 @@ on_multi_rename (GSimpleAction *action, GVariant *parameter,
       back = mc_rename_reverse (steps);
       mc_rename_count (back, &changes, &problems);
       if (changes > 0)
-        log_activity (w, "Renamed %u %s in %s", changes,
-                      changes == 1 ? "item" : "items", shown);
+        log_activity (w, _("Renamed %u %s in %s"), changes,
+                      changes == 1 ? _("item") : _("items"), shown);
       reload_both (w);
       if (back->len > 0)
         {
@@ -2329,9 +2330,9 @@ on_multi_rename (GSimpleAction *action, GVariant *parameter,
       update_commands (w);
       if (error != NULL)
         {
-          log_activity (w, "Error — Renaming stopped: %s", error->message);
-          show_error_dialog (w, back->len > 0 ? "Not every file was renamed"
-                                              : "No file was renamed",
+          log_activity (w, _("Error — Renaming stopped: %s"), error->message);
+          show_error_dialog (w, back->len > 0 ? _("Not every file was renamed")
+                                              : _("No file was renamed"),
                              error->message);
           g_error_free (error);
         }
@@ -2473,11 +2474,11 @@ try_name (McSheet *sheet, gpointer user_data)
   do_change (n->w, n->change->uri, make_change, n->change);
   if (n->change->ok)
     return TRUE;
-  log_activity (n->w, "Error — %s: %s", n->failure, n->change->error->message);
+  log_activity (n->w, _("Error — %s: %s"), n->failure, n->change->error->message);
   mc_sheet_set_note (
       sheet,
       g_error_matches (n->change->error, G_IO_ERROR, G_IO_ERROR_EXISTS)
-          ? "There is already one with this name"
+          ? _("There is already one with this name")
           : n->change->error->message,
       TRUE);
   g_clear_error (&n->change->error);
@@ -2498,7 +2499,7 @@ ask_name (McWindow *w, const gchar *icon, const gchar *title,
   n.entry = mc_sheet_add_entry (sheet, label, old_name);
   gtk_widget_set_name (n.entry, "sheet-name");
   select_stem (n.entry, is_dir);
-  mc_sheet_add_answer (sheet, "Cancel", GTK_RESPONSE_CANCEL);
+  mc_sheet_add_answer (sheet, _("Cancel"), GTK_RESPONSE_CANCEL);
   mc_sheet_add_answer (sheet, answer, GTK_RESPONSE_OK);
   mc_sheet_allow (sheet, old_name != NULL);
   g_signal_connect (n.entry, "changed", G_CALLBACK (on_name_changed), sheet);
@@ -2524,15 +2525,15 @@ create_item (McWindow *w, gboolean folder)
     }
   change.uri = location;
   shown = mc_vfs_for_uri (location)->display_name (location);
-  where = g_strdup_printf ("in %s", shown);
+  where = g_strdup_printf (_("in %s"), shown);
   name = ask_name (w, folder ? "new-folder" : "edit",
-                   folder ? "New folder" : "New file", where, "Name", "Create",
-                   folder ? "Cannot create the folder"
-                          : "Cannot create the file",
+                   folder ? _("New folder") : _("New file"), where, _("Name"), _("Create"),
+                   folder ? _("Cannot create the folder")
+                          : _("Cannot create the file"),
                    NULL, folder, &change);
   if (name != NULL)
     {
-      log_activity (w, "Created %s “%s” in %s", folder ? "folder" : "file",
+      log_activity (w, _("Created %s “%s” in %s"), folder ? _("folder") : _("file"),
                     name, shown);
       reload_both (w);
       mc_panel_select_name (active_panel (w), name);
@@ -2571,7 +2572,7 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (items->len != 1)
     {
       if (items->len > 1)
-        show_error (w, "Items are renamed one at a time", NULL);
+        show_error (w, _("Items are renamed one at a time"), NULL);
       g_ptr_array_unref (items);
       return;
     }
@@ -2580,15 +2581,15 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   old_name = g_filename_display_name (item->name);
   change.uri = item->uri;
   shown = mc_vfs_for_uri (item->uri)->display_name (item->uri);
-  title = title_for ("Rename", items, "");
+  title = title_for (_("Rename"), items, "");
   folder = g_path_get_dirname (shown);
-  where = g_strdup_printf ("in %s", folder);
-  new_name = ask_name (w, "rename", title, where, "New name", "Rename",
-                       "Cannot rename", old_name,
+  where = g_strdup_printf (_("in %s"), folder);
+  new_name = ask_name (w, "rename", title, where, _("New name"), _("Rename"),
+                       _("Cannot rename"), old_name,
                        item->is_dir && !item->is_symlink, &change);
   if (new_name != NULL && !g_str_equal (new_name, old_name))
     {
-      log_activity (w, "Renamed %s to “%s”", shown, new_name);
+      log_activity (w, _("Renamed %s to “%s”"), shown, new_name);
       reload_both (w);
       mc_panel_select_name (active_panel (w), new_name);
     }
@@ -2650,7 +2651,7 @@ open_console (gchar **argv, const gchar *cwd, GError **error)
                                 SW_SHOWNORMAL) > 32;
   if (!ok)
     g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                 "Windows could not start “%s”", argv[0]);
+                 _("Windows could not start “%s”"), argv[0]);
   g_free (program);
   g_free (arguments);
   g_free (dir);
@@ -2721,8 +2722,8 @@ say_it_is_a_copy (McWindow *w, const McEntry *entry)
 {
   gchar *name = g_filename_display_name (entry->name);
 
-  notify (w, GTK_MESSAGE_INFO, "A copy of “%s” is open, only to be read: to "
-          "change it, copy it out of the archive", name);
+  notify (w, GTK_MESSAGE_INFO, _("A copy of “%s” is open, only to be read: to "
+          "change it, copy it out of the archive"), name);
   g_free (name);
 }
 
@@ -2755,7 +2756,7 @@ open_with_default (McWindow *w, const McEntry *entry)
     {
       gchar *description = g_content_type_get_description (type);
 
-      notify (w, GTK_MESSAGE_WARNING, "No program is set to open “%s” (%s)",
+      notify (w, GTK_MESSAGE_WARNING, _("No program is set to open “%s” (%s)"),
               name, description);
       g_free (description);
       g_free (name);
@@ -2769,11 +2770,11 @@ open_with_default (McWindow *w, const McEntry *entry)
   if (ok && is_a_copy (w, entry))
     say_it_is_a_copy (w, entry);
   else if (ok)
-    notify (w, GTK_MESSAGE_INFO, "Opening “%s” with %s", name,
+    notify (w, GTK_MESSAGE_INFO, _("Opening “%s” with %s"), name,
             g_app_info_get_display_name (app));
   else
     {
-      notify (w, GTK_MESSAGE_ERROR, "Cannot open “%s” with %s: %s", name,
+      notify (w, GTK_MESSAGE_ERROR, _("Cannot open “%s” with %s: %s"), name,
               g_app_info_get_display_name (app), error->message);
       g_error_free (error);
     }
@@ -2809,11 +2810,11 @@ open_entry_with (McWindow *w, const McEntry *entry, GAppInfo *app)
   if (ok && is_a_copy (w, entry))
     say_it_is_a_copy (w, entry);
   else if (ok)
-    notify (w, GTK_MESSAGE_INFO, "Opening “%s” with %s", name,
+    notify (w, GTK_MESSAGE_INFO, _("Opening “%s” with %s"), name,
             g_app_info_get_display_name (app));
   else
     {
-      show_error (w, "Cannot open the file", error->message);
+      show_error (w, _("Cannot open the file"), error->message);
       g_error_free (error);
     }
   g_free (name);
@@ -2849,7 +2850,7 @@ on_open_with (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_list_free_full (apps, g_object_unref);
   if (found == NULL)
     {
-      notify (w, GTK_MESSAGE_WARNING, "The program “%s” is not installed", id);
+      notify (w, GTK_MESSAGE_WARNING, _("The program “%s” is not installed"), id);
       return;
     }
   open_entry_with (w, entry, found);
@@ -2957,10 +2958,10 @@ edit_entry (McWindow *w, const McEntry *at, gpointer data)
       if (ok && is_a_copy (w, entry))
         say_it_is_a_copy (w, entry);
       else if (ok)
-        notify (w, GTK_MESSAGE_INFO, "Editing “%s” with %s", name, editor);
+        notify (w, GTK_MESSAGE_INFO, _("Editing “%s” with %s"), name, editor);
       else
         {
-          show_error (w, "Cannot start the editor", error->message);
+          show_error (w, _("Cannot start the editor"), error->message);
           g_error_free (error);
         }
       g_free (name);
@@ -2988,18 +2989,18 @@ on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (dir == NULL)
     {
       notify (w, GTK_MESSAGE_WARNING,
-              "A terminal opens in the folders of the disks: this is not one");
+              _("A terminal opens in the folders of the disks: this is not one"));
       return;
     }
   argv = mc_terminal_command (settings_get ()->terminal, dir);
   if (argv == NULL)
-    show_error (w, "No terminal was found",
-                "Name one in the settings file, as “terminal” under “tools”.");
+    show_error (w, _("No terminal was found"),
+                _("Name one in the settings file, as “terminal” under “tools”."));
   else if (!(launch_hooks.spawn != NULL
                  ? launch_hooks.spawn (argv, dir, &error)
                  : real_spawn (argv, dir, &error)))
     {
-      show_error (w, "Cannot start the terminal", error->message);
+      show_error (w, _("Cannot start the terminal"), error->message);
       g_error_free (error);
     }
   g_strfreev (argv);
@@ -3124,7 +3125,7 @@ on_properties (GSimpleAction *action, GVariant *parameter,
       folder = mc_vfs_for_uri (here)->stat (here, NULL, &error);
       if (folder == NULL)
         {
-          show_error (w, "No properties to show",
+          show_error (w, _("No properties to show"),
                       error != NULL ? error->message : NULL);
           g_clear_error (&error);
           return;
@@ -3148,7 +3149,7 @@ on_folder_size (GSimpleAction *action, GVariant *parameter,
 
   if (mc_panel_measure_folders (active_panel (w)) == 0)
     notify (w, GTK_MESSAGE_INFO, "%s",
-            "No folder to measure: put the cursor on one, or mark some");
+            _("No folder to measure: put the cursor on one, or mark some"));
 }
 
 /* ---- plugin actions ----------------------------------------------------- */
@@ -3201,14 +3202,14 @@ describe_preview (McWindow *w, gint side, const McEntry *entry)
 
   if (!file)
     {
-      gtk_label_set_text (GTK_LABEL (w->preview_kind[side]), "Preview");
+      gtk_label_set_text (GTK_LABEL (w->preview_kind[side]), _("Preview"));
       gtk_label_set_text (GTK_LABEL (w->preview_file[side]), "");
       gtk_label_set_text (GTK_LABEL (w->preview_details[side]), "");
       return;
     }
   type = mc_entry_get_content_type (entry);
   kind = g_content_type_get_description (type);
-  title = g_strdup_printf ("Preview — %s", kind);
+  title = g_strdup_printf (_("Preview — %s"), kind);
   size = entry->is_dir ? g_strdup ("") : g_format_size (entry->size);
   date = entry->mtime > 0 ? g_date_time_new_from_unix_local (entry->mtime)
                           : NULL;
@@ -3250,8 +3251,8 @@ full_button (void)
 
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
   gtk_widget_set_can_focus (button, FALSE);
-  gtk_widget_set_tooltip_text (button, "On the whole screen, and back "
-                                       "(Shift+F11, or a double click)");
+  gtk_widget_set_tooltip_text (button, _("On the whole screen, and back "
+                                       "(Shift+F11, or a double click)"));
   gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.full-preview");
   return button;
 }
@@ -3274,7 +3275,7 @@ build_side_preview (McWindow *w, gint side)
   w->preview_file[side] = line_label (NULL);
   w->preview_details[side] = line_label ("mc-status");
   gtk_widget_set_can_focus (close, FALSE);
-  gtk_widget_set_tooltip_text (close, "Close the preview (F9)");
+  gtk_widget_set_tooltip_text (close, _("Close the preview (F9)"));
   gtk_actionable_set_action_name (GTK_ACTIONABLE (close), "app.preview");
 
   gtk_box_pack_start (GTK_BOX (kind), w->preview_kind[side], TRUE, TRUE, 0);
@@ -3389,7 +3390,7 @@ build_preview_split (McWindow *w, GtkWidget *panels)
   {
     GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget *title = gtk_label_new ("Preview");
+    GtkWidget *title = gtk_label_new (_("Preview"));
     GtkWidget *close = gtk_button_new_from_icon_name ("window-close-symbolic",
                                                       GTK_ICON_SIZE_MENU);
 
@@ -3406,7 +3407,7 @@ build_preview_split (McWindow *w, GtkWidget *panels)
                              PANGO_ELLIPSIZE_MIDDLE);
     gtk_button_set_relief (GTK_BUTTON (close), GTK_RELIEF_NONE);
     gtk_widget_set_can_focus (close, FALSE);
-    gtk_widget_set_tooltip_text (close, "Close the preview box (Shift+F9)");
+    gtk_widget_set_tooltip_text (close, _("Close the preview box (Shift+F9)"));
     gtk_actionable_set_action_name (GTK_ACTIONABLE (close), "app.preview-box");
     gtk_box_pack_start (GTK_BOX (head), title, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (head), w->preview_name, TRUE, TRUE, 0);
@@ -3499,7 +3500,7 @@ save_bookmarks (McWindow *w)
 
   if (!mc_bookmarks_save (w->bookmarks, path, &error))
     {
-      show_error (w, "Cannot save the bookmarks", error->message);
+      show_error (w, _("Cannot save the bookmarks"), error->message);
       g_error_free (error);
     }
   g_free (path);
@@ -3527,7 +3528,7 @@ edit_bookmark (McWindow *w, const gchar *title, const McBookmark *initial)
   dialog = gtk_dialog_new_with_buttons (
       title, GTK_WINDOW (w->window),
       GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-      "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_OK, NULL);
+      _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Save"), GTK_RESPONSE_OK, NULL);
   gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
   content = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
   g_object_set (content, "margin", 12, "spacing", 8, NULL);
@@ -3542,19 +3543,19 @@ edit_bookmark (McWindow *w, const gchar *title, const McBookmark *initial)
   location = gtk_entry_new ();
   gtk_entry_set_text (GTK_ENTRY (location), initial->uri);
   gtk_entry_set_activates_default (GTK_ENTRY (location), TRUE);
-  label = gtk_label_new_with_mnemonic ("_Name");
+  label = gtk_label_new_with_mnemonic (_("_Name"));
   gtk_label_set_mnemonic_widget (GTK_LABEL (label), name);
   gtk_label_set_xalign (GTK_LABEL (label), 1.0);
   gtk_grid_attach (GTK_GRID (grid), label, 0, 0, 1, 1);
   gtk_grid_attach (GTK_GRID (grid), name, 1, 0, 1, 1);
-  label = gtk_label_new_with_mnemonic ("_Location");
+  label = gtk_label_new_with_mnemonic (_("_Location"));
   gtk_label_set_mnemonic_widget (GTK_LABEL (label), location);
   gtk_label_set_xalign (GTK_LABEL (label), 1.0);
   gtk_grid_attach (GTK_GRID (grid), label, 0, 1, 1, 1);
   gtk_grid_attach (GTK_GRID (grid), location, 1, 1, 1, 1);
   gtk_box_pack_start (GTK_BOX (content), grid, FALSE, FALSE, 0);
 
-  label = gtk_label_new ("Icon");
+  label = gtk_label_new (_("Icon"));
   gtk_label_set_xalign (GTK_LABEL (label), 0.0);
   gtk_box_pack_start (GTK_BOX (content), label, FALSE, FALSE, 0);
   flow = gtk_flow_box_new ();
@@ -3632,7 +3633,7 @@ on_add_bookmark (GSimpleAction *action, GVariant *parameter,
     }
   g_free (shown);
 
-  made = edit_bookmark (w, "New Bookmark", initial);
+  made = edit_bookmark (w, _("New Bookmark"), initial);
   mc_bookmark_free (initial);
   if (made == NULL)
     return;
@@ -3674,9 +3675,9 @@ show_around_preview (McWindow *w)
                                       : i == 2 ? "app.preview-box"
                                                : "app.preview");
       gtk_widget_set_tooltip_text (w->preview_close[i],
-                                   w->full ? "Back to the panels (Esc)"
-                                   : i == 2 ? "Close the preview box (Shift+F9)"
-                                            : "Close the preview (F9)");
+                                   w->full ? _("Back to the panels (Esc)")
+                                   : i == 2 ? _("Close the preview box (Shift+F9)")
+                                            : _("Close the preview (F9)"));
     }
 }
 
@@ -3993,9 +3994,9 @@ why_not_edit (McWindow *w)
   gchar         *name;
 
   if (at == NULL)
-    return "Nothing to edit here: the cursor is on “..”";
+    return _("Nothing to edit here: the cursor is on “..”");
   name = g_filename_display_name (at->name);
-  g_snprintf (text, sizeof text, "F4 edits files: “%s” is a folder", name);
+  g_snprintf (text, sizeof text, _("F4 edits files: “%s” is a folder"), name);
   g_free (name);
   return text;
 }
@@ -4009,10 +4010,10 @@ trash_why (void)
   if (mc_op_trash_browsable ())
     return NULL;
 #ifdef G_OS_WIN32
-  return "The Recycle Bin is opened from Windows: F8 moves files there, but "
-         "this program cannot show what it holds";
+  return _("The Recycle Bin is opened from Windows: F8 moves files there, but "
+         "this program cannot show what it holds");
 #else
-  return "The wastebasket cannot be opened here (GVfs is not installed)";
+  return _("The wastebasket cannot be opened here (GVfs is not installed)");
 #endif
 }
 
@@ -4056,7 +4057,7 @@ update_commands (McWindow *w)
   GPtrArray     *items;
   const McEntry *at;
   const gchar   *here, *there;
-  const gchar   *busy = "Wait for the operation in progress to end";
+  const gchar   *busy = _("Wait for the operation in progress to end");
   const gchar   *transfer_why = NULL, *item_why = NULL, *edit_why = NULL;
   const gchar   *move_why = NULL;
 
@@ -4070,18 +4071,18 @@ update_commands (McWindow *w)
   if (w->busy)
     transfer_why = item_why = busy;
   else if (items->len == 0)
-    transfer_why = item_why = "Nothing to act on: “..” is not an item";
+    transfer_why = item_why = _("Nothing to act on: “..” is not an item");
   else if (there == NULL)
-    transfer_why = "The other panel shows no folder";
+    transfer_why = _("The other panel shows no folder");
   else if (g_strcmp0 (here, there) == 0)
     {
       /* One item can be copied beside itself, under another name; moved,
        * it would only be renamed (F2). */
-      transfer_why = "Both panels show the same folder: open another one on "
-                     "the other side to copy or move there";
+      transfer_why = _("Both panels show the same folder: open another one on "
+                     "the other side to copy or move there");
       move_why = items->len == 1
-                     ? "Both panels show the same folder: to give it another "
-                       "name, use Rename (F2)"
+                     ? _("Both panels show the same folder: to give it another "
+                       "name, use Rename (F2)")
                      : transfer_why;
       if (items->len == 1)
         transfer_why = NULL;
@@ -4098,30 +4099,30 @@ update_commands (McWindow *w)
   set_command (w, "restore",
                item_why != NULL ? item_why
                : !mc_op_in_trash (here)
-                   ? "Restore puts back what is in the wastebasket: open it "
-                     "first (Go › Wastebasket)"
+                   ? _("Restore puts back what is in the wastebasket: open it "
+                     "first (Go › Wastebasket)")
                    : NULL);
   set_command (w, "undo-delete",
                w->busy ? busy
                : g_queue_is_empty (&w->undos)
-                   ? "Nothing to undo: no file was moved to the wastebasket, "
-                     "nor many renamed at once, from this window"
+                   ? _("Nothing to undo: no file was moved to the wastebasket, "
+                     "nor many renamed at once, from this window")
                    : NULL);
   set_command (w, "compare",
                w->busy ? busy
                : same_folder (w)
-                   ? "Both panels show the same folder: nothing to compare"
+                   ? _("Both panels show the same folder: nothing to compare")
                    : NULL);
   set_command (w, "empty-trash", w->busy ? busy : trash_why ());
   set_command (w, "go-trash", trash_why ());
   set_command (w, "edit", edit_why);
   set_command (w, "close-tab",
                mc_panel_get_n_tabs (panel) > 1
-                   ? NULL : "The last tab stays: Ctrl+T opens another one");
+                   ? NULL : _("The last tab stays: Ctrl+T opens another one"));
   set_command (w, "go-back", mc_panel_can_go_back (panel)
-                                 ? NULL : "Nothing to go back to");
+                                 ? NULL : _("Nothing to go back to"));
   set_command (w, "go-forward", mc_panel_can_go_forward (panel)
-                                    ? NULL : "Nothing to go forward to");
+                                    ? NULL : _("Nothing to go forward to"));
   g_ptr_array_unref (items);
 }
 
@@ -4319,8 +4320,8 @@ context_model (McWindow *w, McPanel *panel)
   guint            i;
 
   section = g_menu_new ();
-  g_menu_append (section, "Open", "win.view");
-  g_menu_append (section, "Edit", "win.edit");
+  g_menu_append (section, _("Open"), "win.view");
+  g_menu_append (section, _("Edit"), "win.edit");
   {
     const McEntry *at = mc_panel_get_cursor_entry (panel);
 
@@ -4343,8 +4344,8 @@ context_model (McWindow *w, McPanel *panel)
             g_object_unref (item);
           }
         g_list_free_full (apps, g_object_unref);
-        g_menu_append (with, "Other Application…", "win.open-with-other");
-        g_menu_append_submenu (section, "Open With", G_MENU_MODEL (with));
+        g_menu_append (with, _("Other Application…"), "win.open-with-other");
+        g_menu_append_submenu (section, _("Open With"), G_MENU_MODEL (with));
         g_object_unref (with);
       }
   }
@@ -4352,31 +4353,31 @@ context_model (McWindow *w, McPanel *panel)
   g_object_unref (section);
 
   section = g_menu_new ();
-  g_menu_append (section, "Copy…", "win.copy");
-  g_menu_append (section, "Move…", "win.move");
-  g_menu_append (section, "Rename…", "win.rename");
+  g_menu_append (section, _("Copy…"), "win.copy");
+  g_menu_append (section, _("Move…"), "win.move");
+  g_menu_append (section, _("Rename…"), "win.rename");
   if (mc_op_in_trash (mc_panel_get_location (panel)))
     {
-      g_menu_append (section, "Restore", "win.restore");
-      g_menu_append (section, "Delete for Good…", "win.delete-for-good");
+      g_menu_append (section, _("Restore"), "win.restore");
+      g_menu_append (section, _("Delete for Good…"), "win.delete-for-good");
     }
   else
     {
-      g_menu_append (section, "Move to Wastebasket", "win.delete");
-      g_menu_append (section, "Delete for Good…", "win.delete-for-good");
+      g_menu_append (section, _("Move to Wastebasket"), "win.delete");
+      g_menu_append (section, _("Delete for Good…"), "win.delete-for-good");
     }
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
   section = g_menu_new ();
-  g_menu_append (section, "New Folder…", "win.make-directory");
-  g_menu_append (section, "New File…", "win.new-file");
+  g_menu_append (section, _("New Folder…"), "win.make-directory");
+  g_menu_append (section, _("New File…"), "win.new-file");
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
   section = g_menu_new ();
-  g_menu_append (section, "Folder Size", "win.folder-size");
-  g_menu_append (section, "Properties", "win.properties");
+  g_menu_append (section, _("Folder Size"), "win.folder-size");
+  g_menu_append (section, _("Properties"), "win.properties");
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -4388,7 +4389,7 @@ context_model (McWindow *w, McPanel *panel)
 
       if (with_selection (w, action, FALSE))
         {
-          GMenuItem *item = g_menu_item_new (action->label, NULL);
+          GMenuItem *item = g_menu_item_new (_(action->label), NULL);
 
           g_menu_item_set_action_and_target (item, "win.plugin-action", "s",
                                              action->id);
@@ -4439,22 +4440,11 @@ mc_window_free (gpointer data)
   g_free (w);
 }
 
-static gboolean
-on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
+/* What the settings keep of the window: its size, and where the panels are. */
+static void
+remember_state (McWindow *w)
 {
-  McWindow *w = user_data;
   Settings *settings = settings_get ();
-
-  /* Closing the window while it asks is taking back the command. */
-  if (is_asking (w))
-    {
-      mc_sheet_respond (mc_sheet_shown (GTK_OVERLAY (w->stage)),
-                        GTK_RESPONSE_CANCEL);
-      return TRUE;
-    }
-  /* A job in progress has its own way to be stopped. */
-  if (w->busy)
-    return TRUE;
 
   /* The size to come back to: not the screen's. */
   if (!gtk_window_is_maximized (GTK_WINDOW (w->window)) &&
@@ -4471,6 +4461,25 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   settings->right_tabs = mc_panel_get_tabs (w->panels[1]);
   settings->left_tab = mc_panel_get_tab (w->panels[0]);
   settings->right_tab = mc_panel_get_tab (w->panels[1]);
+}
+
+static gboolean
+on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  /* Closing the window while it asks is taking back the command. */
+  if (is_asking (w))
+    {
+      mc_sheet_respond (mc_sheet_shown (GTK_OVERLAY (w->stage)),
+                        GTK_RESPONSE_CANCEL);
+      return TRUE;
+    }
+  /* A job in progress has its own way to be stopped. */
+  if (w->busy)
+    return TRUE;
+
+  remember_state (w);
   return FALSE;
 }
 
@@ -4623,28 +4632,28 @@ build_toolbar (McWindow *w)
     const gchar *action;
     gboolean     toggle;
   } items[] = {
-    { "back", "Back (Alt+Left)", "win.go-back" },
-    { "forward", "Forward (Alt+Right)", "win.go-forward" },
-    { "up", "The folder above (Alt+Up)", "win.go-up" },
-    { "home", "Home folder (Alt+Home)", "win.go-home" },
-    { "refresh", "Refresh (Ctrl+R)", "win.refresh" },
+    { "back", N_ ("Back (Alt+Left)"), "win.go-back" },
+    { "forward", N_ ("Forward (Alt+Right)"), "win.go-forward" },
+    { "up", N_ ("The folder above (Alt+Up)"), "win.go-up" },
+    { "home", N_ ("Home folder (Alt+Home)"), "win.go-home" },
+    { "refresh", N_ ("Refresh (Ctrl+R)"), "win.refresh" },
     { NULL },
-    { "copy", "Copy to the other panel (F5)", "win.copy" },
-    { "move", "Move to the other panel (F6)", "win.move" },
-    { "new-folder", "New folder (F7)", "win.make-directory" },
-    { "rename", "Rename (F2)", "win.rename" },
-    { "delete", "Move to Wastebasket (F8; Shift+F8 deletes for good)", "win.delete" },
+    { "copy", N_ ("Copy to the other panel (F5)"), "win.copy" },
+    { "move", N_ ("Move to the other panel (F6)"), "win.move" },
+    { "new-folder", N_ ("New folder (F7)"), "win.make-directory" },
+    { "rename", N_ ("Rename (F2)"), "win.rename" },
+    { "delete", N_ ("Move to Wastebasket (F8; Shift+F8 deletes for good)"), "win.delete" },
     { NULL },
-    { "open", "Open (F3)", "win.view" },
-    { "edit", "Edit (F4)", "win.edit" },
+    { "open", N_ ("Open (F3)"), "win.view" },
+    { "edit", N_ ("Edit (F4)"), "win.edit" },
     { NULL },
-    { "hidden", "Hidden files (Ctrl+H)", "app.show-hidden", TRUE },
-    { "preview-side", "Preview in the other panel (F9)", "app.preview", TRUE },
-    { "preview-below", "Preview below the panels (Shift+F9)",
+    { "hidden", N_ ("Hidden files (Ctrl+H)"), "app.show-hidden", TRUE },
+    { "preview-side", N_ ("Preview in the other panel (F9)"), "app.preview", TRUE },
+    { "preview-below", N_ ("Preview below the panels (Shift+F9)"),
       "app.preview-box", TRUE },
-    { "swap", "Swap the panels (Ctrl+U)", "win.swap" },
+    { "swap", N_ ("Swap the panels (Ctrl+U)"), "win.swap" },
     { NULL },
-    { "bookmark", "Bookmark this folder (Ctrl+D)", "win.add-bookmark" },
+    { "bookmark", N_ ("Bookmark this folder (Ctrl+D)"), "win.add-bookmark" },
   };
   GtkWidget *toolbar = gtk_toolbar_new ();
   gsize      i;
@@ -4664,7 +4673,8 @@ build_toolbar (McWindow *w)
 
           item = items[i].toggle ? gtk_toggle_tool_button_new ()
                                  : gtk_tool_button_new (NULL, NULL);
-          gtk_tool_button_set_label (GTK_TOOL_BUTTON (item), items[i].label);
+          gtk_tool_button_set_label (GTK_TOOL_BUTTON (item),
+                                     _(items[i].label));
           gtk_widget_set_name (image, items[i].icon);
           gtk_widget_set_size_request (image, MC_TOOL_ICON_SIZE,
                                        MC_TOOL_ICON_SIZE);
@@ -4676,10 +4686,10 @@ build_toolbar (McWindow *w)
                             G_CALLBACK (on_tool_icon_scale), NULL);
           gtk_tool_button_set_icon_widget (GTK_TOOL_BUTTON (item), image);
           paint_tool_icon (image);
-          gtk_tool_item_set_tooltip_text (item, items[i].label);
+          gtk_tool_item_set_tooltip_text (item, _(items[i].label));
           /* The tooltip says it again, with why the command is off. */
           g_object_set_data (G_OBJECT (item), "mc-label",
-                             (gpointer) items[i].label);
+                             (gpointer) _(items[i].label));
           gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
                                           items[i].action);
           /* The keyboard focus stays in the panels. */
@@ -4725,7 +4735,7 @@ on_bookmark_command (GtkMenuItem *item, gpointer user_data)
   switch (command)
     {
     case BM_EDIT:
-      made = edit_bookmark (w, "Edit Bookmark",
+      made = edit_bookmark (w, _("Edit Bookmark"),
                             g_ptr_array_index (w->bookmarks, i));
       if (made == NULL)
         return;
@@ -4756,10 +4766,10 @@ on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
     const gchar    *label;
     BookmarkCommand command;
   } commands[] = {
-    { "_Edit…", BM_EDIT },
-    { "Move _Left", BM_LEFT },
-    { "Move _Right", BM_RIGHT },
-    { "_Remove", BM_REMOVE },
+    { N_ ("_Edit…"), BM_EDIT },
+    { N_ ("Move _Left"), BM_LEFT },
+    { N_ ("Move _Right"), BM_RIGHT },
+    { N_ ("_Remove"), BM_REMOVE },
   };
   McWindow  *w = user_data;
   GtkWidget *menu;
@@ -4771,7 +4781,7 @@ on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
   menu = gtk_menu_new ();
   for (i = 0; i < G_N_ELEMENTS (commands); i++)
     {
-      GtkWidget *item = gtk_menu_item_new_with_mnemonic (commands[i].label);
+      GtkWidget *item = gtk_menu_item_new_with_mnemonic (_(commands[i].label));
 
       g_object_set_data (G_OBJECT (item), "mc-index",
                          g_object_get_data (G_OBJECT (button), "mc-index"));
@@ -4868,7 +4878,7 @@ on_volume_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
   if (!g_volume_mount_finish (G_VOLUME (source), result, &error))
     {
       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
-        show_error (r->w, "Cannot open the drive", error->message);
+        show_error (r->w, _("Cannot open the drive"), error->message);
       g_error_free (error);
     }
   else
@@ -4879,7 +4889,7 @@ on_volume_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
         {
           McDrive drive = { NULL, NULL, NULL, mount };
 
-          log_activity (r->w, "Mounted “%s”", r->name);
+          log_activity (r->w, _("Mounted “%s”"), r->name);
           go_to_drive (r->w, &drive);
           g_object_unref (mount);
         }
@@ -4924,22 +4934,22 @@ on_drive_gone (GObject *source, GAsyncResult *result, gpointer user_data)
                ? g_mount_eject_with_operation_finish (G_MOUNT (source), result, &error)
                : g_mount_unmount_with_operation_finish (G_MOUNT (source), result, &error);
       verb = g_object_get_data (G_OBJECT (source), "mc-eject") != NULL
-                 ? "Ejected" : "Unmounted";
+                 ? _("Ejected") : _("Unmounted");
       g_object_set_data (G_OBJECT (source), "mc-eject", NULL);
     }
   else
     {
       ok = g_volume_eject_with_operation_finish (G_VOLUME (source), result, &error);
-      verb = "Ejected";
+      verb = _("Ejected");
     }
   if (ok)
-    log_activity (r->w, "%s “%s”: it can be taken out", verb, r->name);
+    log_activity (r->w, _("%s “%s”: it can be taken out"), verb, r->name);
   else
     {
       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
         {
-          show_error (r->w, "Cannot take the drive away", error->message);
-          log_activity (r->w, "Error — “%s” is still there: %s", r->name,
+          show_error (r->w, _("Cannot take the drive away"), error->message);
+          log_activity (r->w, _("Error — “%s” is still there: %s"), r->name,
                         error->message);
         }
       g_error_free (error);
@@ -5013,7 +5023,7 @@ on_drive_button_press (GtkWidget *button, GdkEventButton *event,
   menu = g_menu_new ();
   if (mc_drive_can_eject (drive))
     {
-      GMenuItem *item = g_menu_item_new ("_Eject", NULL);
+      GMenuItem *item = g_menu_item_new (_("_Eject"), NULL);
 
       g_menu_item_set_action_and_target (item, "win.drive-eject", "u", index);
       g_menu_append_item (menu, item);
@@ -5021,7 +5031,7 @@ on_drive_button_press (GtkWidget *button, GdkEventButton *event,
     }
   if (mc_drive_can_unmount (drive))
     {
-      GMenuItem *item = g_menu_item_new ("_Unmount", NULL);
+      GMenuItem *item = g_menu_item_new (_("_Unmount"), NULL);
 
       g_menu_item_set_action_and_target (item, "win.drive-unmount", "u", index);
       g_menu_append_item (menu, item);
@@ -5056,8 +5066,8 @@ rebuild_drive_bar (McWindow *w)
       GtkWidget *button = gtk_button_new_with_label (drive->name);
       gchar     *uri = mc_drive_get_uri (drive);
       gchar     *tip = uri != NULL
-          ? g_strdup_printf ("%s — the right button ejects or unmounts it", uri)
-          : g_strdup ("Not mounted yet: a click mounts and opens it");
+          ? g_strdup_printf (_("%s — the right button ejects or unmounts it"), uri)
+          : g_strdup (_("Not mounted yet: a click mounts and opens it"));
 
       if (drive->icon != NULL)
         gtk_button_set_image (GTK_BUTTON (button),
@@ -5310,14 +5320,14 @@ build_key_bar (void)
     const gchar *label;
     const gchar *action;
   } keys[] = {
-    { "F2 Rename", "win.rename" },
-    { "F3 Open", "win.view" },
-    { "F4 Edit", "win.edit" },
-    { "F5 Copy", "win.copy" },
-    { "F6 Move", "win.move" },
-    { "F7 New Folder", "win.make-directory" },
-    { "F8 Delete", "win.delete" },
-    { "F10 Quit", "app.quit" },
+    { N_ ("F2 Rename"), "win.rename" },
+    { N_ ("F3 Open"), "win.view" },
+    { N_ ("F4 Edit"), "win.edit" },
+    { N_ ("F5 Copy"), "win.copy" },
+    { N_ ("F6 Move"), "win.move" },
+    { N_ ("F7 New Folder"), "win.make-directory" },
+    { N_ ("F8 Delete"), "win.delete" },
+    { N_ ("F10 Quit"), "app.quit" },
   };
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gsize      i;
@@ -5329,8 +5339,9 @@ build_key_bar (void)
     {
       GtkWidget   *button = gtk_button_new ();
       GtkWidget   *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
-      const gchar *space = strchr (keys[i].label, ' ');
-      gchar       *key = g_strndup (keys[i].label, space - keys[i].label);
+      const gchar *text = _(keys[i].label);
+      const gchar *space = strchr (text, ' ');
+      gchar       *key = g_strndup (text, space - text);
       GtkWidget   *cap = gtk_label_new (key);
       GtkWidget   *word = gtk_label_new (space + 1);
 
@@ -5344,7 +5355,7 @@ build_key_bar (void)
        * button bar: the cells are as wide as one another. */
       gtk_widget_set_halign (row, GTK_ALIGN_CENTER);
       gtk_container_add (GTK_CONTAINER (button), row);
-      gtk_widget_set_tooltip_text (button, keys[i].label);
+      gtk_widget_set_tooltip_text (button, text);
       g_free (key);
 
       gtk_actionable_set_action_name (GTK_ACTIONABLE (button), keys[i].action);
@@ -5389,7 +5400,7 @@ open_initial (McWindow *w, McPanel *panel, const gchar *uri)
 
       mc_panel_set_location (panel, home);
       if (uri != NULL)
-        log_activity (w, "Could not open %s: the panel shows %s instead",
+        log_activity (w, _("Could not open %s: the panel shows %s instead"),
                       uri, home);
       g_free (home);
     }
@@ -5659,6 +5670,46 @@ mc_window_get_notice (GtkWidget *window)
   if (w == NULL || !gtk_revealer_get_reveal_child (GTK_REVEALER (w->notice)))
     return NULL;
   return gtk_label_get_text (GTK_LABEL (w->notice_label));
+}
+
+gboolean
+mc_window_can_replace (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  if (!w->busy && !is_asking (w))
+    return TRUE;
+  notify (w, GTK_MESSAGE_INFO, "%s",
+          _("Wait for the operation in progress to end"));
+  return FALSE;
+}
+
+GtkWidget *
+mc_window_replace (GtkWidget *old)
+{
+  McWindow  *before = get_data (old), *w;
+  GtkWidget *window;
+  gint       active = before->active;
+  gboolean   maximized = gtk_window_is_maximized (GTK_WINDOW (old));
+
+  remember_state (before);
+  window = mc_window_new (gtk_window_get_application (GTK_WINDOW (old)));
+  w = get_data (window);
+  /* What Ctrl+Z can still take back. */
+  {
+    GQueue none = w->undos;
+
+    w->undos = before->undos;
+    before->undos = none;
+    update_commands (w);
+  }
+  if (maximized)
+    gtk_window_maximize (GTK_WINDOW (window));
+  mc_panel_grab_focus (w->panels[active]);
+  on_panel_focused (w->panels[active], w);
+  gtk_window_present (GTK_WINDOW (window));
+  gtk_widget_destroy (old);
+  return window;
 }
 
 gboolean

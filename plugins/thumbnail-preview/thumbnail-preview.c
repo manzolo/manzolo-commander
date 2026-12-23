@@ -15,6 +15,8 @@
 
 #include "thumbnailers.h"
 
+#include "../plugin-i18n.h"
+
 #define PICTURE_SIZE 512
 #define TIMEOUT_SECONDS 15
 
@@ -119,7 +121,7 @@ show_picture (GtkWidget *box, GtkWidget *spinner, const gchar *path,
     }
   else
     {
-      shown = gtk_label_new ("No picture could be made of this file");
+      shown = gtk_label_new (_("No picture could be made of this file"));
       gtk_style_context_add_class (gtk_widget_get_style_context (shown),
                                    "dim-label");
       g_error_free (error);
@@ -226,7 +228,7 @@ thumb_create (const McEntry *entry, const gchar *content_type, gint width,
     {
       if (error != NULL && *error == NULL)
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-                     "The thumbnailer cannot be started");
+                     _("The thumbnailer cannot be started"));
       g_free (output);
       g_free (keep);
       gtk_widget_destroy (g_object_ref_sink (box));
@@ -259,10 +261,11 @@ static const McPreviewer thumb_previewer = {
 };
 
 MC_PLUGIN_DEFINE ("thumbnail-preview",
-                  "Videos, covers, fonts, e-books: the system's thumbnailers "
-                  "in the preview",
+                  N_ ("Videos, covers, fonts, e-books: the system's thumbnailers "
+                  "in the preview"),
                   "1.0")
 {
+  plugin_translate = host_api->translate;
   host_api->register_previewer (&thumb_previewer);
   return TRUE;
 }

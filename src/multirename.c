@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "i18n.h"
 #include "operations.h"
 
 static void
@@ -168,16 +169,16 @@ static const gchar *
 why_not_a_name (const gchar *name)
 {
   if (*name == '\0')
-    return "no name is left";
+    return _("no name is left");
   if (g_str_equal (name, ".") || g_str_equal (name, "..") ||
       strchr (name, '/') != NULL)
-    return "it is not a name";
+    return _("it is not a name");
   if (!g_utf8_validate (name, -1, NULL))
-    return "its letters are not written in UTF-8";
+    return _("its letters are not written in UTF-8");
 #ifdef G_OS_WIN32
   if (strpbrk (name, "\\:*?\"<>|") != NULL ||
       g_str_has_suffix (name, ".") || g_str_has_suffix (name, " "))
-    return "Windows does not take this name";
+    return _("Windows does not take this name");
 #endif
   return NULL;
 }
@@ -243,9 +244,9 @@ mc_rename_plan (const GPtrArray *entries, const GPtrArray *folder,
         step->problem = g_strdup (why_not_a_name (step->to));
       if (step->problem == NULL &&
           GPOINTER_TO_UINT (g_hash_table_lookup (made, key)) > 1)
-        step->problem = g_strdup ("two files would have this name");
+        step->problem = g_strdup (_("two files would have this name"));
       if (step->problem == NULL && g_hash_table_contains (there, key))
-        step->problem = g_strdup ("there is already one with this name");
+        step->problem = g_strdup (_("there is already one with this name"));
       g_free (key);
     }
   g_hash_table_unref (there);

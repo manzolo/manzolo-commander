@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../plugin-i18n.h"
+
 /* ---- where the repository is ------------------------------------------------- */
 
 gchar *
@@ -112,13 +114,13 @@ describe (const Status *s)
   if (s->behind > 0)
     g_string_append_printf (text, " ↓%d", s->behind);
   if (s->conflicts > 0)
-    g_string_append_printf (text, " · %u in conflict", s->conflicts);
+    g_string_append_printf (text, _(" · %u in conflict"), s->conflicts);
   if (s->changed > 0)
-    g_string_append_printf (text, " · %u changed", s->changed);
+    g_string_append_printf (text, _(" · %u changed"), s->changed);
   if (s->ready > 0)
-    g_string_append_printf (text, " · %u ready", s->ready);
+    g_string_append_printf (text, _(" · %u ready"), s->ready);
   if (s->fresh > 0)
-    g_string_append_printf (text, " · %u new", s->fresh);
+    g_string_append_printf (text, _(" · %u new"), s->fresh);
   return g_string_free (text, FALSE);
 }
 
@@ -200,7 +202,7 @@ git_parse_status (const gchar *output, gsize length, const gchar *prefix)
   if (g_strcmp0 (s.branch, "(detached)") == 0 && commit != NULL)
     {
       g_free (s.branch);
-      s.branch = g_strdup_printf ("at %s", commit);
+      s.branch = g_strdup_printf (_("at %s"), commit);
     }
   s.result->summary = describe (&s);
   g_free (s.branch);
@@ -371,7 +373,7 @@ git_read_status (const gchar *path, GCancellable *cancellable)
         {
           result = decoration_new ();
           result->summary = g_strdup_printf (
-              "%s · not looked into: it has filters of its own",
+              _("%s · not looked into: it has filters of its own"),
               g_strstrip (output));
         }
       g_free (output);

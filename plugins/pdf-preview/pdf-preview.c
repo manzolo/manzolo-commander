@@ -3,6 +3,8 @@
 #include <mc-plugin.h>
 #include <poppler.h>
 
+#include "../plugin-i18n.h"
+
 #define PAGE_MARGIN 4
 /* A whole page is shown when it is at least this large (1 is the size on
  * paper, at 72 dots an inch): with the whole screen it is. */
@@ -64,8 +66,8 @@ draw_page (Book *b)
   gtk_image_set_from_pixbuf (GTK_IMAGE (b->image), pixbuf);
   g_object_unref (pixbuf);
 
-  text = b->n_pages == 1 ? g_strdup ("1 page")
-                         : g_strdup_printf ("Page %d of %d", b->page + 1,
+  text = b->n_pages == 1 ? g_strdup (_("1 page"))
+                         : g_strdup_printf (_("Page %d of %d"), b->page + 1,
                                             b->n_pages);
   gtk_label_set_text (GTK_LABEL (b->label), text);
   g_free (text);
@@ -263,7 +265,7 @@ pdf_create (const McEntry *entry, const gchar *content_type, gint width,
   if (poppler_document_get_n_pages (document) == 0)
     {
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                   "The document has no pages");
+                   _("The document has no pages"));
       g_object_unref (document);
       return NULL;
     }
@@ -283,9 +285,9 @@ pdf_create (const McEntry *entry, const gchar *content_type, gint width,
   gtk_widget_set_can_focus (b->scroller, FALSE);
 
   b->label = gtk_label_new (NULL);
-  b->before = page_button ("go-previous-symbolic", "The page before",
+  b->before = page_button ("go-previous-symbolic", _("The page before"),
                            G_CALLBACK (on_before), b);
-  b->after = page_button ("go-next-symbolic", "The next page",
+  b->after = page_button ("go-next-symbolic", _("The next page"),
                           G_CALLBACK (on_after), b);
   line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_halign (line, GTK_ALIGN_CENTER);
@@ -313,9 +315,10 @@ static const McPreviewer pdf_previewer = {
   .create = pdf_create,
 };
 
-MC_PLUGIN_DEFINE ("pdf-preview", "PDF files in the preview, page by page",
+MC_PLUGIN_DEFINE ("pdf-preview", N_ ("PDF files in the preview, page by page"),
                   "1.1")
 {
+  plugin_translate = host_api->translate;
   host_api->register_previewer (&pdf_previewer);
   return TRUE;
 }

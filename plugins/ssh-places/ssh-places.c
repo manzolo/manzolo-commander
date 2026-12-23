@@ -2,6 +2,8 @@
 #include <mc-plugin.h>
 #include "ssh-places-core.h"
 
+#include "../plugin-i18n.h"
+
 static const McHostApi *host;
 static GtkWidget *open_dialog;
 
@@ -147,7 +149,7 @@ static void
 connect_label (PlacesDialog *d, gboolean connected)
 {
   gtk_button_set_label (GTK_BUTTON (gtk_dialog_get_widget_for_response (
-      GTK_DIALOG (d->dialog), CONNECT)), connected ? "_Open" : "_Connect");
+      GTK_DIALOG (d->dialog), CONNECT)), connected ? _("_Open") : _("_Connect"));
 }
 
 static void
@@ -155,7 +157,7 @@ show_connected (PlacesDialog *d, gboolean connected)
 {
   connect_label (d, connected);
   gtk_label_set_text (GTK_LABEL (d->problem),
-                      connected ? "Already connected: Open shows it." : "");
+                      connected ? _("Already connected: Open shows it.") : "");
 }
 
 static void
@@ -180,7 +182,7 @@ static void
 fill_list (PlacesDialog *d, gint selected_index)
 {
   gtk_combo_box_text_remove_all (GTK_COMBO_BOX_TEXT (d->combo));
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d->combo), "New connection");
+  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d->combo), _("New connection"));
   for (guint i = 0; i < d->places->len; i++)
     gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d->combo),
                                     ((SshPlace *) d->places->pdata[i])->name);
@@ -218,8 +220,8 @@ save_fields (PlacesDialog *d, gboolean remove)
       g_ptr_array_unref (d->places);
       d->places = next;
       fill_list (d, remove ? -1 : (gint) next->len - 1);
-      gtk_label_set_text (GTK_LABEL (d->problem), remove ? "Connection removed. Any active mount stays connected."
-                                                       : "Connection saved. No password is stored.");
+      gtk_label_set_text (GTK_LABEL (d->problem), remove ? _("Connection removed. Any active mount stays connected.")
+                                                       : _("Connection saved. No password is stored."));
     }
   else
     {
@@ -240,7 +242,7 @@ set_busy (PlacesDialog *d, gboolean busy)
     gtk_dialog_set_response_sensitive (GTK_DIALOG (d->dialog), REMOVE,
         gtk_combo_box_get_active (GTK_COMBO_BOX (d->combo)) > 0);
   gtk_button_set_label (GTK_BUTTON (gtk_dialog_get_widget_for_response (
-      GTK_DIALOG (d->dialog), GTK_RESPONSE_CLOSE)), busy ? "_Cancel" : "_Close");
+      GTK_DIALOG (d->dialog), GTK_RESPONSE_CLOSE)), busy ? _("_Cancel") : _("_Close"));
 }
 
 static void
@@ -250,7 +252,7 @@ finished (PlacesDialog *d, GError *error)
 
   if (d->timed_out && error != NULL && d->pending != NULL)
     {
-      gchar *text = g_strdup_printf ("%s did not answer in %u seconds.",
+      gchar *text = g_strdup_printf (_("%s did not answer in %u seconds."),
                                      d->pending->host,
                                      (answer_timeout_ms () + 999) / 1000);
 
@@ -262,7 +264,7 @@ finished (PlacesDialog *d, GError *error)
     {
       set_busy (d, FALSE);
       gtk_label_set_text (GTK_LABEL (d->problem), error != NULL ? error->message :
-          d->unmounting ? "Disconnected." : "Connected.");
+          d->unmounting ? _("Disconnected.") : _("Connected."));
       if (error == NULL && d->unmounting)
         connect_label (d, FALSE);
       if (error == NULL && !d->unmounting)
@@ -382,7 +384,7 @@ mounted (GObject *source, GAsyncResult *result, gpointer data)
               return;
             }
           g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-              "SSH folders need the GVfs SFTP backend (gvfs-backends) or sshfs. Neither is available.");
+              _("SSH folders need the GVfs SFTP backend (gvfs-backends) or sshfs. Neither is available."));
         }
     }
   finished (d, error);
@@ -422,7 +424,7 @@ found_mount (GObject *source, GAsyncResult *result, gpointer data)
         }
       else
         g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_BUSY,
-                             "The panels could not leave this location, or a file operation is still running.");
+                             _("The panels could not leave this location, or a file operation is still running."));
       g_free (uri);
       g_object_unref (root);
     }
@@ -468,7 +470,7 @@ connect_place (PlacesDialog *d, gboolean unmounting)
   if (backend == SSH_BACKEND_NONE)
     {
       g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-          "SSH folders need the GVfs SFTP backend (gvfs-backends) or sshfs. Neither is available.");
+          _("SSH folders need the GVfs SFTP backend (gvfs-backends) or sshfs. Neither is available."));
       goto failed;
     }
   d->uri = ssh_place_uri (p);
@@ -479,7 +481,7 @@ connect_place (PlacesDialog *d, gboolean unmounting)
 
       if (uri != NULL && !host->leave_location (d->parent, uri))
         g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_BUSY,
-                             "The panels could not leave this location, or a file operation is still running.");
+                             _("The panels could not leave this location, or a file operation is still running."));
       g_free (path);
       g_free (uri);
       if (error != NULL)
@@ -489,8 +491,8 @@ connect_place (PlacesDialog *d, gboolean unmounting)
   d->unmounting = unmounting;
   d->cancel = g_cancellable_new ();
   set_busy (d, TRUE);
-  gtk_label_set_text (GTK_LABEL (d->problem), unmounting ? "Disconnecting…" :
-      backend == SSH_BACKEND_GVFS ? "Connecting through GVfs…" : "Connecting through sshfs; trying keys and the SSH agent first…");
+  gtk_label_set_text (GTK_LABEL (d->problem), unmounting ? _("Disconnecting…") :
+      backend == SSH_BACKEND_GVFS ? _("Connecting through GVfs…") : _("Connecting through sshfs; trying keys and the SSH agent first…"));
   if (g_application_get_default () != NULL)
     {
       g_application_hold (g_application_get_default ());
@@ -568,17 +570,17 @@ activate (const McSelection *selection, gpointer data)
   d->places = ssh_places_load (d->path, &error);
   if (d->places == NULL)
     {
-      host->show_message (d->parent, "Cannot read SSH connections", error->message);
+      host->show_message (d->parent, _("Cannot read SSH connections"), error->message);
       g_clear_error (&error);
       g_object_unref (d->parent);
       g_free (d->path);
       g_free (d);
       return;
     }
-  d->dialog = gtk_dialog_new_with_buttons ("SSH Places", d->parent,
-      GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE,
-      "_Remove", REMOVE, "_Save", SAVE, "_Disconnect", UNMOUNT,
-      "_Connect", CONNECT, NULL);
+  d->dialog = gtk_dialog_new_with_buttons (_("SSH Places"), d->parent,
+      GTK_DIALOG_DESTROY_WITH_PARENT, _("_Close"), GTK_RESPONSE_CLOSE,
+      _("_Remove"), REMOVE, _("_Save"), SAVE, _("_Disconnect"), UNMOUNT,
+      _("_Connect"), CONNECT, NULL);
   open_dialog = d->dialog;
   gtk_widget_set_name (d->dialog, "ssh-places");
   gtk_window_set_default_size (GTK_WINDOW (d->dialog), 560, -1);
@@ -589,17 +591,17 @@ activate (const McSelection *selection, gpointer data)
   gtk_container_add (GTK_CONTAINER (area), d->grid);
   d->combo = gtk_combo_box_text_new ();
   gtk_widget_set_name (d->combo, "ssh-saved");
-  gtk_grid_attach (GTK_GRID (d->grid), gtk_label_new ("Saved connections:"), 0, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (d->grid), gtk_label_new (_("Saved connections:")), 0, 0, 1, 1);
   gtk_grid_attach (GTK_GRID (d->grid), d->combo, 1, 0, 1, 1);
-  d->name = field (d, "Name:", "ssh-name", 1);
-  d->hostname = field (d, "Host:", "ssh-host", 2);
-  d->user = field (d, "User:", "ssh-user", 3);
-  d->folder = field (d, "Remote folder:", "ssh-folder", 4);
+  d->name = field (d, _("Name:"), "ssh-name", 1);
+  d->hostname = field (d, _("Host:"), "ssh-host", 2);
+  d->user = field (d, _("User:"), "ssh-user", 3);
+  d->folder = field (d, _("Remote folder:"), "ssh-folder", 4);
   d->port = gtk_spin_button_new_with_range (1, 65535, 1);
   gtk_widget_set_name (d->port, "ssh-port");
-  gtk_grid_attach (GTK_GRID (d->grid), gtk_label_new ("Port:"), 0, 5, 1, 1);
+  gtk_grid_attach (GTK_GRID (d->grid), gtk_label_new (_("Port:")), 0, 5, 1, 1);
   gtk_grid_attach (GTK_GRID (d->grid), d->port, 1, 5, 1, 1);
-  label = gtk_label_new ("Keys and the SSH agent are tried first. Passwords are requested by GVfs or an SSH prompt helper and are never saved. Save keeps a connection for next time.");
+  label = gtk_label_new (_("Keys and the SSH agent are tried first. Passwords are requested by GVfs or an SSH prompt helper and are never saved. Save keeps a connection for next time."));
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   gtk_label_set_max_width_chars (GTK_LABEL (label), 65);
   gtk_container_add (GTK_CONTAINER (area), label);
@@ -618,12 +620,13 @@ activate (const McSelection *selection, gpointer data)
 
 static const McAction action = {
   .id = "ssh-places.connect",
-  .label = "SSH Places…",
+  .label = N_ ("SSH Places…"),
   .activate = activate,
 };
 
-MC_PLUGIN_DEFINE ("ssh-places", "Saved SSH folders through GVfs or sshfs", "1.0")
+MC_PLUGIN_DEFINE ("ssh-places", N_ ("Saved SSH folders through GVfs or sshfs"), "1.0")
 {
+  plugin_translate = host_api->translate;
   host = host_api;
   host->register_menu_action (&action);
   return TRUE;

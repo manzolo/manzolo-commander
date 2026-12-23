@@ -4,6 +4,8 @@
 #include <archive.h>
 #include <archive_entry.h>
 
+#include "../plugin-i18n.h"
+
 static void
 item_free (gpointer data)
 {
@@ -40,7 +42,7 @@ archive_list (const gchar *path, guint max_items, guint max_entries,
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "%s",
                    archive_error_string (a) != NULL
                        ? archive_error_string (a)
-                       : "Not an archive");
+                       : _("Not an archive"));
       archive_read_free (a);
       return NULL;
     }
@@ -97,7 +99,7 @@ archive_list (const gchar *path, guint max_items, guint max_entries,
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "%s",
                    archive_error_string (a) != NULL
                        ? archive_error_string (a)
-                       : "The archive cannot be read");
+                       : _("The archive cannot be read"));
       archive_listing_free (listing);
       archive_read_free (a);
       return NULL;

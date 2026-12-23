@@ -1,0 +1,1639 @@
+# The Italian of Manzolo Commander.
+# An entry for every text marked with _() or N_() in the sources: "meson test
+# translations" tells which are missing, or no longer used.
+msgid ""
+msgstr ""
+"Project-Id-Version: manzolo-commander\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "_Go"
+msgstr "_Vai"
+
+msgid "_Open"
+msgstr "_Apri"
+
+msgid "_Edit"
+msgstr "_Modifica"
+
+msgid "_Copy…"
+msgstr "_Copia…"
+
+msgid "_Move…"
+msgstr "_Sposta…"
+
+msgid "_Rename…"
+msgstr "_Rinomina…"
+
+msgid "P_roperties"
+msgstr "_Proprietà"
+
+msgid "_Quit"
+msgstr "Esc_i"
+
+msgid "_Back"
+msgstr "_Indietro"
+
+msgid "_Forward"
+msgstr "_Avanti"
+
+msgid "_Up"
+msgstr "_Su"
+
+msgid "_Location…"
+msgstr "_Percorso…"
+
+msgid "B_rowse…"
+msgstr "S_foglia…"
+
+msgid "_Wastebasket"
+msgstr "_Cestino"
+
+msgid "_Columns"
+msgstr "C_olonne"
+
+msgid "F_ilter…"
+msgstr "F_iltra…"
+
+msgid "_Refresh"
+msgstr "_Aggiorna"
+
+msgid "_About"
+msgstr "_Informazioni"
+
+msgid "_File"
+msgstr "_File"
+
+msgid "_View"
+msgstr "Vi_sta"
+
+msgid "_Tools"
+msgstr "S_trumenti"
+
+msgid "_Help"
+msgstr "_Aiuto"
+
+msgid "_Language"
+msgstr "_Lingua"
+
+msgid "Move to _Wastebasket"
+msgstr "Sposta nel ces_tino"
+
+msgid "Delete for _Good…"
+msgstr "_Elimina per sempre…"
+
+msgid "Res_tore from Wastebasket"
+msgstr "Ripristina dal cestin_o"
+
+msgid "Empt_y Wastebasket…"
+msgstr "S_vuota il cestino…"
+
+msgid "_Undo Delete or Rename"
+msgstr "Ann_ulla eliminazione o rinomina"
+
+msgid "New _Folder…"
+msgstr "Nuova cartel_la…"
+
+msgid "New F_ile…"
+msgstr "_Nuovo file…"
+
+msgid "Folder _Size"
+msgstr "_Dimensione della cartella"
+
+msgid "_Home Folder"
+msgstr "Cartella _Home"
+
+msgid "Recent Fol_ders…"
+msgstr "Cartelle _recenti…"
+
+msgid "_Clear Recent Folders"
+msgstr "Dimentica le cartelle recen_ti"
+
+msgid "New _Tab"
+msgstr "_Nuova scheda"
+
+msgid "Cl_ose Tab"
+msgstr "Chiu_di la scheda"
+
+msgid "_Swap Panels"
+msgstr "Scam_bia i pannelli"
+
+msgid "_Bookmark This Folder…"
+msgstr "Aggiungi ai se_gnalibri…"
+
+msgid "Same Folder in the Other Pa_nel"
+msgstr "Stessa cartella nell'a_ltro pannello"
+
+msgid "_Hidden Files"
+msgstr "File _nascosti"
+
+msgid "_Preview in the Other Panel"
+msgstr "Anteprima nell'altro _pannello"
+
+msgid "Preview _Below the Panels"
+msgstr "Anteprima _sotto i pannelli"
+
+msgid "Preview on the _Whole Screen"
+msgstr "Anteprima a sc_hermo intero"
+
+msgid "Book_marks Bar"
+msgstr "Barra dei se_gnalibri"
+
+msgid "Dis_ks Bar"
+msgstr "Barra dei _dischi"
+
+msgid "Activity _Log"
+msgstr "_Registro attività"
+
+msgid "_Dark Theme"
+msgstr "_Tema scuro"
+
+msgid "_Manzolo Icons"
+msgstr "Icone _Manzolo"
+
+msgid "_Theme Colours"
+msgstr "Colori del t_ema"
+
+msgid "Select _All"
+msgstr "Seleziona t_utto"
+
+msgid "F_ull Screen"
+msgstr "S_chermo intero"
+
+msgid "_Find Files…"
+msgstr "_Trova file…"
+
+msgid "_Rename Many Files…"
+msgstr "_Rinomina tanti file…"
+
+msgid "_Compare Folders…"
+msgstr "_Confronta le cartelle…"
+
+msgid "_Terminal Here"
+msgstr "T_erminale qui"
+
+msgid "Loaded _Plugins"
+msgstr "_Plugin caricati"
+
+msgid "No plugins loaded."
+msgstr "Nessun plugin caricato."
+
+msgid "Loaded Plugins"
+msgstr "Plugin caricati"
+
+msgid "A light two-panel file manager, extensible with plugins"
+msgstr "Un gestore di file leggero a due pannelli, estendibile con i plugin"
+
+msgid "Wait for the operation in progress to end"
+msgstr "Aspetta che finisca l'operazione in corso"
+
+msgid "%u file"
+msgstr "%u file"
+
+msgid "%u files"
+msgstr "%u file"
+
+msgid ", %u folder"
+msgstr ", %u cartella"
+
+msgid ", %u folders"
+msgstr ", %u cartelle"
+
+msgid " (%u folder could not be read)"
+msgstr " (%u cartella non leggibile)"
+
+msgid " (%u folders could not be read)"
+msgstr " (%u cartelle non leggibili)"
+
+msgid "a file on one side, a folder on the other"
+msgstr "da una parte un file, dall'altra una cartella"
+
+msgid "“%s” leads to nothing in the archive"
+msgstr "“%s” non porta a niente nell'archivio"
+
+msgid "no name is left"
+msgstr "non resta nessun nome"
+
+msgid "it is not a name"
+msgstr "non è un nome"
+
+msgid "its letters are not written in UTF-8"
+msgstr "le sue lettere non sono scritte in UTF-8"
+
+msgid "Windows does not take this name"
+msgstr "Windows non accetta questo nome"
+
+msgid "two files would have this name"
+msgstr "due file avrebbero questo nome"
+
+msgid "there is already one with this name"
+msgstr "ce n'è già uno con questo nome"
+
+msgid "“%s” is not a valid name"
+msgstr "“%s” non è un nome valido"
+
+msgid "“%s” is read-only"
+msgstr "“%s” è in sola lettura"
+
+msgid "“%s”: source and destination are the same"
+msgstr "“%s”: origine e destinazione sono la stessa"
+
+msgid "The folder “%s” cannot go inside itself"
+msgstr "La cartella “%s” non può andare dentro sé stessa"
+
+msgid "“%s” cannot go inside itself"
+msgstr "“%s” non può andare dentro sé stesso"
+
+msgid "The archive is in the folder “%s”, which cannot be moved into it"
+msgstr "L'archivio sta nella cartella “%s”, che quindi non può essere spostata al suo interno"
+
+msgid "In the destination “%s” is a folder"
+msgstr "Nella destinazione “%s” è una cartella"
+
+msgid "“%s” changed while it was being moved: it was copied, and left where it is"
+msgstr "“%s” è cambiato durante lo spostamento: è stato copiato, e lasciato dov'è"
+
+msgid "Writing the archive…"
+msgstr "Scrivo l'archivio…"
+
+msgid "%s of %s"
+msgstr "%s di %s"
+
+msgid "It is already in the wastebasket"
+msgstr "È già nel cestino"
+
+msgid "“%s” has no wastebasket"
+msgstr "“%s” non ha un cestino"
+
+msgid "“%s” is no longer there"
+msgstr "“%s” non c'è più"
+
+msgid "Where it came from is not known: only what is in the wastebasket can be put back"
+msgstr "Non si sa da dove venisse: si può rimettere a posto solo ciò che sta nel cestino"
+
+msgid "“%s” is there again: rename or move it first"
+msgstr "“%s” c'è di nuovo: prima rinominalo o spostalo"
+
+msgid "“%s” is not in the wastebasket any more"
+msgstr "“%s” non è più nel cestino"
+
+msgid "The folder of “%s” cannot be made again: %s"
+msgstr "La cartella di “%s” non si può ricreare: %s"
+
+msgid "file"
+msgstr "file"
+
+msgid "files"
+msgstr "file"
+
+msgid "folder"
+msgstr "cartella"
+
+msgid "folders"
+msgstr "cartelle"
+
+msgid "item"
+msgstr "elemento"
+
+msgid "items"
+msgstr "elementi"
+
+msgid "%s — only “%s”"
+msgstr "%s — solo “%s”"
+
+msgid "%s free of %s"
+msgstr "%s liberi su %s"
+
+msgid "Could not open %s (%s): the panel shows %s instead"
+msgstr "Impossibile aprire %s (%s): il pannello mostra invece %s"
+
+msgid "Could not open %s: the panel shows %s instead"
+msgstr "Impossibile aprire %s: il pannello mostra invece %s"
+
+msgid "No answer in %u seconds"
+msgstr "Nessuna risposta in %u secondi"
+
+msgid "cannot reach the location"
+msgstr "posizione non raggiungibile"
+
+msgid "Close this tab (Ctrl+W)"
+msgstr "Chiudi questa scheda (Ctrl+W)"
+
+msgid "Another tab (Ctrl+T)"
+msgstr "Un'altra scheda (Ctrl+T)"
+
+msgid "Show only: report, or *.pdf;*.odt"
+msgstr "Mostra solo: relazione, oppure *.pdf;*.odt"
+
+msgid "Show every file again (Esc)"
+msgstr "Mostra di nuovo tutti i file (Esc)"
+
+msgid "Connecting…"
+msgstr "Connessione…"
+
+msgid "Reading…"
+msgstr "Lettura…"
+
+msgid "_Ext"
+msgstr "_Est"
+
+msgid "_Size"
+msgstr "_Dimensione"
+
+msgid "_Modified"
+msgstr "_Modificato"
+
+msgid "_Permissions"
+msgstr "_Permessi"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "Ext"
+msgstr "Est"
+
+msgid "Size"
+msgstr "Dimensione"
+
+msgid "Modified"
+msgstr "Modificato"
+
+msgid "Permissions"
+msgstr "Permessi"
+
+msgid "Bookmarks"
+msgstr "Segnalibri"
+
+msgid "Recent folders"
+msgstr "Cartelle recenti"
+
+msgid "Clear Recent Folders"
+msgstr "Dimentica le cartelle recenti"
+
+msgid "Type to filter"
+msgstr "Scrivi per filtrare"
+
+msgid "Choose a Folder"
+msgstr "Scegli una cartella"
+
+msgid "Go to Folder"
+msgstr "Vai alla cartella"
+
+msgid "_Choose"
+msgstr "S_cegli"
+
+msgid "_Cancel"
+msgstr "_Annulla"
+
+msgid "Browse for a folder"
+msgstr "Sfoglia le cartelle"
+
+msgid "Recent folders and bookmarks (Alt+Down)"
+msgstr "Cartelle recenti e segnalibri (Alt+Giù)"
+
+msgid "Not an image this program can read"
+msgstr "Non è un'immagine che questo programma sa leggere"
+
+msgid "Binary content"
+msgstr "Contenuto binario"
+
+msgid "Move the cursor onto a file to preview it"
+msgstr "Porta il cursore su un file per vederne l'anteprima"
+
+msgid "Not known"
+msgstr "Non noto"
+
+msgid "Not recorded by the file system"
+msgstr "Non registrato dal file system"
+
+msgid "Folder"
+msgstr "Cartella"
+
+msgid "Link to a %s"
+msgstr "Collegamento a %s"
+
+msgid "Kind"
+msgstr "Tipo"
+
+msgid "Location"
+msgstr "Posizione"
+
+msgid "Points to"
+msgstr "Punta a"
+
+msgid "Counting…"
+msgstr "Conto…"
+
+msgid "Accessed"
+msgstr "Ultimo accesso"
+
+msgid "Created"
+msgstr "Creato"
+
+msgid "Details changed"
+msgstr "Dettagli cambiati"
+
+msgid "Owner"
+msgstr "Proprietario"
+
+msgid "Group"
+msgstr "Gruppo"
+
+msgid "Calculate the checksums to compare."
+msgstr "Calcola le somme di controllo per confrontarle."
+
+msgid "✔ Same file: the %s matches."
+msgstr "✔ Stesso file: %s coincide."
+
+msgid "✖ Matches none of the four: not the same file, or a checksum of another kind."
+msgstr "✖ Non coincide con nessuna delle quattro: non è lo stesso file, o è una somma di un altro tipo."
+
+msgid "%s copied."
+msgstr "%s copiata."
+
+msgid "C_alculate MD5, SHA-1, SHA-256, SHA-512"
+msgstr "C_alcola MD5, SHA-1, SHA-256, SHA-512"
+
+msgid "Copy the %s"
+msgstr "Copia la %s"
+
+msgid "Compare with"
+msgstr "Confronta con"
+
+msgid "paste the checksum the site gives"
+msgstr "incolla la somma di controllo indicata dal sito"
+
+msgid "Properties of “%s”"
+msgstr "Proprietà di “%s”"
+
+msgid "_Close"
+msgstr "_Chiudi"
+
+msgid "_General"
+msgstr "_Generale"
+
+msgid "C_hecksums"
+msgstr "So_mme di controllo"
+
+msgid "%u cannot be renamed so: nothing is done until every name is good"
+msgstr "%u non si possono rinominare così: non si fa niente finché i nomi non vanno tutti bene"
+
+msgid "%u of %u change name"
+msgstr "%u su %u cambiano nome"
+
+msgid "The name it has; [N1-3] only its first three letters"
+msgstr "Il nome che ha; [N1-3] solo le prime tre lettere"
+
+msgid "Counter"
+msgstr "Contatore"
+
+msgid "1, 2, 3… as set below"
+msgstr "1, 2, 3… come impostato sotto"
+
+msgid "Date"
+msgstr "Data"
+
+msgid "The day it was modified: 2026-12-23"
+msgstr "Il giorno in cui è stato modificato: 2026-12-23"
+
+msgid "Time"
+msgstr "Ora"
+
+msgid "The time it was modified: 18-30-05"
+msgstr "L'ora in cui è stato modificato: 18-30-05"
+
+msgid "Rename Many Files"
+msgstr "Rinomina tanti file"
+
+msgid "_Rename"
+msgstr "_Rinomina"
+
+msgid "_Name:"
+msgstr "_Nome:"
+
+msgid "E_xtension:"
+msgstr "_Estensione:"
+
+msgid "_Find:"
+msgstr "_Trova:"
+
+msgid "Replace _with:"
+msgstr "Sostituisci _con:"
+
+msgid "Regular _expression"
+msgstr "Espre_ssione regolare"
+
+msgid "_Match case"
+msgstr "_Maiuscole/minuscole"
+
+msgid "_Letters:"
+msgstr "_Lettere:"
+
+msgid "As they are"
+msgstr "Come sono"
+
+msgid "all small"
+msgstr "tutte minuscole"
+
+msgid "ALL CAPITALS"
+msgstr "TUTTE MAIUSCOLE"
+
+msgid "Counter from:"
+msgstr "Contatore da:"
+
+msgid "by:"
+msgstr "passo:"
+
+msgid "digits:"
+msgstr "cifre:"
+
+msgid "Now"
+msgstr "Adesso"
+
+msgid "Then"
+msgstr "Dopo"
+
+msgid "%u found in %u %s"
+msgstr "%u trovati in %u %s"
+
+msgid ", stopped"
+msgstr ", ricerca fermata"
+
+msgid ": there are more, narrow the search"
+msgstr ": ce ne sono altri, restringi la ricerca"
+
+msgid " (%u could not be read)"
+msgstr " (%u non leggibili)"
+
+msgid "%u found — %s"
+msgstr "%u trovati — %s"
+
+msgid "Find Files"
+msgstr "Trova file"
+
+msgid "report, or *.pdf;*.odt; empty: any"
+msgstr "relazione, oppure *.pdf;*.odt; vuoto: tutti"
+
+msgid "Containing _text:"
+msgstr "Che contiene il _testo:"
+
+msgid "empty: any file"
+msgstr "vuoto: qualsiasi file"
+
+msgid "_Match case in the text"
+msgstr "_Maiuscole/minuscole nel testo"
+
+msgid "_Hidden files too"
+msgstr "Anche i file _nascosti"
+
+msgid "_Go to It"
+msgstr "_Vai al file"
+
+msgid "_Stop"
+msgstr "_Ferma"
+
+msgid "_Search"
+msgstr "_Cerca"
+
+msgid "Searching…"
+msgstr "Cerco…"
+
+msgid "In:"
+msgstr "In:"
+
+msgid "Delete"
+msgstr "Elimina"
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Esc"
+msgstr "Esc"
+
+msgid "Enter"
+msgstr "Invio"
+
+msgid "Left"
+msgstr "Sinistra"
+
+msgid "Right"
+msgstr "Destra"
+
+msgid "_Subfolders"
+msgstr "_Sottocartelle"
+
+msgid "The two folders are the same (%u identical)"
+msgstr "Le due cartelle sono uguali (%u identici)"
+
+msgid "%u to copy → right, %u ← left, %u left alone; %u identical"
+msgstr "%u da copiare → a destra, %u ← a sinistra, %u lasciati stare; %u identici"
+
+msgid "Comparing… %s"
+msgstr "Confronto… %s"
+
+msgid "Compare Folders"
+msgstr "Confronta le cartelle"
+
+msgid "Co_py What Is Marked"
+msgstr "Co_pia ciò che è segnato"
+
+msgid "Both ways ⇄"
+msgstr "Nei due versi ⇄"
+
+msgid "Only left → right"
+msgstr "Solo sinistra → destra"
+
+msgid "Only left ← right"
+msgstr "Solo sinistra ← destra"
+
+msgid "By co_ntent"
+msgstr "Dal co_ntenuto"
+
+msgid "Reads the files of the same size, on both sides: slower, but the dates do not matter"
+msgstr "Legge i file della stessa dimensione, dalle due parti: più lento, ma le date non contano"
+
+msgid "Show the _identical ones"
+msgstr "Mostra gli _identici"
+
+msgid "Click an arrow, or press Space, to turn it or to leave the file alone. Nothing is deleted."
+msgstr "Un clic su una freccia, o Spazio, la gira o lascia stare il file. Non si elimina niente."
+
+msgid "Local files and network locations of GIO/GVfs"
+msgstr "File locali e posizioni di rete di GIO/GVfs"
+
+msgid " stopped: "
+msgstr " interrotta: "
+
+msgid "Activity Log"
+msgstr "Registro attività"
+
+msgid "Show or hide recent activity"
+msgstr "Mostra o nascondi le attività recenti"
+
+msgid "Error"
+msgstr "Errore"
+
+msgid "Error — %s"
+msgstr "Errore — %s"
+
+msgid "Close"
+msgstr "Chiudi"
+
+msgid "Copying"
+msgstr "Copia"
+
+msgid "Moving"
+msgstr "Spostamento"
+
+msgid "Taking out of the archive"
+msgstr "Estrazione dall'archivio"
+
+msgid "Moving to the wastebasket"
+msgstr "Spostamento nel cestino"
+
+msgid "Emptying the wastebasket"
+msgstr "Svuotamento del cestino"
+
+msgid "Deleting"
+msgstr "Eliminazione"
+
+msgid "Error — Not taken out of the archive: %s"
+msgstr "Errore — Non estratto dall'archivio: %s"
+
+msgid "Error — Emptying the wastebasket stopped: %s (%u deleted)"
+msgstr "Errore — Svuotamento del cestino, operazione interrotta: %s (%u eliminati)"
+
+msgid "Emptied the wastebasket: %u %s deleted for good"
+msgstr "Cestino svuotato: via per sempre %u %s"
+
+msgid "Error — Making the folders equal stopped: %s (%u copied)"
+msgstr "Errore — Cartelle da rendere uguali, operazione interrotta: %s (%u copiati)"
+
+msgid "Made the two folders equal: %u %s copied, %u left alone, changed since the comparison"
+msgstr "Cartelle rese uguali: copia di %u %s, %u lasciati stare, cambiati dopo il confronto"
+
+msgid "Made the two folders equal: %u %s copied"
+msgstr "Cartelle rese uguali: copia di %u %s"
+
+msgid "Moved %u %s from %s to the wastebasket"
+msgstr "Nel cestino %u %s da %s"
+
+msgid "Copied"
+msgstr "Copia di"
+
+msgid "Moved"
+msgstr "Spostamento di"
+
+msgid "Deleted"
+msgstr "Eliminazione di"
+
+msgid "from"
+msgstr "da"
+
+msgid "to"
+msgstr "in"
+
+msgid "Cancelled"
+msgstr "Annullato"
+
+msgid "%s — %s %s %s stopped: %s (%u completed, %u skipped)"
+msgstr "%s — %s %s %s, operazione interrotta: %s (%u fatti, %u saltati)"
+
+msgid "%s %s %s finished: %u completed, %u skipped"
+msgstr "%s %s %s: %u fatti, %u saltati"
+
+msgid "“%s” cannot go to the wastebasket. Delete it for good?"
+msgstr "“%s” non può andare nel cestino. Eliminare per sempre?"
+
+msgid "“%s” and %u more cannot go to the wastebasket. Delete them for good?"
+msgstr "“%s” e altri %u non possono andare nel cestino. Eliminarli per sempre?"
+
+msgid "%s. Deleted for good, they cannot be brought back."
+msgstr "%s. Eliminati per sempre, non si possono recuperare."
+
+msgid "Delete for Good"
+msgstr "Elimina per sempre"
+
+msgid "The operation stopped"
+msgstr "L'operazione si è fermata"
+
+msgid "Stopping…"
+msgstr "Mi fermo…"
+
+msgid "Archive"
+msgstr "Archivio"
+
+msgid "at least "
+msgstr "almeno "
+
+msgid "counting…"
+msgstr "conto…"
+
+msgid " and %u more"
+msgstr " e altri %u"
+
+msgid "%s %u items%s"
+msgstr "%s %u elementi%s"
+
+msgid "Move to Wastebasket"
+msgstr "Sposta nel cestino"
+
+msgid "The destination is not an existing folder"
+msgstr "La destinazione non è una cartella esistente"
+
+msgid "%s (copy)%s"
+msgstr "%s (copia)%s"
+
+msgid "%s (copy %d)%s"
+msgstr "%s (copia %d)%s"
+
+msgid "“%s” would go onto itself: give it another name."
+msgstr "“%s” finirebbe su sé stesso: dagli un altro nome."
+
+msgid "Cannot move"
+msgstr "Impossibile spostare"
+
+msgid "Cannot copy"
+msgstr "Impossibile copiare"
+
+msgid "%u item is already in the destination"
+msgstr "%u elemento è già nella destinazione"
+
+msgid "%u items are already in the destination"
+msgstr "%u elementi sono già nella destinazione"
+
+msgid "Folders of the same name are merged. Files of the same name can be skipped or overwritten."
+msgstr "Le cartelle con lo stesso nome si uniscono. I file con lo stesso nome si possono saltare o sovrascrivere."
+
+msgid "Overwrite"
+msgstr "Sovrascrivi"
+
+msgid "Skip"
+msgstr "Salta"
+
+msgid "%s free there"
+msgstr "%s liberi nella destinazione"
+
+msgid "A name cannot have “/” in it"
+msgstr "Un nome non può contenere “/”"
+
+msgid "This name is taken by the system"
+msgstr "Questo nome è riservato al sistema"
+
+msgid "There is no such folder"
+msgstr "Questa cartella non esiste"
+
+msgid "It is there already: give it another name"
+msgstr "È già lì: dagli un altro nome"
+
+msgid "They are there already"
+msgstr "Sono già lì"
+
+msgid "Recent"
+msgstr "Recenti"
+
+msgid "from %s"
+msgstr "da %s"
+
+msgid "Move"
+msgstr "Sposta"
+
+msgid "Copy"
+msgstr "Copia"
+
+msgid "To"
+msgstr "In"
+
+msgid "Delete the folder “%s” and everything in it for good?"
+msgstr "Eliminare per sempre la cartella “%s” con tutto quello che contiene?"
+
+msgid "Delete “%s” for good?"
+msgstr "Eliminare “%s” per sempre?"
+
+msgid "Delete %u items for good?"
+msgstr "Eliminare %u elementi per sempre?"
+
+msgid "Not to the wastebasket: they cannot be brought back."
+msgstr "Non passa dal cestino: non si può recuperare."
+
+msgid "Move the folder “%s” and everything in it to the wastebasket?"
+msgstr "Spostare nel cestino la cartella “%s” con tutto quello che contiene?"
+
+msgid "Move “%s” to the wastebasket?"
+msgstr "Spostare “%s” nel cestino?"
+
+msgid "Move %u items to the wastebasket?"
+msgstr "Spostare %u elementi nel cestino?"
+
+msgid "Ctrl+Z puts it back."
+msgstr "Ctrl+Z lo riporta indietro."
+
+msgid "Ctrl+Z puts them back."
+msgstr "Ctrl+Z li riporta indietro."
+
+msgid "Error — Restoring “%s” failed: %s"
+msgstr "Errore — “%s” non ripristinato: %s"
+
+msgid "Put back %u %s from the wastebasket%s%s"
+msgstr "Dal cestino al loro posto: %u %s%s%s"
+
+msgid "Not everything could be put back"
+msgstr "Non tutto è tornato al suo posto"
+
+msgid "Took back the names of %u %s"
+msgstr "Nomi di prima rimessi a %u %s"
+
+msgid "Error — Taking back the names stopped: %s"
+msgstr "Errore — Ritorno ai nomi di prima, operazione interrotta: %s"
+
+msgid "The names could not be taken back"
+msgstr "Non si è potuto tornare ai nomi di prima"
+
+msgid "Error — Putting back from the wastebasket: %s"
+msgstr "Errore — Ritorno dal cestino: %s"
+
+msgid "Put back “%s”"
+msgstr "“%s” è tornato al suo posto"
+
+msgid "Put back “%s” and what went with it"
+msgstr "“%s” e quello che era con lui sono tornati al loro posto"
+
+msgid "Empty the wastebasket?"
+msgstr "Svuotare il cestino?"
+
+msgid "Everything in it is deleted for good: it cannot be brought back."
+msgstr "Tutto il contenuto viene eliminato per sempre: non si può recuperare."
+
+msgid "Empty"
+msgstr "Svuota"
+
+msgid "Renamed %u %s in %s"
+msgstr "Rinomina di %u %s in %s"
+
+msgid "Error — Renaming stopped: %s"
+msgstr "Errore — Rinomina interrotta: %s"
+
+msgid "Not every file was renamed"
+msgstr "Non tutti i file sono stati rinominati"
+
+msgid "No file was renamed"
+msgstr "Nessun file è stato rinominato"
+
+msgid "Error — %s: %s"
+msgstr "Errore — %s: %s"
+
+msgid "There is already one with this name"
+msgstr "Ce n'è già uno con questo nome"
+
+msgid "in %s"
+msgstr "in %s"
+
+msgid "New folder"
+msgstr "Nuova cartella"
+
+msgid "New file"
+msgstr "Nuovo file"
+
+msgid "Create"
+msgstr "Crea"
+
+msgid "Cannot create the folder"
+msgstr "Impossibile creare la cartella"
+
+msgid "Cannot create the file"
+msgstr "Impossibile creare il file"
+
+msgid "Created %s “%s” in %s"
+msgstr "Creato: %s “%s” in %s"
+
+msgid "Items are renamed one at a time"
+msgstr "Si rinomina un elemento alla volta"
+
+msgid "New name"
+msgstr "Nuovo nome"
+
+msgid "Rename"
+msgstr "Rinomina"
+
+msgid "Cannot rename"
+msgstr "Impossibile rinominare"
+
+msgid "Renamed %s to “%s”"
+msgstr "%s ora si chiama “%s”"
+
+msgid "Windows could not start “%s”"
+msgstr "Windows non ha potuto avviare “%s”"
+
+msgid "A copy of “%s” is open, only to be read: to change it, copy it out of the archive"
+msgstr "È aperta una copia di “%s”, in sola lettura: per modificarlo, copialo fuori dall'archivio"
+
+msgid "No program is set to open “%s” (%s)"
+msgstr "Nessun programma è impostato per aprire “%s” (%s)"
+
+msgid "Opening “%s” with %s"
+msgstr "Apro “%s” con %s"
+
+msgid "Cannot open “%s” with %s: %s"
+msgstr "Impossibile aprire “%s” con %s: %s"
+
+msgid "Cannot open the file"
+msgstr "Impossibile aprire il file"
+
+msgid "The program “%s” is not installed"
+msgstr "Il programma “%s” non è installato"
+
+msgid "Editing “%s” with %s"
+msgstr "Modifico “%s” con %s"
+
+msgid "Cannot start the editor"
+msgstr "Impossibile avviare l'editor"
+
+msgid "A terminal opens in the folders of the disks: this is not one"
+msgstr "Il terminale si apre nelle cartelle dei dischi: questa non lo è"
+
+msgid "No terminal was found"
+msgstr "Nessun terminale trovato"
+
+msgid "Name one in the settings file, as “terminal” under “tools”."
+msgstr "Indicane uno nel file delle impostazioni, alla voce “terminal” sotto “tools”."
+
+msgid "Cannot start the terminal"
+msgstr "Impossibile avviare il terminale"
+
+msgid "No properties to show"
+msgstr "Nessuna proprietà da mostrare"
+
+msgid "No folder to measure: put the cursor on one, or mark some"
+msgstr "Nessuna cartella da misurare: porta il cursore su una, o marcane alcune"
+
+msgid "Preview"
+msgstr "Anteprima"
+
+msgid "Preview — %s"
+msgstr "Anteprima — %s"
+
+msgid "On the whole screen, and back (Shift+F11, or a double click)"
+msgstr "A schermo intero, e ritorno (Shift+F11, o doppio clic)"
+
+msgid "Close the preview (F9)"
+msgstr "Chiudi l'anteprima (F9)"
+
+msgid "Close the preview box (Shift+F9)"
+msgstr "Chiudi il riquadro dell'anteprima (Shift+F9)"
+
+msgid "Back to the panels (Esc)"
+msgstr "Torna ai pannelli (Esc)"
+
+msgid "Cannot save the bookmarks"
+msgstr "Impossibile salvare i segnalibri"
+
+msgid "New Bookmark"
+msgstr "Nuovo segnalibro"
+
+msgid "Edit Bookmark"
+msgstr "Modifica segnalibro"
+
+msgid "_Save"
+msgstr "_Salva"
+
+msgid "_Name"
+msgstr "_Nome"
+
+msgid "_Location"
+msgstr "_Posizione"
+
+msgid "Icon"
+msgstr "Icona"
+
+msgid "Nothing to edit here: the cursor is on “..”"
+msgstr "Niente da modificare qui: il cursore è su “..”"
+
+msgid "F4 edits files: “%s” is a folder"
+msgstr "F4 modifica i file: “%s” è una cartella"
+
+msgid "The Recycle Bin is opened from Windows: F8 moves files there, but this program cannot show what it holds"
+msgstr "Il Cestino si apre da Windows: F8 ci sposta i file, ma questo programma non può mostrarne il contenuto"
+
+msgid "The wastebasket cannot be opened here (GVfs is not installed)"
+msgstr "Qui il cestino non si può aprire (GVfs non è installato)"
+
+msgid "Nothing to act on: “..” is not an item"
+msgstr "Niente su cui agire: “..” non è un elemento"
+
+msgid "The other panel shows no folder"
+msgstr "L'altro pannello non mostra nessuna cartella"
+
+msgid "Both panels show the same folder: open another one on the other side to copy or move there"
+msgstr "I due pannelli mostrano la stessa cartella: aprine un'altra dall'altra parte per copiare o spostare lì"
+
+msgid "Both panels show the same folder: to give it another name, use Rename (F2)"
+msgstr "I due pannelli mostrano la stessa cartella: per dargli un altro nome usa Rinomina (F2)"
+
+msgid "Restore puts back what is in the wastebasket: open it first (Go › Wastebasket)"
+msgstr "Ripristina rimette a posto ciò che è nel cestino: prima aprilo (Vai › Cestino)"
+
+msgid "Nothing to undo: no file was moved to the wastebasket, nor many renamed at once, from this window"
+msgstr "Niente da annullare: da questa finestra nessun file è andato nel cestino, né si sono rinominati tanti file insieme"
+
+msgid "Both panels show the same folder: nothing to compare"
+msgstr "I due pannelli mostrano la stessa cartella: niente da confrontare"
+
+msgid "The last tab stays: Ctrl+T opens another one"
+msgstr "L'ultima scheda resta: Ctrl+T ne apre un'altra"
+
+msgid "Nothing to go back to"
+msgstr "Niente a cui tornare indietro"
+
+msgid "Nothing to go forward to"
+msgstr "Niente a cui andare avanti"
+
+msgid "Other Application…"
+msgstr "Altra applicazione…"
+
+msgid "Open With"
+msgstr "Apri con"
+
+msgid "Open"
+msgstr "Apri"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Copy…"
+msgstr "Copia…"
+
+msgid "Move…"
+msgstr "Sposta…"
+
+msgid "Rename…"
+msgstr "Rinomina…"
+
+msgid "Restore"
+msgstr "Ripristina"
+
+msgid "Properties"
+msgstr "Proprietà"
+
+msgid "Delete for Good…"
+msgstr "Elimina per sempre…"
+
+msgid "New Folder…"
+msgstr "Nuova cartella…"
+
+msgid "New File…"
+msgstr "Nuovo file…"
+
+msgid "Folder Size"
+msgstr "Dimensione della cartella"
+
+msgid "Back (Alt+Left)"
+msgstr "Indietro (Alt+Sinistra)"
+
+msgid "Forward (Alt+Right)"
+msgstr "Avanti (Alt+Destra)"
+
+msgid "The folder above (Alt+Up)"
+msgstr "La cartella superiore (Alt+Su)"
+
+msgid "Home folder (Alt+Home)"
+msgstr "Cartella Home (Alt+Inizio)"
+
+msgid "Refresh (Ctrl+R)"
+msgstr "Aggiorna (Ctrl+R)"
+
+msgid "Copy to the other panel (F5)"
+msgstr "Copia nell'altro pannello (F5)"
+
+msgid "Move to the other panel (F6)"
+msgstr "Sposta nell'altro pannello (F6)"
+
+msgid "New folder (F7)"
+msgstr "Nuova cartella (F7)"
+
+msgid "Rename (F2)"
+msgstr "Rinomina (F2)"
+
+msgid "Move to Wastebasket (F8; Shift+F8 deletes for good)"
+msgstr "Sposta nel cestino (F8; Shift+F8 elimina per sempre)"
+
+msgid "Open (F3)"
+msgstr "Apri (F3)"
+
+msgid "Edit (F4)"
+msgstr "Modifica (F4)"
+
+msgid "Hidden files (Ctrl+H)"
+msgstr "File nascosti (Ctrl+H)"
+
+msgid "Preview in the other panel (F9)"
+msgstr "Anteprima nell'altro pannello (F9)"
+
+msgid "Preview below the panels (Shift+F9)"
+msgstr "Anteprima sotto i pannelli (Shift+F9)"
+
+msgid "Swap the panels (Ctrl+U)"
+msgstr "Scambia i pannelli (Ctrl+U)"
+
+msgid "Bookmark this folder (Ctrl+D)"
+msgstr "Aggiungi la cartella ai segnalibri (Ctrl+D)"
+
+msgid "_Edit…"
+msgstr "_Modifica…"
+
+msgid "Move _Left"
+msgstr "Sposta a _sinistra"
+
+msgid "Move _Right"
+msgstr "Sposta a _destra"
+
+msgid "_Remove"
+msgstr "_Togli"
+
+msgid "Cannot open the drive"
+msgstr "Impossibile aprire il disco"
+
+msgid "Mounted “%s”"
+msgstr "Montato “%s”"
+
+msgid "Ejected"
+msgstr "Espulso"
+
+msgid "Unmounted"
+msgstr "Smontato"
+
+msgid "%s “%s”: it can be taken out"
+msgstr "%s “%s”: si può togliere"
+
+msgid "Cannot take the drive away"
+msgstr "Impossibile rimuovere il disco"
+
+msgid "Error — “%s” is still there: %s"
+msgstr "Errore — “%s” è ancora collegato: %s"
+
+msgid "_Eject"
+msgstr "_Espelli"
+
+msgid "_Unmount"
+msgstr "_Smonta"
+
+msgid "%s — the right button ejects or unmounts it"
+msgstr "%s — il tasto destro lo espelle o lo smonta"
+
+msgid "Not mounted yet: a click mounts and opens it"
+msgstr "Non ancora montato: un clic lo monta e lo apre"
+
+msgid "F2 Rename"
+msgstr "F2 Rinomina"
+
+msgid "F3 Open"
+msgstr "F3 Apri"
+
+msgid "F4 Edit"
+msgstr "F4 Modifica"
+
+msgid "F5 Copy"
+msgstr "F5 Copia"
+
+msgid "F6 Move"
+msgstr "F6 Sposta"
+
+msgid "F7 New Folder"
+msgstr "F7 Nuova cartella"
+
+msgid "F8 Delete"
+msgstr "F8 Elimina"
+
+msgid "F10 Quit"
+msgstr "F10 Esci"
+
+msgid "Wastebasket"
+msgstr "Cestino"
+
+msgid "Not an archive"
+msgstr "Non è un archivio"
+
+msgid "The archive cannot be read"
+msgstr "L'archivio non si può leggere"
+
+msgid " · %s unpacked"
+msgstr " · %s una volta estratto"
+
+msgid " · or more: not read to the end"
+msgstr " · o più: non letto fino in fondo"
+
+msgid "%10s  … %u more\n"
+msgstr "%10s  … altri %u\n"
+
+msgid "The archive cannot be read: %s"
+msgstr "L'archivio non si può leggere: %s"
+
+msgid "What zip, tar, 7z and other archives hold, in the preview"
+msgstr "Che cosa contengono zip, tar, 7z e altri archivi, nell'anteprima"
+
+msgid "Not the location of an archive"
+msgstr "Non è la posizione di un archivio"
+
+msgid "It is not in the archive"
+msgstr "Non è nell'archivio"
+
+msgid "It is not a folder"
+msgstr "Non è una cartella"
+
+msgid "The link leads to nothing in the archive"
+msgstr "Il collegamento non porta a niente nell'archivio"
+
+msgid "It is a folder"
+msgstr "È una cartella"
+
+msgid "From one archive to another it is a copy"
+msgstr "Da un archivio a un altro si copia"
+
+msgid "This archive cannot be changed: %s"
+msgstr "Questo archivio non si può modificare: %s"
+
+msgid "“%s” is already in the archive"
+msgstr "“%s” è già nell'archivio"
+
+msgid "Archives"
+msgstr "Archivi"
+
+msgid "Archives as folders, to be changed too"
+msgstr "Gli archivi come cartelle, anche da modificare"
+
+msgid "It is not an archive"
+msgstr "Non è un archivio"
+
+msgid "it has names in an unknown encoding"
+msgstr "ha nomi in una codifica sconosciuta"
+
+msgid "it has names that lead out of it"
+msgstr "ha nomi che portano fuori dall'archivio"
+
+msgid "it is protected by a password"
+msgstr "è protetto da una password"
+
+msgid "it has files that share their contents"
+msgstr "ha file che condividono il contenuto"
+
+msgid "only a plain .zip can be changed"
+msgstr "si può modificare solo uno .zip semplice"
+
+msgid "it is compressed in a way that is only read"
+msgstr "è compresso in un modo che si può solo leggere"
+
+msgid "archives of this kind are only read"
+msgstr "gli archivi di questo tipo si possono solo leggere"
+
+msgid "it is damaged, or cut short"
+msgstr "è danneggiato, o troncato"
+
+msgid "you may not write there"
+msgstr "non hai il permesso di scriverci"
+
+msgid "There is no such folder in the archive"
+msgstr "Nell'archivio questa cartella non c'è"
+
+msgid "“%s” is not empty"
+msgstr "“%s” non è vuota"
+
+msgid "An entry could not be written"
+msgstr "Una voce non si è potuta scrivere"
+
+msgid "The contents could not be written"
+msgstr "Il contenuto non si è potuto scrivere"
+
+msgid "The archive is cut short"
+msgstr "L'archivio è troncato"
+
+msgid "The archive could not be read again"
+msgstr "Non si è potuto rileggere l'archivio"
+
+msgid "“%s” could not be read"
+msgstr "“%s” non si è potuto leggere"
+
+msgid "The archive was changed by another program meanwhile"
+msgstr "Nel frattempo un altro programma ha modificato l'archivio"
+
+msgid "The new archive could not be started"
+msgstr "Non si è potuto iniziare il nuovo archivio"
+
+msgid "The new archive could not be finished"
+msgstr "Non si è potuto finire il nuovo archivio"
+
+msgid "The contents cannot be read"
+msgstr "Il contenuto non si può leggere"
+
+msgid "“%s” is protected by a password"
+msgstr "“%s” è protetto da una password"
+
+msgid "The contents of “%s” are not in the archive"
+msgstr "Il contenuto di “%s” non è nell'archivio"
+
+msgid "%s — Compressing %s: %s"
+msgstr "%s — Compressione di %s: %s"
+
+msgid "Could not compress"
+msgstr "Impossibile comprimere"
+
+msgid "Compressed %u items to %s"
+msgstr "Compressione di %u elementi in %s"
+
+msgid "Compressing"
+msgstr "Compressione"
+
+msgid "Writing “%s”…"
+msgstr "Scrivo “%s”…"
+
+msgid "A name, without “/”, please."
+msgstr "Serve un nome, senza “/”."
+
+msgid "There is already a file with this name."
+msgstr "C'è già un file con questo nome."
+
+msgid "Compress"
+msgstr "Comprimi"
+
+msgid "C_ompress"
+msgstr "C_omprimi"
+
+msgid "_Format:"
+msgstr "_Formato:"
+
+msgid "zip (opens everywhere)"
+msgstr "zip (si apre dappertutto)"
+
+msgid "tar.gz (keeps Linux permissions)"
+msgstr "tar.gz (tiene i permessi di Linux)"
+
+msgid "Compress…"
+msgstr "Comprimi…"
+
+msgid "Puts files and folders into a zip or a tar.gz"
+msgstr "Mette file e cartelle in uno zip o in un tar.gz"
+
+msgid "%s changed while it was being compressed: try again"
+msgstr "%s è cambiato durante la compressione: riprova"
+
+msgid "unknown error"
+msgstr "errore sconosciuto"
+
+msgid "Not a name inside the folder: %s"
+msgstr "Non è un nome dentro la cartella: %s"
+
+msgid "Not a file name: %s"
+msgstr "Non è un nome di file: %s"
+
+msgid "The state of the files in a git repository"
+msgstr "Lo stato dei file in un repository git"
+
+msgid " · %u in conflict"
+msgstr " · %u in conflitto"
+
+msgid " · %u changed"
+msgstr " · %u modificati"
+
+msgid " · %u ready"
+msgstr " · %u pronti"
+
+msgid " · %u new"
+msgstr " · %u nuovi"
+
+msgid "at %s"
+msgstr "a %s"
+
+msgid "%s · not looked into: it has filters of its own"
+msgstr "%s · non esaminato: ha filtri suoi"
+
+msgid "It cannot be played"
+msgstr "Non si può riprodurre"
+
+msgid "GStreamer, or its GTK video sink, is not installed"
+msgstr "GStreamer, o la sua uscita video per GTK, non è installato"
+
+msgid "Pause"
+msgstr "Pausa"
+
+msgid "Play"
+msgstr "Riproduci"
+
+msgid "Songs and videos in the preview, with a small player"
+msgstr "Canzoni e video nell'anteprima, con un piccolo lettore"
+
+msgid "1 page"
+msgstr "1 pagina"
+
+msgid "Page %d of %d"
+msgstr "Pagina %d di %d"
+
+msgid "The document has no pages"
+msgstr "Il documento non ha pagine"
+
+msgid "The page before"
+msgstr "La pagina prima"
+
+msgid "The next page"
+msgstr "La pagina dopo"
+
+msgid "PDF files in the preview, page by page"
+msgstr "I PDF nell'anteprima, pagina per pagina"
+
+msgid "Already connected: Open shows it."
+msgstr "Già collegato: Apri lo mostra."
+
+msgid "_Connect"
+msgstr "_Collega"
+
+msgid "New connection"
+msgstr "Nuovo collegamento"
+
+msgid "Connection removed. Any active mount stays connected."
+msgstr "Collegamento tolto. Se era attivo, resta collegato."
+
+msgid "Connection saved. No password is stored."
+msgstr "Collegamento salvato. Nessuna password viene conservata."
+
+msgid "%s did not answer in %u seconds."
+msgstr "%s non ha risposto in %u secondi."
+
+msgid "Disconnected."
+msgstr "Scollegato."
+
+msgid "Connected."
+msgstr "Collegato."
+
+msgid "SSH folders need the GVfs SFTP backend (gvfs-backends) or sshfs. Neither is available."
+msgstr "Per le cartelle SSH serve il modulo SFTP di GVfs (gvfs-backends) oppure sshfs. Non c'è nessuno dei due."
+
+msgid "The panels could not leave this location, or a file operation is still running."
+msgstr "I pannelli non hanno potuto lasciare questa posizione, o c'è ancora un'operazione in corso."
+
+msgid "Disconnecting…"
+msgstr "Scollego…"
+
+msgid "Connecting through GVfs…"
+msgstr "Collego con GVfs…"
+
+msgid "Connecting through sshfs; trying keys and the SSH agent first…"
+msgstr "Collego con sshfs; provo prima le chiavi e l'agente SSH…"
+
+msgid "Cannot read SSH connections"
+msgstr "Impossibile leggere i collegamenti SSH"
+
+msgid "SSH Places"
+msgstr "Posizioni SSH"
+
+msgid "Saved connections:"
+msgstr "Collegamenti salvati:"
+
+msgid "Name:"
+msgstr "Nome:"
+
+msgid "Host:"
+msgstr "Server:"
+
+msgid "User:"
+msgstr "Utente:"
+
+msgid "Port:"
+msgstr "Porta:"
+
+msgid "Remote folder:"
+msgstr "Cartella remota:"
+
+msgid "Keys and the SSH agent are tried first. Passwords are requested by GVfs or an SSH prompt helper and are never saved. Save keeps a connection for next time."
+msgstr "Prima si provano le chiavi e l'agente SSH. Le password le chiede GVfs o un programma di SSH, e non vengono mai salvate. Salva conserva il collegamento per la prossima volta."
+
+msgid "_Disconnect"
+msgstr "S_collega"
+
+msgid "SSH Places…"
+msgstr "Posizioni SSH…"
+
+msgid "Saved SSH folders through GVfs or sshfs"
+msgstr "Cartelle SSH salvate, con GVfs o sshfs"
+
+msgid "Use a connection name of up to 100 letters, digits, spaces, dots, underscores or hyphens."
+msgstr "Per il nome del collegamento usa fino a 100 lettere, cifre, spazi, punti, trattini o trattini bassi."
+
+msgid "Enter a host name or IP address, without a scheme, user or brackets."
+msgstr "Scrivi il nome del server o l'indirizzo IP, senza schema, utente o parentesi."
+
+msgid "Enter a valid IPv6 address, without brackets."
+msgstr "Scrivi un indirizzo IPv6 valido, senza parentesi."
+
+msgid "Enter an SSH user name (letters, digits, dots, underscores or hyphens)."
+msgstr "Scrivi un nome utente SSH (lettere, cifre, punti, trattini o trattini bassi)."
+
+msgid "The port must be between 1 and 65535."
+msgstr "La porta deve essere fra 1 e 65535."
+
+msgid "Enter an absolute remote folder, starting with /."
+msgstr "Scrivi una cartella remota assoluta, che inizi con /."
+
+msgid "The remote folder cannot contain control characters."
+msgstr "La cartella remota non può contenere caratteri di controllo."
+
+msgid "Duplicate SSH connection name."
+msgstr "Nome di collegamento SSH ripetuto."
+
+msgid "There is already a connection with this name."
+msgstr "C'è già un collegamento con questo nome."
+
+msgid "Cannot create %s: %s"
+msgstr "Impossibile creare %s: %s"
+
+msgid "%s must be a private directory owned by you, not a link."
+msgstr "%s deve essere una cartella privata e tua, non un collegamento."
+
+msgid "sshfs needs an absolute XDG_RUNTIME_DIR for this login session."
+msgstr "sshfs ha bisogno di un XDG_RUNTIME_DIR assoluto per questa sessione."
+
+msgid "Cannot capture SSH errors: %s"
+msgstr "Impossibile leggere gli errori di SSH: %s"
+
+msgid "%s failed: %s"
+msgstr "%s non riuscito: %s"
+
+msgid "No details returned."
+msgstr "Nessun dettaglio."
+
+msgid "Cannot read the mount table."
+msgstr "Impossibile leggere l'elenco dei file system montati."
+
+msgid "This connection name is already mounted with different settings. Unmount it first."
+msgstr "Questo nome è già montato con impostazioni diverse. Prima smontalo."
+
+msgid "This SSH connection is already being changed or its lock is not private."
+msgstr "Questo collegamento SSH è già in fase di modifica, o il suo blocco non è privato."
+
+msgid "Install fusermount3 or fusermount to unmount SSH folders."
+msgstr "Per smontare le cartelle SSH installa fusermount3 o fusermount."
+
+msgid "The key of %s is not the one it had before: the server may have been reinstalled, or someone may be in between. Check with its administrator, then remove the old key with: ssh-keygen -R \"%s\""
+msgstr "La chiave di %s non è quella di prima: il server può essere stato reinstallato, o qualcuno può essersi messo in mezzo. Chiedi a chi lo amministra, poi togli la chiave vecchia con: ssh-keygen -R \"%s\""
+
+msgid "%s is not known yet, and its key must be accepted once. From a terminal: ssh -p %u %s@%s, answer yes, then Connect again."
+msgstr "%s non è ancora conosciuto, e la sua chiave va accettata una volta. Da un terminale: ssh -p %u %s@%s, rispondi yes, poi di nuovo Collega."
+
+msgid "The SSH mount folder is not empty."
+msgstr "La cartella dove montare SSH non è vuota."
+
+msgid "Keys and the SSH agent did not connect. For a password or host confirmation, install an SSH askpass helper and set SSH_ASKPASS. "
+msgstr "Con le chiavi e l'agente SSH non ci si collega. Per una password o per confermare il server, installa un programma askpass per SSH e imposta SSH_ASKPASS. "
+
+msgid "The mount at %s may still need Disconnect: %s. "
+msgstr "Per %s può servire ancora Scollega: %s. "
+
+msgid "The SSH mount folder must not be a link."
+msgstr "La cartella dove montare SSH non può essere un collegamento."
+
+msgid "No picture could be made of this file"
+msgstr "Di questo file non si è potuta fare un'immagine"
+
+msgid "The thumbnailer cannot be started"
+msgstr "Il programma delle miniature non si avvia"
+
+msgid "Videos, covers, fonts, e-books: the system's thumbnailers in the preview"
+msgstr "Video, copertine, caratteri, e-book: le miniature del sistema nell'anteprima"

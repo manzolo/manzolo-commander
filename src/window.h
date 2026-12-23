@@ -61,6 +61,12 @@ typedef struct {
 } McLaunchHooks;
 void mc_window_set_launch_hooks (const McLaunchHooks *hooks);
 
+/* Another window in the place of this one, which is destroyed: in the language
+ * of now, on the same folders. Not while it is busy or asking something: the
+ * other function tells, and shows why not. */
+GtkWidget *mc_window_replace     (GtkWidget *window);
+gboolean   mc_window_can_replace (GtkWidget *window);
+
 /* TRUE while a copy, a move or a delete is running. */
 gboolean mc_window_is_busy (GtkWidget *window);
 

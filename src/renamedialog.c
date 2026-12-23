@@ -1,6 +1,7 @@
 /* renamedialog.c - the window that renames many files at once. See
  * renamedialog.h. */
 #include "renamedialog.h"
+#include "i18n.h"
 
 enum { COL_FROM, COL_TO, COL_NOTE, COL_BOLD, N_COLS };
 
@@ -75,10 +76,10 @@ update (Dialog *d)
   if (error != NULL)
     text = g_strdup (error->message);
   else if (problems > 0)
-    text = g_strdup_printf ("%u cannot be renamed so: nothing is done until "
-                            "every name is good", problems);
+    text = g_strdup_printf (_("%u cannot be renamed so: nothing is done until "
+                            "every name is good"), problems);
   else
-    text = g_strdup_printf ("%u of %u change name", changes, d->steps->len);
+    text = g_strdup_printf (_("%u of %u change name"), changes, d->steps->len);
   if (error != NULL || problems > 0)
     gtk_style_context_add_class (context, "mc-error");
   else
@@ -174,10 +175,10 @@ mc_rename_dialog_run (GtkWindow *parent, const GPtrArray *entries,
                       const GPtrArray *folder)
 {
   static const struct { const gchar *label, *text, *tip; } inserts[] = {
-    { "Name", "[N]", "The name it has; [N1-3] only its first three letters" },
-    { "Counter", "[C]", "1, 2, 3… as set below" },
-    { "Date", "[D]", "The day it was modified: 2026-12-23" },
-    { "Time", "[T]", "The time it was modified: 18-30-05" },
+    { N_ ("Name"), "[N]", N_ ("The name it has; [N1-3] only its first three letters") },
+    { N_ ("Counter"), "[C]", N_ ("1, 2, 3… as set below") },
+    { N_ ("Date"), "[D]", N_ ("The day it was modified: 2026-12-23") },
+    { N_ ("Time"), "[T]", N_ ("The time it was modified: 18-30-05") },
   };
   Dialog     d = { entries, folder };
   GtkWidget *grid = gtk_grid_new ();
@@ -188,9 +189,9 @@ mc_rename_dialog_run (GtkWindow *parent, const GPtrArray *entries,
   guint      i;
 
   d.dialog = gtk_dialog_new_with_buttons (
-      "Rename Many Files", parent,
-      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "_Cancel",
-      GTK_RESPONSE_CANCEL, "_Rename", GTK_RESPONSE_OK, NULL);
+      _("Rename Many Files"), parent,
+      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, _("_Cancel"),
+      GTK_RESPONSE_CANCEL, _("_Rename"), GTK_RESPONSE_OK, NULL);
   gtk_window_set_default_size (GTK_WINDOW (d.dialog), 760, 560);
   gtk_dialog_set_default_response (GTK_DIALOG (d.dialog), GTK_RESPONSE_OK);
   gtk_style_context_add_class (
@@ -209,53 +210,53 @@ mc_rename_dialog_run (GtkWindow *parent, const GPtrArray *entries,
   d.extension = entry_new (&d, "[E]", 6);
   d.find = entry_new (&d, "", 18);
   d.replace = entry_new (&d, "", 18);
-  d.regex = gtk_check_button_new_with_mnemonic ("Regular _expression");
-  d.match_case = gtk_check_button_new_with_mnemonic ("_Match case");
+  d.regex = gtk_check_button_new_with_mnemonic (_("Regular _expression"));
+  d.match_case = gtk_check_button_new_with_mnemonic (_("_Match case"));
   d.start = spin_new (&d, -999999, 999999, 1);
   d.step = spin_new (&d, -1000, 1000, 1);
   d.digits = spin_new (&d, 1, 9, 2);
   d.letters = gtk_combo_box_text_new ();
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.letters), "As they are");
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.letters), "all small");
-  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.letters), "ALL CAPITALS");
+  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.letters), _("As they are"));
+  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.letters), _("all small"));
+  gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.letters), _("ALL CAPITALS"));
   gtk_combo_box_set_active (GTK_COMBO_BOX (d.letters), 0);
 
-  row = row_of (grid, 0, "_Name:", d.name);
-  gtk_box_pack_start (GTK_BOX (row), label ("E_xtension:", d.extension), FALSE,
+  row = row_of (grid, 0, _("_Name:"), d.name);
+  gtk_box_pack_start (GTK_BOX (row), label (_("E_xtension:"), d.extension), FALSE,
                       FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.extension, FALSE, FALSE, 0);
   for (i = 0; i < G_N_ELEMENTS (inserts); i++)
     {
-      GtkWidget *button = gtk_button_new_with_label (inserts[i].label);
+      GtkWidget *button = gtk_button_new_with_label (_(inserts[i].label));
 
-      gtk_widget_set_tooltip_text (button, inserts[i].tip);
+      gtk_widget_set_tooltip_text (button, _(inserts[i].tip));
       gtk_widget_set_focus_on_click (button, FALSE);
       g_object_set_data (G_OBJECT (button), "mc-text",
                          (gpointer) inserts[i].text);
       g_signal_connect (button, "clicked", G_CALLBACK (on_insert_clicked), &d);
       gtk_box_pack_start (GTK_BOX (row), button, FALSE, FALSE, 0);
     }
-  row = row_of (grid, 1, "_Find:", d.find);
-  gtk_box_pack_start (GTK_BOX (row), label ("Replace _with:", d.replace),
+  row = row_of (grid, 1, _("_Find:"), d.find);
+  gtk_box_pack_start (GTK_BOX (row), label (_("Replace _with:"), d.replace),
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.replace, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.match_case, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.regex, FALSE, FALSE, 0);
-  row = row_of (grid, 2, "Counter from:", d.start);
-  gtk_box_pack_start (GTK_BOX (row), label ("by:", d.step), FALSE, FALSE, 0);
+  row = row_of (grid, 2, _("Counter from:"), d.start);
+  gtk_box_pack_start (GTK_BOX (row), label (_("by:"), d.step), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.step, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (row), label ("digits:", d.digits), FALSE,
+  gtk_box_pack_start (GTK_BOX (row), label (_("digits:"), d.digits), FALSE,
                       FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.digits, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (row), label ("_Letters:", d.letters), FALSE,
+  gtk_box_pack_start (GTK_BOX (row), label (_("_Letters:"), d.letters), FALSE,
                       FALSE, 0);
   gtk_box_pack_start (GTK_BOX (row), d.letters, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (content), grid, FALSE, FALSE, 0);
 
   view = gtk_tree_view_new_with_model (GTK_TREE_MODEL (d.store));
   gtk_tree_view_set_enable_search (GTK_TREE_VIEW (view), FALSE);
-  add_column (view, "Now", COL_FROM);
-  add_column (view, "Then", COL_TO);
+  add_column (view, _("Now"), COL_FROM);
+  add_column (view, _("Then"), COL_TO);
   add_column (view, "", COL_NOTE);
   gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (scroller),
                                        GTK_SHADOW_IN);

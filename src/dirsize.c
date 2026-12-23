@@ -1,6 +1,7 @@
 /* dirsize.c - how much a folder holds. See dirsize.h. */
 #include "dirsize.h"
 #include "vfs.h"
+#include "i18n.h"
 
 static gboolean
 walk (const gchar *uri, McDirSize *size, GCancellable *cancellable,
@@ -105,16 +106,16 @@ mc_dir_size_describe (const McDirSize *size)
   gchar   *bytes = g_format_size (size->bytes);
 
   g_string_append_printf (text, "%s — ", bytes);
-  g_string_append_printf (text, size->files == 1 ? "%u file" : "%u files",
+  g_string_append_printf (text, size->files == 1 ? _("%u file") : _("%u files"),
                           size->files);
-  g_string_append_printf (text, size->dirs == 1 ? ", %u folder"
-                                                : ", %u folders",
+  g_string_append_printf (text, size->dirs == 1 ? _(", %u folder")
+                                                : _(", %u folders"),
                           size->dirs);
   if (size->unreadable > 0)
     g_string_append_printf (text,
                             size->unreadable == 1
-                                ? " (%u folder could not be read)"
-                                : " (%u folders could not be read)",
+                                ? _(" (%u folder could not be read)")
+                                : _(" (%u folders could not be read)"),
                             size->unreadable);
   g_free (bytes);
   return g_string_free (text, FALSE);

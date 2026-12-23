@@ -1,6 +1,7 @@
 /* searchdialog.c - the window that finds files. See searchdialog.h. */
 #include "searchdialog.h"
 
+#include "i18n.h"
 #include "search.h"
 
 /* More than this nobody reads: better to narrow the search. */
@@ -168,7 +169,7 @@ add_row (McSearchDialog *d, const McEntry *entry, const gchar *root)
 static void
 set_running (McSearchDialog *d, gboolean running)
 {
-  gtk_button_set_label (GTK_BUTTON (d->start), running ? "_Stop" : "_Search");
+  gtk_button_set_label (GTK_BUTTON (d->start), running ? _("_Stop") : _("_Search"));
 }
 
 static void
@@ -196,15 +197,15 @@ say_end (McSearchDialog *d, const Run *run)
     g_string_append (text, run->error->message);
   else
     {
-      g_string_append_printf (text, "%u found in %u %s", d->shown,
+      g_string_append_printf (text, _("%u found in %u %s"), d->shown,
                               run->count.folders,
-                              run->count.folders == 1 ? "folder" : "folders");
+                              run->count.folders == 1 ? _("folder") : _("folders"));
       if (run->error != NULL)
-        g_string_append (text, ", stopped");
+        g_string_append (text, _(", stopped"));
       if (run->full)
-        g_string_append (text, ": there are more, narrow the search");
+        g_string_append (text, _(": there are more, narrow the search"));
       if (run->count.unreadable > 0)
-        g_string_append_printf (text, " (%u could not be read)",
+        g_string_append_printf (text, _(" (%u could not be read)"),
                                 run->count.unreadable);
     }
   gtk_label_set_text (GTK_LABEL (d->status), text->str);
@@ -243,7 +244,7 @@ on_tick (gpointer data)
   if (where != NULL)
     {
       gchar *shown = mc_vfs_for_uri (where)->display_name (where);
-      gchar *text = g_strdup_printf ("%u found — %s", d->shown, shown);
+      gchar *text = g_strdup_printf (_("%u found — %s"), d->shown, shown);
 
       gtk_label_set_text (GTK_LABEL (d->status), text);
       g_free (text);
@@ -277,7 +278,7 @@ start (McSearchDialog *d)
   g_mutex_init (&run->lock);
   d->run = run;
   set_running (d, TRUE);
-  gtk_label_set_text (GTK_LABEL (d->status), "Searching…");
+  gtk_label_set_text (GTK_LABEL (d->status), _("Searching…"));
   g_thread_unref (g_thread_new ("mc-search", run_thread, run));
   d->timer = g_timeout_add (100, on_tick, d);
 }
@@ -416,12 +417,12 @@ mc_search_dialog_new (GtkWindow *parent,
   GtkWidget      *checks = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 18);
   GtkWidget      *scroller = gtk_scrolled_window_new (NULL, NULL);
   GtkWidget      *bottom = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget      *close = gtk_button_new_with_mnemonic ("_Close");
+  GtkWidget      *close = gtk_button_new_with_mnemonic (_("_Close"));
 
   d->go = go;
   d->data = data;
   d->window = g_object_ref_sink (gtk_window_new (GTK_WINDOW_TOPLEVEL));
-  gtk_window_set_title (GTK_WINDOW (d->window), "Find Files");
+  gtk_window_set_title (GTK_WINDOW (d->window), _("Find Files"));
   gtk_window_set_transient_for (GTK_WINDOW (d->window), parent);
   gtk_window_set_type_hint (GTK_WINDOW (d->window),
                             GDK_WINDOW_TYPE_HINT_DIALOG);
@@ -433,24 +434,24 @@ mc_search_dialog_new (GtkWindow *parent,
 
   gtk_grid_set_row_spacing (GTK_GRID (grid), 8);
   gtk_grid_set_column_spacing (GTK_GRID (grid), 10);
-  d->names = field (grid, 0, "_Name:", "report, or *.pdf;*.odt; empty: any");
-  d->text = field (grid, 1, "Containing _text:", "empty: any file");
+  d->names = field (grid, 0, _("_Name:"), _("report, or *.pdf;*.odt; empty: any"));
+  d->text = field (grid, 1, _("Containing _text:"), _("empty: any file"));
   d->place = gtk_label_new ("");
   gtk_label_set_xalign (GTK_LABEL (d->place), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (d->place), PANGO_ELLIPSIZE_MIDDLE);
   {
-    GtkWidget *in = gtk_label_new ("In:");
+    GtkWidget *in = gtk_label_new (_("In:"));
 
     gtk_label_set_xalign (GTK_LABEL (in), 1.0);
     gtk_grid_attach (GTK_GRID (grid), in, 0, 2, 1, 1);
     gtk_grid_attach (GTK_GRID (grid), d->place, 1, 2, 1, 1);
   }
-  d->match_case = gtk_check_button_new_with_mnemonic ("_Match case in the text");
-  d->hidden = gtk_check_button_new_with_mnemonic ("_Hidden files too");
+  d->match_case = gtk_check_button_new_with_mnemonic (_("_Match case in the text"));
+  d->hidden = gtk_check_button_new_with_mnemonic (_("_Hidden files too"));
   gtk_box_pack_start (GTK_BOX (checks), d->match_case, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (checks), d->hidden, FALSE, FALSE, 0);
   gtk_grid_attach (GTK_GRID (grid), checks, 1, 3, 1, 1);
-  d->start = gtk_button_new_with_mnemonic ("_Search");
+  d->start = gtk_button_new_with_mnemonic (_("_Search"));
   gtk_style_context_add_class (gtk_widget_get_style_context (d->start),
                                "suggested-action");
   gtk_widget_set_valign (d->start, GTK_ALIGN_START);
@@ -463,10 +464,10 @@ mc_search_dialog_new (GtkWindow *parent,
   d->view = gtk_tree_view_new_with_model (GTK_TREE_MODEL (d->store));
   gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (d->view), FALSE);
   gtk_tree_view_set_search_column (GTK_TREE_VIEW (d->view), COL_NAME);
-  add_column (d, "Name", COL_NAME, 240, 0.0);
-  add_column (d, "Folder", COL_FOLDER, 220, 0.0);
-  add_column (d, "Size", COL_SIZE, 90, 1.0);
-  add_column (d, "Modified", COL_DATE, 140, 0.0);
+  add_column (d, _("Name"), COL_NAME, 240, 0.0);
+  add_column (d, _("Folder"), COL_FOLDER, 220, 0.0);
+  add_column (d, _("Size"), COL_SIZE, 90, 1.0);
+  add_column (d, _("Modified"), COL_DATE, 140, 0.0);
   gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (scroller),
                                        GTK_SHADOW_IN);
   gtk_container_add (GTK_CONTAINER (scroller), d->view);
@@ -475,7 +476,7 @@ mc_search_dialog_new (GtkWindow *parent,
   d->status = gtk_label_new ("");
   gtk_label_set_xalign (GTK_LABEL (d->status), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (d->status), PANGO_ELLIPSIZE_MIDDLE);
-  d->go_button = gtk_button_new_with_mnemonic ("_Go to It");
+  d->go_button = gtk_button_new_with_mnemonic (_("_Go to It"));
   gtk_widget_set_sensitive (d->go_button, FALSE);
   gtk_box_pack_start (GTK_BOX (bottom), d->status, TRUE, TRUE, 0);
   gtk_box_pack_end (GTK_BOX (bottom), close, FALSE, FALSE, 0);

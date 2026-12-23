@@ -6,6 +6,8 @@
 
 #include "media-player.h"
 
+#include "../plugin-i18n.h"
+
 static gboolean
 media_applies (const McEntry *entry, const gchar *content_type,
                gpointer user_data)
@@ -30,9 +32,10 @@ static const McPreviewer media_previewer = {
 };
 
 MC_PLUGIN_DEFINE ("media-preview",
-                  "Songs and videos in the preview, with a small player",
+                  N_ ("Songs and videos in the preview, with a small player"),
                   "1.0")
 {
+  plugin_translate = host_api->translate;
   host_api->register_previewer (&media_previewer);
   return TRUE;
 }

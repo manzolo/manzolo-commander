@@ -40,8 +40,18 @@ add_project_arguments(
 # include/ is what plugins see; src/ is the program's own.
 public_inc = include_directories('include')
 
+# The languages besides English, as tables of the program itself.
+python = import('python').find_installation()
+translations = custom_target('translations',
+  input: ['po/it.po'],
+  output: 'translations.c',
+  command: [python, files('po/po.py'), 'c', '@OUTPUT@', '@INPUT@'],
+  depend_files: files('po/po.py'),
+)
+
 # Everything but main() is a library, so that the tests can link it.
 core = static_library('commander-core',
+  translations,
   'src/app.c',
   'src/activity.c',
   'src/bookmarks.c',
@@ -50,6 +60,7 @@ core = static_library('commander-core',
   'src/drives.c',
   'src/filemanager1.c',
   'src/foldersync.c',
+  'src/i18n.c',
   'src/localcopy.c',
   'src/multirename.c',
   'src/namematch.c',
@@ -71,7 +82,7 @@ core = static_library('commander-core',
   'src/vfs.c',
   'src/vfs-gio.c',
   'src/window.c',
-  include_directories: public_inc,
+  include_directories: [public_inc, include_directories('src')],
   dependencies: [gtk, gmodule],
 )
 core_dep = declare_dependency(
@@ -145,6 +156,11 @@ foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhin
     suite: suite_of.get(name, 'core'),
   )
 endforeach
+
+# Every text of the interface in every language, with the same values in it.
+test('translations', python,
+  args: [files('po/po.py'), 'check', meson.current_source_dir()],
+)
 
 # The wastebasket through GVfs, in a session of its own (CI only).
 test('trash-session', find_program('tests' / 'trash-session.sh'),

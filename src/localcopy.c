@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <glib/gstdio.h>
 
+#include "i18n.h"
 #include "operations.h"
 
 gboolean
@@ -69,7 +70,7 @@ mc_local_copy_make (const McEntry *entry, GCancellable *cancellable,
       copy = mc_vfs_gio ()->stat (uri, NULL, NULL);
       if (copy == NULL)
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                     "“%s” leads to nothing in the archive", entry->name);
+                     _("“%s” leads to nothing in the archive"), entry->name);
       else
         {
           gchar *path = g_filename_from_uri (uri, NULL, NULL);

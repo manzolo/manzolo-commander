@@ -23,6 +23,7 @@ settings_get (void)
 void
 settings_set_defaults (Settings *s)
 {
+  s->language = NULL;
   s->show_hidden = FALSE;
   s->dark_theme = FALSE;
   s->preview = FALSE;
@@ -50,6 +51,7 @@ settings_set_defaults (Settings *s)
 void
 settings_clear (Settings *s)
 {
+  g_clear_pointer (&s->language, g_free);
   g_clear_pointer (&s->left, g_free);
   g_clear_pointer (&s->right, g_free);
   g_clear_pointer (&s->left_tabs, g_strfreev);
@@ -150,6 +152,7 @@ settings_load_from (Settings *s, const gchar *path)
 
   if (g_key_file_load_from_file (kf, path, G_KEY_FILE_NONE, NULL))
     {
+      read_string (kf, GROUP_VIEW, "language", &s->language);
       s->show_hidden = read_boolean (kf, GROUP_VIEW, "show-hidden",
                                      s->show_hidden);
       s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
@@ -198,6 +201,8 @@ settings_save_to (const Settings *s, const gchar *path)
   gchar    *dir = g_path_get_dirname (path);
   gboolean  ok;
 
+  if (s->language != NULL)
+    g_key_file_set_string (kf, GROUP_VIEW, "language", s->language);
   g_key_file_set_boolean (kf, GROUP_VIEW, "show-hidden", s->show_hidden);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
   g_key_file_set_boolean (kf, GROUP_VIEW, "activity-log", s->activity_log);
