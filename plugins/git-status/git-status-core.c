@@ -231,6 +231,11 @@ run_git (const gchar *root, const gchar *const *arguments, gsize *length,
 
   for (i = 0; i < G_N_ELEMENTS (not_ours); i++)
     g_subprocess_launcher_unsetenv (launcher, not_ours[i]);
+  /* What is missing is not fetched: the repository would say with which
+   * program. The first is for git 2.45 and later, the second, no protocol
+   * allowed, for those before. */
+  g_subprocess_launcher_setenv (launcher, "GIT_NO_LAZY_FETCH", "1", TRUE);
+  g_subprocess_launcher_setenv (launcher, "GIT_ALLOW_PROTOCOL", "none", TRUE);
   g_ptr_array_add (argv, "git");
   /* Only looking: no lock for the person's own git to stumble on, and no
    * program the repository names. */

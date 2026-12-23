@@ -2,7 +2,17 @@
 #include "operations.h"
 #include "i18n.h"
 
+#include <errno.h>
 #include <string.h>
+#ifdef G_OS_UNIX
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#else
+#include <windows.h>
+#endif
 
 #define COPY_BUFFER_SIZE (64 * 1024)
 
@@ -69,11 +79,80 @@ uri_is_inside (const gchar *uri, const gchar *folder_uri)
          (length > 0 && folder_uri[length - 1] == '/');
 }
 
+/* The folder at `path` as the system knows it, without the links on the way;
+ * NULL if it is not there. */
+static gchar *
+real_path (const gchar *path)
+{
+  gchar *result = NULL;
+#ifdef G_OS_UNIX
+  char  *real = realpath (path, NULL);
+
+  result = g_strdup (real);
+  free (real);
+#else
+  gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+  HANDLE     handle = wide == NULL ? INVALID_HANDLE_VALUE
+      : CreateFileW ((const wchar_t *) wide, 0,
+                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                     NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+
+  if (handle != INVALID_HANDLE_VALUE)
+    {
+      DWORD    size = GetFinalPathNameByHandleW (handle, NULL, 0, 0);
+      wchar_t *whole = g_new0 (wchar_t, size + 1);
+
+      if (size > 0 && GetFinalPathNameByHandleW (handle, whole, size, 0) < size)
+        result = g_utf16_to_utf8 ((const gunichar2 *) whole, -1, NULL, NULL,
+                                  NULL);
+      g_free (whole);
+      CloseHandle (handle);
+    }
+  g_free (wide);
+#endif
+  return result;
+}
+
+/* The same for the folder an item is in, then its name: the item itself may
+ * be a link. NULL if it is not a file of this computer, or cannot be told. */
+static gchar *
+real_place (const gchar *uri)
+{
+  gchar *path, *folder, *real, *name, *place = NULL;
+
+  if (mc_vfs_for_uri (uri) != mc_vfs_gio ())
+    return NULL;
+  path = g_filename_from_uri (uri, NULL, NULL);
+  if (path == NULL)
+    return NULL;
+  folder = g_path_get_dirname (path);
+  name = g_path_get_basename (path);
+  real = real_path (folder);
+  if (real != NULL)
+    place = g_build_filename (real, name, NULL);
+  g_free (real);
+  g_free (name);
+  g_free (folder);
+  g_free (path);
+  return place;
+}
+
+static gboolean
+path_is_inside (const gchar *path, const gchar *folder)
+{
+  gsize length = strlen (folder);
+
+  return g_str_has_prefix (path, folder) &&
+         (path[length] == '\0' || G_IS_DIR_SEPARATOR (path[length]) ||
+          (length > 0 && G_IS_DIR_SEPARATOR (folder[length - 1])));
+}
+
 static gboolean
 check_destination (const McEntry *src, const gchar *dst_uri,
                    gboolean removes_source, GError **error)
 {
-  gchar *inside;
+  gchar   *inside, *from, *to;
+  gboolean same, within;
 
   if (g_str_equal (src->uri, dst_uri))
     {
@@ -86,6 +165,27 @@ check_destination (const McEntry *src, const gchar *dst_uri,
       g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                    _("The folder “%s” cannot go inside itself"),
                    src->name);
+      return FALSE;
+    }
+  /* The same two, when a link on the way hides them: the copy would be found
+   * in what is still to be copied, without end. */
+  from = real_place (src->uri);
+  to = real_place (dst_uri);
+  same = from != NULL && to != NULL && g_str_equal (from, to);
+  within = from != NULL && to != NULL && is_folder (src) &&
+           path_is_inside (to, from);
+  g_free (from);
+  g_free (to);
+  if (same)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                   _("“%s”: source and destination are the same"), src->name);
+      return FALSE;
+    }
+  if (within)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                   _("The folder “%s” cannot go inside itself"), src->name);
       return FALSE;
     }
   /* An archive into itself; or the folder that holds it, which would go
@@ -352,9 +452,11 @@ leads_to_no_file (const McEntry *src, const McVfs *src_vfs,
 /* ---- copy --------------------------------------------------------------- */
 
 /* Makes sure `dst_uri` is a folder, given what is there now (`existing`,
- * may be NULL). Sets `*skip` when a file is in the way and must stay. */
+ * may be NULL). Sets `*skip` when a file is in the way and must stay. To
+ * replace a file with a whole folder is refused, as a folder with a file is:
+ * the file would be gone long before the copy is known to be good. */
 static gboolean
-prepare_folder (const McVfs *dst_vfs, const gchar *dst_uri,
+prepare_folder (const McVfs *dst_vfs, const gchar *dst_uri, const gchar *name,
                 const McEntry *existing, McOpContext *ctx, gboolean *skip,
                 GError **error)
 {
@@ -370,8 +472,10 @@ prepare_folder (const McVfs *dst_vfs, const gchar *dst_uri,
           *skip = TRUE;
           return TRUE;
         }
-      if (!dst_vfs->remove (dst_uri, ctx->cancellable, error))
-        return FALSE;
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY,
+                   _("In the destination “%s” is not a folder: rename it or "
+                   "move it first"), name);
+      return FALSE;
     }
   return dst_vfs->make_directory (dst_uri, ctx->cancellable, error);
 }
@@ -407,7 +511,8 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
           mc_entry_free (existing);
           return FALSE;
         }
-      ok = prepare_folder (dst_vfs, dst_uri, existing, ctx, &skip, error);
+      ok = prepare_folder (dst_vfs, dst_uri, src->name, existing, ctx, &skip,
+                           error);
       mc_entry_free (existing);
       if (!ok || skip)
         {
@@ -417,8 +522,11 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       for (i = 0; i < children->len && ok; i++)
         {
           const McEntry *child = g_ptr_array_index (children, i);
-          gchar         *child_dst = dst_vfs->get_child (dst_uri, child->name);
+          gchar         *child_dst;
 
+          if (ctx->leave_hidden && child->is_hidden)
+            continue;
+          child_dst = dst_vfs->get_child (dst_uri, child->name);
           ok = copy_entry (child, child_dst, ctx, error);
           g_free (child_dst);
         }
@@ -458,6 +566,107 @@ copy_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
 
 /* ---- delete ------------------------------------------------------------- */
 
+#ifdef G_OS_UNIX
+/* The item `name` of the open folder `at`, with what is in it. Each folder
+ * is opened from the one above, and never through a link: a program that puts
+ * a link in the place of a folder meanwhile does not lead anywhere else. */
+static gboolean
+delete_at (int at, const gchar *name, gboolean folder, McOpContext *ctx,
+           GError **error)
+{
+  int why = 0;
+
+  if (is_cancelled (ctx, error))
+    return FALSE;
+  report (ctx, name);
+  if (folder)
+    {
+      int  fd = openat (at, name,
+                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      DIR *dir = fd >= 0 ? fdopendir (fd) : NULL;
+
+      if (dir == NULL)
+        {
+          why = errno;
+          if (fd >= 0)
+            close (fd);
+        }
+      else
+        {
+          GPtrArray     *names = g_ptr_array_new_with_free_func (g_free);
+          struct dirent *item;
+          gboolean       ok = TRUE;
+          guint          i;
+
+          while ((errno = 0, item = readdir (dir)) != NULL)
+            if (!g_str_equal (item->d_name, ".") &&
+                !g_str_equal (item->d_name, ".."))
+              g_ptr_array_add (names, g_strdup (item->d_name));
+          why = errno;
+          for (i = 0; why == 0 && ok && i < names->len; i++)
+            {
+              const gchar *child = g_ptr_array_index (names, i);
+              struct stat  s;
+
+              if (fstatat (dirfd (dir), child, &s, AT_SYMLINK_NOFOLLOW) != 0)
+                why = errno;
+              else
+                ok = delete_at (dirfd (dir), child, S_ISDIR (s.st_mode), ctx,
+                                error);
+            }
+          g_ptr_array_unref (names);
+          closedir (dir);
+          if (!ok)
+            return FALSE;
+        }
+    }
+  if (why == 0 && unlinkat (at, name, folder ? AT_REMOVEDIR : 0) != 0)
+    why = errno;
+  if (why != 0)
+    {
+      gchar *shown = g_filename_display_name (name);
+
+      g_set_error (error, G_IO_ERROR, g_io_error_from_errno (why),
+                   _("“%s” cannot be deleted: %s"), shown, g_strerror (why));
+      g_free (shown);
+      return FALSE;
+    }
+  ctx->files_done++;
+  return TRUE;
+}
+
+/* A folder of this computer. FALSE if it is not one, and nothing was done. */
+static gboolean
+delete_local_folder (const McEntry *entry, McOpContext *ctx, gboolean *ok,
+                     GError **error)
+{
+  GFile *file;
+  gchar *path = NULL, *folder, *name;
+  int    at;
+
+  if (mc_vfs_for_uri (entry->uri) != mc_vfs_gio ())
+    return FALSE;
+  file = g_file_new_for_uri (entry->uri);
+  if (g_file_is_native (file))
+    path = g_file_get_path (file);
+  g_object_unref (file);
+  if (path == NULL)
+    return FALSE;
+  folder = g_path_get_dirname (path);
+  name = g_path_get_basename (path);
+  at = open (folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (at >= 0)
+    {
+      *ok = delete_at (at, name, TRUE, ctx, error);
+      close (at);
+    }
+  g_free (name);
+  g_free (folder);
+  g_free (path);
+  return at >= 0;
+}
+#endif
+
 static gboolean
 delete_entry (const McEntry *entry, McOpContext *ctx, GError **error)
 {
@@ -465,6 +674,14 @@ delete_entry (const McEntry *entry, McOpContext *ctx, GError **error)
 
   if (is_cancelled (ctx, error))
     return FALSE;
+#ifdef G_OS_UNIX
+  {
+    gboolean ok = FALSE;
+
+    if (is_folder (entry) && delete_local_folder (entry, ctx, &ok, error))
+      return ok;
+  }
+#endif
   report (ctx, entry->name);
 
   if (is_folder (entry))
@@ -490,20 +707,77 @@ delete_entry (const McEntry *entry, McOpContext *ctx, GError **error)
 
 /* ---- all together -------------------------------------------------------- */
 
+gchar *
+mc_op_stamp (const gchar *uri)
+{
+  GFile     *file;
+  GFileInfo *info;
+  gchar     *stamp = NULL;
+
+  if (mc_vfs_for_uri (uri) != mc_vfs_gio ())
+    return NULL;
+  file = g_file_new_for_uri (uri);
+  info = g_file_is_native (file)
+      ? g_file_query_info (file, G_FILE_ATTRIBUTE_ID_FILE ","
+                           G_FILE_ATTRIBUTE_STANDARD_SIZE ","
+                           G_FILE_ATTRIBUTE_TIME_MODIFIED ","
+                           G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
+                           G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL)
+      : NULL;
+  if (info != NULL)
+    {
+      const gchar *id = g_file_info_get_attribute_string (
+          info, G_FILE_ATTRIBUTE_ID_FILE);
+
+      stamp = g_strdup_printf (
+          "%s %" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT ".%06u",
+          id != NULL ? id : "",
+          g_file_info_get_attribute_uint64 (info,
+                                            G_FILE_ATTRIBUTE_STANDARD_SIZE),
+          g_file_info_get_attribute_uint64 (info,
+                                            G_FILE_ATTRIBUTE_TIME_MODIFIED),
+          g_file_info_get_attribute_uint32 (
+              info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC));
+      g_object_unref (info);
+    }
+  g_object_unref (file);
+  return stamp;
+}
+
+/* What waits to leave its place, and what it was when its copy began. */
+typedef struct {
+  McEntry *src;
+  gchar   *stamp;               /* or NULL */
+} Leaving;
+
+static void
+leaving_free (gpointer data)
+{
+  Leaving *l = data;
+
+  mc_entry_free (l->src);
+  g_free (l->stamp);
+  g_free (l);
+}
+
 void
 mc_op_begin (McOpContext *ctx)
 {
   if (ctx->depth++ > 0)
     return;
-  ctx->leaving = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  ctx->leaving = g_ptr_array_new_with_free_func (leaving_free);
   mc_vfs_batch_begin ();
 }
 
-/* `src` was copied where nothing is written before the end. */
+/* `src` was copied where nothing is written before the end. Takes `stamp`. */
 static void
-leave_later (McOpContext *ctx, const McEntry *src)
+leave_later (McOpContext *ctx, const McEntry *src, gchar *stamp)
 {
-  g_ptr_array_add (ctx->leaving, mc_entry_copy (src));
+  Leaving *l = g_new0 (Leaving, 1);
+
+  l->src = mc_entry_copy (src);
+  l->stamp = stamp;
+  g_ptr_array_add (ctx->leaving, l);
 }
 
 /* The files that are now safe elsewhere, and the folders they were in, which
@@ -516,18 +790,22 @@ leave_now (McOpContext *ctx, GPtrArray *leaving, GError **error)
 
   for (i = 0; i < leaving->len && ok; i++)
     {
-      const McEntry *src = g_ptr_array_index (leaving, i);
+      const Leaving *l = g_ptr_array_index (leaving, i);
+      const McEntry *src = l->src;
       const McVfs   *vfs = mc_vfs_for_uri (src->uri);
       McEntry       *now = is_folder (src) ? NULL
                                            : vfs->stat (src->uri, NULL, NULL);
+      gchar         *stamp = now != NULL ? mc_op_stamp (src->uri) : NULL;
       GError        *local_error = NULL;
 
-      if (now != NULL && (now->size != src->size || now->mtime != src->mtime))
+      if (now != NULL && (now->size != src->size || now->mtime != src->mtime ||
+                          g_strcmp0 (stamp, l->stamp) != 0))
         g_set_error (&local_error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
                      _("“%s” changed while it was being moved: it was copied, "
                      "and left where it is"), src->name);
       else
         vfs->remove (src->uri, NULL, &local_error);
+      g_free (stamp);
       mc_entry_free (now);
       if (is_folder (src) && ctx->files_skipped > 0 &&
           g_error_matches (local_error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY))
@@ -623,7 +901,8 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
           mc_entry_free (existing);
           return FALSE;
         }
-      ok = prepare_folder (dst_vfs, dst_uri, existing, ctx, &skip, error);
+      ok = prepare_folder (dst_vfs, dst_uri, src->name, existing, ctx, &skip,
+                           error);
       mc_entry_free (existing);
       if (!ok || skip)
         {
@@ -645,7 +924,7 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       /* The source folder is empty by now, unless something was skipped
        * and stayed behind: then the folder stays with it. */
       if (mc_vfs_get_batch (dst_vfs) != NULL)
-        leave_later (ctx, src);
+        leave_later (ctx, src, NULL);
       else if (!src_vfs->remove (src->uri, ctx->cancellable, &local_error))
         {
           if (ctx->files_skipped > 0 &&
@@ -701,10 +980,19 @@ move_entry (const McEntry *src, const gchar *dst_uri, McOpContext *ctx,
       ctx->files_skipped++;
       return TRUE;
     }
-  if (!copy_file (src, dst_uri, replaces, ctx, error))
-    return FALSE;
   if (mc_vfs_get_batch (dst_vfs) != NULL)
-    leave_later (ctx, src);
+    {
+      gchar *stamp = mc_op_stamp (src->uri);
+
+      if (!copy_file (src, dst_uri, replaces, ctx, error))
+        {
+          g_free (stamp);
+          return FALSE;
+        }
+      leave_later (ctx, src, stamp);
+    }
+  else if (!copy_file (src, dst_uri, replaces, ctx, error))
+    return FALSE;
   else if (!src_vfs->remove (src->uri, ctx->cancellable, error))
     return FALSE;
   ctx->files_done++;

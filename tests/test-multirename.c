@@ -369,6 +369,132 @@ test_apply_stops (void)
     }
 }
 
+/* A place where, from some moment on, no file can be renamed. */
+static guint renames_left;
+
+static gchar *
+frail_to_file (const gchar *uri)
+{
+  return g_strconcat ("file", uri + strlen ("frail"), NULL);
+}
+
+static gboolean
+frail_handles (const gchar *uri)
+{
+  return g_str_has_prefix (uri, "frail://");
+}
+
+static gchar *
+frail_child (const gchar *uri, const gchar *name)
+{
+  gchar *file = frail_to_file (uri);
+  gchar *child = mc_vfs_gio ()->get_child (file, name);
+  gchar *result = g_strconcat ("frail", child + strlen ("file"), NULL);
+
+  g_free (child);
+  g_free (file);
+  return result;
+}
+
+static McEntry *
+frail_stat (const gchar *uri, GCancellable *cancellable, GError **error)
+{
+  gchar   *file = frail_to_file (uri);
+  McEntry *entry = mc_vfs_gio ()->stat (file, cancellable, error);
+
+  g_free (file);
+  return entry;
+}
+
+static gboolean
+frail_rename (const gchar *uri, const gchar *name, GCancellable *cancellable,
+              GError **error)
+{
+  gchar   *file = frail_to_file (uri);
+  gboolean ok = FALSE;
+
+  if (renames_left == 0)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_READ_ONLY, "unplugged");
+  else
+    {
+      renames_left--;
+      ok = mc_vfs_gio ()->rename (file, name, cancellable, error);
+    }
+  g_free (file);
+  return ok;
+}
+
+static GPtrArray *
+frail_list (const gchar *uri, GCancellable *cancellable, GError **error)
+{
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "not needed");
+  return NULL;
+}
+
+static const McVfs frail_vfs = {
+  .id = "frail", .description = "a stick badly plugged",
+  .handles = frail_handles, .list = frail_list, .get_child = frail_child, .stat = frail_stat,
+  .rename = frail_rename,
+};
+
+/* Not even the way back works: what is left under a name of passage is told,
+ * and can be taken back, or gone on with, once the place is well again. */
+static void
+test_apply_breaks (void)
+{
+  guint on;
+
+  mc_vfs_register (&frail_vfs);
+  for (on = 0; on < 2; on++)
+    {
+      Folder     folder = folder_new ("a b c");
+      gchar     *uri = g_strconcat ("frail", folder.uri + strlen ("file"),
+                                    NULL);
+      GPtrArray *steps = steps_of ("a>b b>a c>d"), *next;
+      GError    *error = NULL;
+
+      renames_left = 2;                 /* both aside, and no more */
+      g_assert_false (mc_rename_apply (uri, steps, &error));
+      g_assert_nonnull (error);
+      g_assert_nonnull (strstr (error->message, "unplugged"));
+      g_assert_nonnull (strstr (error->message, "“a” could not have its name"));
+      g_assert_nonnull (strstr (error->message, "“b” could not have its name"));
+      g_assert_null (strstr (error->message, "“c”"));
+      g_clear_error (&error);
+      renames_left = 100;
+      next = on ? mc_rename_remaining (uri, steps) : mc_rename_reverse (steps);
+      g_assert_cmpuint (next->len, ==, on ? 3 : 2);
+      g_assert_true (mc_rename_apply (uri, next, &error));
+      g_assert_no_error (error);
+      if (on)
+        HAS (&folder, "a=b b=a d=c");
+      else
+        HAS (&folder, "a=a b=b c=c");
+      g_ptr_array_unref (next);
+      g_ptr_array_unref (steps);
+      g_free (uri);
+      folder_free (&folder);
+    }
+}
+
+/* What is still to do after a failure: not what is gone. */
+static void
+test_remaining (void)
+{
+  Folder     folder = folder_new ("a b taken");
+  GPtrArray *steps = steps_of ("a>x gone>y b>taken"), *rest;
+
+  g_assert_false (mc_rename_apply (folder.uri, steps, NULL));
+  rest = mc_rename_remaining (folder.uri, steps);
+  g_assert_cmpuint (rest->len, ==, 2);
+  g_assert_cmpstr (((McRenameStep *) g_ptr_array_index (rest, 0))->to, ==, "x");
+  g_assert_cmpstr (((McRenameStep *) g_ptr_array_index (rest, 1))->from, ==,
+                   "b");
+  g_ptr_array_unref (rest);
+  g_ptr_array_unref (steps);
+  folder_free (&folder);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -381,5 +507,7 @@ main (int argc, char **argv)
   g_test_add_func ("/multirename/apply", test_apply);
   g_test_add_func ("/multirename/apply-case", test_apply_case);
   g_test_add_func ("/multirename/apply-stops", test_apply_stops);
+  g_test_add_func ("/multirename/apply-breaks", test_apply_breaks);
+  g_test_add_func ("/multirename/remaining", test_remaining);
   return g_test_run ();
 }

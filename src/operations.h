@@ -14,6 +14,8 @@ typedef struct {
    * and go on (it is then counted in files_skipped). Folders are merged
    * either way. */
   gboolean      overwrite;
+  /* A copy leaves out what is hidden inside the folders it copies. */
+  gboolean      leave_hidden;
   /* Called, in the calling thread, with the name of each item as its turn
    * comes. May be NULL. */
   void        (*progress) (const gchar *name, gpointer user_data);
@@ -42,6 +44,11 @@ gboolean mc_op_end   (McOpContext *context, gboolean ok, GError **error);
  * known (0): the bar then only shows that something is moving. */
 gchar *mc_op_describe_progress (guint64 done, guint64 total,
                                 gdouble *fraction);
+
+/* What tells a file of this disk from itself changed, or from another put in
+ * its place: finer than the seconds of McEntry. NULL if it is not there, or
+ * is somewhere else. To be freed with g_free(). */
+gchar *mc_op_stamp (const gchar *uri);
 
 /* For the tests: called in the copying thread after each block written,
  * to make a copy last long enough to be watched. NULL to stop. */

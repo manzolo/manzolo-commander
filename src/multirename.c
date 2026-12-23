@@ -14,6 +14,7 @@ step_free (gpointer data)
   g_free (step->from);
   g_free (step->to);
   g_free (step->problem);
+  g_free (step->left_as);
   g_free (step);
 }
 
@@ -299,6 +300,7 @@ rename_all (const gchar *folder_uri, GPtrArray *steps, GError **error)
       McRenameStep *step = g_ptr_array_index (steps, i);
 
       step->done = FALSE;
+      g_clear_pointer (&step->left_as, g_free);
       if (g_strcmp0 (step->from, step->to) != 0)
         g_hash_table_add (wanted, key_of (step->to));
     }
@@ -350,7 +352,11 @@ rename_all (const gchar *folder_uri, GPtrArray *steps, GError **error)
 
           if (aside[i] != NULL && !step->done &&
               !rename_in (folder_uri, aside[i], step->from, NULL))
-            step->done = rename_in (folder_uri, aside[i], step->to, NULL);
+            {
+              step->done = rename_in (folder_uri, aside[i], step->to, NULL);
+              if (!step->done)
+                step->left_as = g_steal_pointer (&aside[i]);
+            }
         }
     }
   for (i = 0; i < steps->len; i++)
@@ -358,6 +364,32 @@ rename_all (const gchar *folder_uri, GPtrArray *steps, GError **error)
   g_free (aside);
   g_hash_table_unref (wanted);
   return ok;
+}
+
+/* Adds to the error which files are under a name nobody gave them. */
+static void
+tell_left (const GPtrArray *steps, GError **error)
+{
+  guint i;
+
+  for (i = 0; i < steps->len && error != NULL && *error != NULL; i++)
+    {
+      const McRenameStep *step = g_ptr_array_index (steps, i);
+
+      if (step->left_as != NULL)
+        {
+          gchar *name = g_filename_display_name (step->from);
+          gchar *text = g_strdup_printf (
+              _("“%s” could not have its name back: now it is “%s”"), name,
+              step->left_as);
+          gchar *whole = g_strconcat ((*error)->message, "\n", text, NULL);
+
+          g_free ((*error)->message);
+          (*error)->message = whole;
+          g_free (text);
+          g_free (name);
+        }
+    }
 }
 
 /* In an archive they are written once, all together. */
@@ -373,8 +405,15 @@ mc_rename_apply (const gchar *folder_uri, GPtrArray *steps, GError **error)
     {
       ok = FALSE;
       for (i = 0; i < steps->len; i++)
-        ((McRenameStep *) g_ptr_array_index (steps, i))->done = FALSE;
+        {
+          McRenameStep *step = g_ptr_array_index (steps, i);
+
+          step->done = FALSE;
+          g_clear_pointer (&step->left_as, g_free);
+        }
     }
+  if (!ok)
+    tell_left (steps, error);
   return ok;
 }
 
@@ -388,14 +427,39 @@ mc_rename_reverse (const GPtrArray *steps)
     {
       const McRenameStep *step = g_ptr_array_index (steps, i);
 
-      if (step->done)
+      if (step->done || step->left_as != NULL)
         {
           McRenameStep *undo = g_new0 (McRenameStep, 1);
 
-          undo->from = g_strdup (step->to);
+          undo->from = g_strdup (step->done ? step->to : step->left_as);
           undo->to = g_strdup (step->from);
           g_ptr_array_add (back, undo);
         }
     }
   return back;
+}
+
+GPtrArray *
+mc_rename_remaining (const gchar *folder_uri, const GPtrArray *steps)
+{
+  GPtrArray *rest = steps_new ();
+  guint      i;
+
+  for (i = 0; i < steps->len; i++)
+    {
+      const McRenameStep *step = g_ptr_array_index (steps, i);
+      const gchar        *now = step->left_as != NULL ? step->left_as
+                                                      : step->from;
+
+      if (!step->done && g_strcmp0 (now, step->to) != 0 &&
+          mc_op_exists (folder_uri, now))
+        {
+          McRenameStep *again = g_new0 (McRenameStep, 1);
+
+          again->from = g_strdup (now);
+          again->to = g_strdup (step->to);
+          g_ptr_array_add (rest, again);
+        }
+    }
+  return rest;
 }

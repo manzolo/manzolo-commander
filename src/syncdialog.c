@@ -35,6 +35,8 @@ typedef struct {
   GtkTreeViewColumn *way_column;
   GtkListStore      *store;
   GPtrArray         *items;     /* McSyncItem*; NULL: not known yet */
+  GHashTable        *chosen;    /* McSyncItem* → the way given by hand */
+  GtkWidget         *menu;      /* the last one shown */
   Run               *run;
   guint              timer;
 } Dialog;
@@ -125,13 +127,21 @@ describe (const McEntry *entry)
   return text;
 }
 
+/* The file that a copy this way would replace, or NULL. */
+static const McEntry *
+replaced (const McSyncItem *item, McSyncWay way)
+{
+  return way == MC_SYNC_TO_RIGHT ? item->right
+         : way == MC_SYNC_TO_LEFT ? item->left : NULL;
+}
+
 static void
 update_status (Dialog *d)
 {
   GtkStyleContext *context = gtk_widget_get_style_context (d->status);
   GtkTreeModel    *model = GTK_TREE_MODEL (d->store);
   GtkTreeIter      iter;
-  guint            to_right = 0, to_left = 0, same = 0, i;
+  guint            to_right = 0, to_left = 0, over = 0, same = 0, i;
   gchar           *text;
 
   gtk_style_context_remove_class (context, "mc-error");
@@ -145,13 +155,15 @@ update_status (Dialog *d)
 
         to_right += way == MC_SYNC_TO_RIGHT;
         to_left += way == MC_SYNC_TO_LEFT;
+        over += replaced (item_of (d, &iter), way) != NULL;
       }
     while (gtk_tree_model_iter_next (model, &iter));
   if (d->items->len == same)
     text = g_strdup_printf (_("The two folders are the same (%u identical)"), same);
   else
-    text = g_strdup_printf (_("%u to copy → right, %u ← left, %u left alone; "
-                            "%u identical"), to_right, to_left,
+    text = g_strdup_printf (_("%u to copy → right, %u ← left: %u new, %u over "
+                            "another file; %u left alone, %u identical"),
+                            to_right, to_left, to_right + to_left - over, over,
                             d->items->len - same - to_right - to_left, same);
   gtk_label_set_text (GTK_LABEL (d->status), text);
   g_free (text);
@@ -159,7 +171,7 @@ update_status (Dialog *d)
                                      to_right + to_left > 0);
 }
 
-/* The rows, each with the way proposed. */
+/* The rows, each with the way chosen for it, or else the one proposed. */
 static void
 show_items (Dialog *d)
 {
@@ -177,7 +189,11 @@ show_items (Dialog *d)
       McSyncItem *item = g_ptr_array_index (d->items, i);
       gchar      *name, *left, *right;
       GIcon      *icon;
+      gpointer    chosen;
+      McSyncWay   way = mc_sync_propose (item, ways != 2, ways != 1);
 
+      if (g_hash_table_lookup_extended (d->chosen, item, NULL, &chosen))
+        way = GPOINTER_TO_INT (chosen);
       if (item->state == MC_SYNC_SAME && !identical)
         continue;
       name = g_filename_display_name (item->path);
@@ -186,7 +202,7 @@ show_items (Dialog *d)
       icon = mc_entry_get_icon (item->left != NULL ? item->left : item->right);
       gtk_list_store_insert_with_values (
           d->store, NULL, -1, COL_ITEM, item, COL_NAME, name, COL_LEFT, left,
-          COL_WAY, (gint) mc_sync_propose (item, ways != 2, ways != 1),
+          COL_WAY, (gint) way,
           COL_RIGHT, right, COL_ICON, icon, -1);
       g_object_unref (icon);
       g_free (name);
@@ -195,6 +211,21 @@ show_items (Dialog *d)
     }
   gtk_tree_view_set_model (GTK_TREE_VIEW (d->view), GTK_TREE_MODEL (d->store));
   update_status (d);
+}
+
+/* A new proposal for all: what was chosen one by one goes. */
+static void
+on_ways_changed (Dialog *d)
+{
+  g_hash_table_remove_all (d->chosen);
+  show_items (d);
+}
+
+static void
+set_way (Dialog *d, GtkTreeIter *iter, McSyncWay way)
+{
+  g_hash_table_insert (d->chosen, item_of (d, iter), GINT_TO_POINTER (way));
+  gtk_list_store_set (d->store, iter, COL_WAY, (gint) way, -1);
 }
 
 /* →, ←, not at all, and round again, among those that can be. */
@@ -207,7 +238,92 @@ turn_way (Dialog *d, GtkTreeIter *iter)
   do
     way = (way + 1) % 3;
   while (!mc_sync_can_go (item, way));
-  gtk_list_store_set (d->store, iter, COL_WAY, (gint) way, -1);
+  set_way (d, iter, way);
+}
+
+/* ---- the menu of the marked rows ------------------------------------------------- */
+
+/* All the marked rows that can go this way; with `apply` FALSE it only says
+ * whether there is one. */
+static gboolean
+send_marked (Dialog *d, McSyncWay way, gboolean apply)
+{
+  GList   *rows, *l;
+  gboolean any = FALSE;
+
+  rows = gtk_tree_selection_get_selected_rows (
+      gtk_tree_view_get_selection (GTK_TREE_VIEW (d->view)), NULL);
+  for (l = rows; l != NULL; l = l->next)
+    {
+      GtkTreeIter iter;
+
+      if (!gtk_tree_model_get_iter (GTK_TREE_MODEL (d->store), &iter, l->data) ||
+          !mc_sync_can_go (item_of (d, &iter), way))
+        continue;
+      any = TRUE;
+      if (apply)
+        set_way (d, &iter, way);
+    }
+  g_list_free_full (rows, (GDestroyNotify) gtk_tree_path_free);
+  if (apply)
+    update_status (d);
+  return any;
+}
+
+static void
+on_way_chosen (GtkMenuItem *item, gpointer data)
+{
+  send_marked (data, GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item),
+                                                         "way")), TRUE);
+}
+
+GtkWidget *
+mc_sync_dialog_menu (GtkWidget *view)
+{
+  Dialog *d = g_object_get_data (G_OBJECT (view), "mc-sync");
+  static const struct { const gchar *label; McSyncWay way; } choices[] = {
+    { N_ ("Copy Left → _Right"), MC_SYNC_TO_RIGHT },
+    { N_ ("Copy _Left ← Right"), MC_SYNC_TO_LEFT },
+    { N_ ("Leave _Alone"), MC_SYNC_SKIP },
+  };
+  guint i;
+
+  if (d->menu != NULL)
+    gtk_widget_destroy (d->menu);
+  d->menu = gtk_menu_new ();
+  gtk_menu_attach_to_widget (GTK_MENU (d->menu), d->view, NULL);
+  g_signal_connect (d->menu, "destroy", G_CALLBACK (gtk_widget_destroyed),
+                    &d->menu);
+  for (i = 0; i < G_N_ELEMENTS (choices); i++)
+    {
+      GtkWidget *item = gtk_menu_item_new_with_mnemonic (_(choices[i].label));
+
+      g_object_set_data (G_OBJECT (item), "way",
+                         GINT_TO_POINTER (choices[i].way));
+      gtk_widget_set_sensitive (item, send_marked (d, choices[i].way, FALSE));
+      g_signal_connect (item, "activate", G_CALLBACK (on_way_chosen), d);
+      gtk_menu_shell_append (GTK_MENU_SHELL (d->menu), item);
+    }
+  gtk_widget_show_all (d->menu);
+  return d->menu;
+}
+
+static void
+show_menu (Dialog *d, const GdkEvent *event)
+{
+  mc_sync_dialog_menu (d->view);
+  if (event != NULL)
+    gtk_menu_popup_at_pointer (GTK_MENU (d->menu), event);
+  else
+    gtk_menu_popup_at_widget (GTK_MENU (d->menu), d->view,
+                              GDK_GRAVITY_CENTER, GDK_GRAVITY_NORTH_WEST, NULL);
+}
+
+static gboolean
+on_popup_menu (GtkWidget *view, gpointer data)
+{
+  show_menu (data, NULL);
+  return TRUE;
 }
 
 static gboolean
@@ -219,11 +335,24 @@ on_view_button_press (GtkWidget *view, GdkEventButton *event, gpointer data)
   GtkTreeIter        iter;
   gboolean           on_way;
 
-  if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY ||
+  if (event->type != GDK_BUTTON_PRESS ||
+      (event->button != GDK_BUTTON_PRIMARY &&
+       event->button != GDK_BUTTON_SECONDARY) ||
       event->window != gtk_tree_view_get_bin_window (GTK_TREE_VIEW (view)) ||
       !gtk_tree_view_get_path_at_pos (GTK_TREE_VIEW (view), event->x, event->y,
                                       &path, &column, NULL, NULL))
     return FALSE;
+  if (event->button == GDK_BUTTON_SECONDARY)
+    {
+      GtkTreeSelection *marked = gtk_tree_view_get_selection (
+          GTK_TREE_VIEW (view));
+
+      if (!gtk_tree_selection_path_is_selected (marked, path))
+        gtk_tree_view_set_cursor (GTK_TREE_VIEW (view), path, NULL, FALSE);
+      gtk_tree_path_free (path);
+      show_menu (d, (const GdkEvent *) event);
+      return TRUE;
+    }
   on_way = column == d->way_column &&
            gtk_tree_model_get_iter (GTK_TREE_MODEL (d->store), &iter, path);
   if (on_way)
@@ -267,6 +396,7 @@ on_view_tooltip (GtkWidget *view, gint x, gint y, gboolean keyboard,
   GtkTreePath *path;
   GtkTreeIter  iter;
   McSyncItem  *item;
+  const McEntry *over;
 
   if (!gtk_tree_view_get_tooltip_context (GTK_TREE_VIEW (view), &x, &y,
                                           keyboard, NULL, &path, &iter))
@@ -274,6 +404,18 @@ on_view_tooltip (GtkWidget *view, gint x, gint y, gboolean keyboard,
   item = item_of (d, &iter);
   gtk_tree_view_set_tooltip_row (GTK_TREE_VIEW (view), tooltip, path);
   gtk_tree_path_free (path);
+  over = replaced (item, way_of (d, &iter));
+  if (over != NULL)
+    {
+      gchar *what = describe (over);
+      gchar *text = g_strdup_printf (_("It replaces the one that is there: %s"),
+                                     what);
+
+      gtk_tooltip_set_text (tooltip, text);
+      g_free (text);
+      g_free (what);
+      return TRUE;
+    }
   if (item->note == NULL)
     return FALSE;
   gtk_tooltip_set_text (tooltip, item->note);
@@ -293,8 +435,9 @@ way_data (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
                 way == MC_SYNC_TO_RIGHT ? "→" : way == MC_SYNC_TO_LEFT
                     ? "←" : states[item->state],
                 "weight", PANGO_WEIGHT_BOLD, "foreground",
-                way == MC_SYNC_TO_RIGHT ? "#2e8b57"
-                    : way == MC_SYNC_TO_LEFT ? "#4a6fd8"
+                /* green: new there; orange: over another one */
+                way != MC_SYNC_SKIP
+                    ? replaced (item, way) != NULL ? "#d9730d" : "#2e8b57"
                     : item->state == MC_SYNC_DIFFERENT ||
                               item->state == MC_SYNC_BLOCKED ? "#d9363e"
                                                              : "#888888",
@@ -356,6 +499,7 @@ compare (Dialog *d)
 
   stop (d);
   gtk_list_store_clear (d->store);
+  g_hash_table_remove_all (d->chosen);
   g_clear_pointer (&d->items, g_ptr_array_unref);
   gtk_dialog_set_response_sensitive (GTK_DIALOG (d->dialog), GTK_RESPONSE_OK,
                                      FALSE);
@@ -448,6 +592,7 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
   content = gtk_dialog_get_content_area (GTK_DIALOG (d.dialog));
   g_object_set (content, "margin", 12, "spacing", 10, NULL);
   d.status = gtk_label_new ("");
+  d.chosen = g_hash_table_new (NULL, NULL);
   d.store = gtk_list_store_new (N_COLS, G_TYPE_POINTER, G_TYPE_STRING,
                                 G_TYPE_STRING, G_TYPE_INT, G_TYPE_STRING,
                                 G_TYPE_ICON);
@@ -460,7 +605,7 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
   gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.ways),
                                   _("Only left ← right"));
   gtk_combo_box_set_active (GTK_COMBO_BOX (d.ways), 0);
-  g_signal_connect_swapped (d.ways, "changed", G_CALLBACK (show_items), &d);
+  g_signal_connect_swapped (d.ways, "changed", G_CALLBACK (on_ways_changed), &d);
   gtk_box_pack_start (GTK_BOX (box), d.ways, FALSE, FALSE, 0);
   d.subfolders = add_check (&d, box, _("_Subfolders"), TRUE, compare);
   d.content = add_check (&d, box, _("By co_ntent"), FALSE, compare);
@@ -495,6 +640,8 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
                     G_CALLBACK (on_view_button_press), &d);
   g_signal_connect (d.view, "key-press-event", G_CALLBACK (on_view_key_press),
                     &d);
+  g_object_set_data (G_OBJECT (d.view), "mc-sync", &d);
+  g_signal_connect (d.view, "popup-menu", G_CALLBACK (on_popup_menu), &d);
   gtk_widget_set_has_tooltip (d.view, TRUE);
   g_signal_connect (d.view, "query-tooltip", G_CALLBACK (on_view_tooltip), &d);
   scroller = gtk_scrolled_window_new (NULL, NULL);
@@ -507,10 +654,14 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
   gtk_box_pack_start (GTK_BOX (content), d.status, FALSE, FALSE, 0);
   {
     GtkWidget *hint = gtk_label_new (_("Click an arrow, or press Space, to turn "
-                                     "it or to leave the file alone. Nothing "
-                                     "is deleted."));
+                                     "it; the right button has all the "
+                                     "choices. Green: new there. Orange: it "
+                                     "replaces the file that is there, for "
+                                     "good."));
 
     gtk_label_set_xalign (GTK_LABEL (hint), 0.0);
+    gtk_label_set_line_wrap (GTK_LABEL (hint), TRUE);
+    gtk_label_set_max_width_chars (GTK_LABEL (hint), 90);
     gtk_style_context_add_class (gtk_widget_get_style_context (hint),
                                  "dim-label");
     gtk_box_pack_start (GTK_BOX (content), hint, FALSE, FALSE, 0);
@@ -537,6 +688,7 @@ mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
   stop (&d);
   gtk_widget_destroy (d.dialog);
   g_object_unref (d.store);
+  g_hash_table_unref (d.chosen);
   g_clear_pointer (&d.items, g_ptr_array_unref);
   g_free (left);
   g_free (right);

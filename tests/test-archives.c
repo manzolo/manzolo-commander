@@ -395,6 +395,53 @@ spoil (const gchar *name, gpointer data)
     write_file ("f.zip", "somebody else's");
 }
 
+/* While the archive is written the file is changed, in the same second and
+ * to the same size: what is in the archive is not that one. */
+static void
+change_quickly (const gchar *name, gpointer data)
+{
+  if (g_str_has_prefix (name, "Writing"))
+    {
+      gchar *path = path_of ("quick.txt");
+      GFile *file = g_file_new_for_path (path);
+      guint64 when;
+      GFileInfo *info = g_file_query_info (file, "time::modified", 0, NULL,
+                                           NULL);
+
+      when = g_file_info_get_attribute_uint64 (info, "time::modified");
+      g_usleep (20000);
+      write_file ("quick.txt", "second");
+      g_file_set_attribute_uint64 (file, "time::modified", when, 0, NULL, NULL);
+      g_object_unref (info);
+      g_object_unref (file);
+      g_free (path);
+    }
+}
+
+static void
+test_move_changed (void)
+{
+  McOpContext ctx = { .progress = change_quickly };
+  gchar      *from = uri_of ("quick.txt"), *top, *text = NULL, *path;
+  GError     *error = NULL;
+
+  write_file ("quick.txt", "first!");
+  new_zip ("quick.zip");
+  top = in_archive ("quick.zip", "");
+  g_assert_false (mc_op_move (from, top, NULL, &ctx, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG);
+  g_clear_error (&error);
+  HOLDS (top, "quick.txt=first!");
+  path = path_of ("quick.txt");
+  g_assert_true (g_file_get_contents (path, &text, NULL, NULL));
+  g_assert_cmpstr (text, ==, "second");
+  g_unlink (path);
+  g_free (text);
+  g_free (path);
+  g_free (top);
+  g_free (from);
+}
+
 static void
 test_move_fails (void)
 {
@@ -576,6 +623,7 @@ main (int argc, char **argv)
   g_test_add_func ("/archives/copy", test_copy);
   g_test_add_func ("/archives/overwrite", test_overwrite);
   g_test_add_func ("/archives/move", test_move);
+  g_test_add_func ("/archives/move-changed", test_move_changed);
   g_test_add_func ("/archives/move-fails", test_move_fails);
   g_test_add_func ("/archives/into-itself", test_into_itself);
   g_test_add_func ("/archives/small-changes", test_small_changes);

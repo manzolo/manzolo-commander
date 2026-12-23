@@ -321,6 +321,8 @@ folder_for (Store *store, const gchar *path, const gchar **name)
 
       if (next == NULL || next->children == NULL)
         {
+          if (next != NULL)
+            make_read_only (store, _("it has the same name more than once"));
           next = node_new (parts[i], TRUE);
           next->implied = TRUE;
           node_adopt (at, next);
@@ -369,6 +371,10 @@ add_entry (Store *store, struct archive_entry *entry, gint64 index)
     }
   else
     {
+      /* Added again at the end of a tar: the last one counts, but those
+       * before it are still in there, and writing it again would drop them. */
+      if (old != NULL)
+        make_read_only (store, _("it has the same name more than once"));
       node = node_new (name, type == AE_IFDIR);
       node_adopt (folder, node);
     }

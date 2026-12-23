@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*View › Language*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.18.0: the two panels, the file operations and the plugin
+This is version 0.18.1: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -167,8 +167,10 @@ deleted, renamed or compressed, and what failed.
   *ShowItemProperties*: "Show in folder" of a browser) if no other file
   manager has the name
 - Copy and move ask once what to do with what is already there: folders of
-  the same name are merged, files are skipped or overwritten. A file that
-  was skipped during a move stays where it was
+  the same name are merged, files are skipped or overwritten. What is
+  overwritten does not go to the wastebasket, and Ctrl+Z does not bring it
+  back. A file that was skipped during a move stays where it was. A folder
+  never takes the place of a file, nor a file that of a folder
 - A cursor and marks, as in Midnight Commander: Insert marks rows, commands
   act on the marked rows or on the one under the cursor
 - Sorting by name, size or date (click the column headers), folders first
@@ -196,14 +198,18 @@ deleted, renamed or compressed, and what failed.
   replace, with regular expressions too; small letters or capitals. The list
   shows every name as it is and as it will be, and nothing can be done until
   all of them are good. All or nothing: if one fails the others take their
-  names back. Ctrl+Z takes back the whole lot
+  names back. Ctrl+Z takes back the whole lot, and *File › Undo* says what it
+  would take back
 - Compare Folders (*Tools*): what is missing or different between the two
   panels, subfolders included, with an arrow for the way each file would go:
   what is only on one side to the other, the newer over the older. A click on
-  the arrow (or Space) turns it or leaves the file alone; what differs with
-  the same date (≠) is left alone until one chooses. Then only what is marked
-  is copied, and nothing is ever deleted; a file that changed after the
-  comparison is not covered. By size and date, or by content
+  the arrow (or Space) turns it or leaves the file alone, and the right button
+  says it for all the marked rows; a green arrow brings something new, an
+  orange one replaces the file that is there, which cannot be brought back.
+  What differs with the same date (≠) is left alone until one chooses. Then
+  only what is marked is copied, and what is only on one side is never
+  deleted; a file that changed after the comparison is not covered. By size
+  and date, or by content
 - Tabs in each panel: Ctrl+T opens one on the same folder, the middle button
   on a folder one for later; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down
   and Up) go round, Ctrl+W, the × or the middle button close. Each has its
@@ -662,7 +668,8 @@ plugins.
 - In an archive: links to folders, and links to nothing, are left out of a
   copy, and counted as skipped; an archive inside another is opened as a
   file; no passwords; files cannot be dragged from there to other programs.
-  Changing one file writes the whole archive again, and needs the room for it
+  Changing one file writes the whole archive again, and needs the room for it.
+  One that has the same name more than once (a tar added to) is only read
 - A copy that replaces a file writes the new one next to it and swaps them
   at the end, so a copy that fails half way leaves the old file whole. That
   needs a provider that can move files: one that cannot is written to
@@ -674,7 +681,8 @@ plugins.
 - The bar of a move inside one disk only pulses: it is a rename, with no
   bytes to count.
 - Undo (Ctrl+Z) is for the wastebasket and for many files renamed at once:
-  not for copies, moves and the renaming of one.
+  not for copies, moves and the renaming of one. A file overwritten by a copy
+  or by Compare Folders is lost.
 - Copies to a server that does not take dates do
   not keep them: Compare Folders then sees them as newer, unless by
   content.

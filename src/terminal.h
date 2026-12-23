@@ -10,4 +10,9 @@
  * found. To be freed with g_strfreev(). */
 gchar **mc_terminal_command (const gchar *setting, const gchar *dir);
 
+/* `argument` as it is written in a command line of Windows: in quotes, the
+ * backslashes doubled where they would take a quote with them ("C:\\"). To
+ * be freed with g_free(). */
+gchar *mc_terminal_quote (const gchar *argument);
+
 #endif

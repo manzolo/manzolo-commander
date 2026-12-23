@@ -24,6 +24,8 @@ item_free (gpointer data)
   mc_entry_free (item->right);
   g_free (item->path);
   g_free (item->note);
+  g_free (item->stamps[0]);
+  g_free (item->stamps[1]);
   g_free (item);
 }
 
@@ -188,6 +190,13 @@ add_item (Compare *c, const gchar *under, const McEntry *left,
   item->left = left != NULL ? mc_entry_copy (left) : NULL;
   item->right = right != NULL ? mc_entry_copy (right) : NULL;
   item->state = state;
+  item->leave_hidden = !c->options->hidden;
+  if (left != NULL && right != NULL && state != MC_SYNC_SAME &&
+      state != MC_SYNC_BLOCKED)
+    {
+      item->stamps[0] = mc_op_stamp (left->uri);
+      item->stamps[1] = mc_op_stamp (right->uri);
+    }
   g_ptr_array_add (c->items, item);
   return item;
 }
@@ -347,6 +356,8 @@ mc_sync_copy_new (const McSyncItem *item, McSyncWay way,
 
   copy->item = mc_entry_copy (from);
   copy->replaces = over != NULL ? mc_entry_copy (over) : NULL;
+  copy->stamp = g_strdup (item->stamps[way == MC_SYNC_TO_RIGHT ? 1 : 0]);
+  copy->leave_hidden = item->leave_hidden;
   copy->dst_dir = g_strdup (way == MC_SYNC_TO_RIGHT ? right_uri : left_uri);
   for (i = 0; parts[i] != NULL && parts[i + 1] != NULL; i++)
     {
@@ -366,6 +377,7 @@ mc_sync_copy_free (McSyncCopy *copy)
   mc_entry_free (copy->item);
   mc_entry_free (copy->replaces);
   g_free (copy->dst_dir);
+  g_free (copy->stamp);
   g_free (copy);
 }
 
@@ -379,6 +391,7 @@ mc_sync_copy_run (const McSyncCopy *copy, McOpContext *context,
                                              : copy->item->name;
   gchar       *uri = vfs->get_child (copy->dst_dir, name);
   McEntry     *now = vfs->stat (uri, context->cancellable, NULL);
+  gchar       *stamp = copy->stamp != NULL ? mc_op_stamp (uri) : NULL;
   gboolean     as_seen, ok = TRUE;
 
   g_free (uri);
@@ -386,7 +399,9 @@ mc_sync_copy_run (const McSyncCopy *copy, McOpContext *context,
       ? copy->replaces == NULL
       : copy->replaces != NULL && now->size == copy->replaces->size &&
             now->mtime == copy->replaces->mtime &&
-            is_folder (now) == is_folder (copy->replaces);
+            is_folder (now) == is_folder (copy->replaces) &&
+            g_strcmp0 (stamp, copy->stamp) == 0;
+  g_free (stamp);
   mc_entry_free (now);
   if (g_cancellable_set_error_if_cancelled (context->cancellable, error))
     return FALSE;
@@ -395,7 +410,9 @@ mc_sync_copy_run (const McSyncCopy *copy, McOpContext *context,
   else
     {
       context->overwrite = copy->replaces != NULL;
+      context->leave_hidden = copy->leave_hidden;
       ok = mc_op_copy (copy->item->uri, copy->dst_dir, name, context, error);
+      context->leave_hidden = FALSE;
     }
   return ok;
 }

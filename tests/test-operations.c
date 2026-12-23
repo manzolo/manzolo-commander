@@ -505,6 +505,45 @@ test_delete_symlink_spares_target (Fixture *f, gconstpointer data)
 
 /* ---- new folder, new file, rename --------------------------------------- */
 
+#ifndef G_OS_WIN32
+/* Another program puts a link in the place of a folder, just when its turn
+ * comes. */
+static void
+swap_for_a_link (const gchar *name, gpointer data)
+{
+  Fixture *f = data;
+  gchar   *deep = path_of (f, "src/docs/deep"), *aside = path_of (f, "aside");
+  gchar   *outside = path_of (f, "outside");
+
+  if (g_str_equal (name, "deep") && !exists (f, "aside"))
+    {
+      g_assert_cmpint (g_rename (deep, aside), ==, 0);
+      g_assert_cmpint (symlink (outside, deep), ==, 0);
+    }
+  g_free (outside);
+  g_free (aside);
+  g_free (deep);
+}
+#endif
+
+static void
+test_delete_swapped (Fixture *f, gconstpointer data)
+{
+#ifdef G_OS_WIN32
+  g_test_skip ("no symbolic links on Windows");
+#else
+  McOpContext ctx = { .progress = swap_for_a_link, .user_data = f };
+  GError     *error = NULL;
+
+  write_file (f, "outside/precious", "precious\n");
+  g_assert_false (run_delete (f, "src/docs", &ctx, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  g_assert_true (exists (f, "aside"));
+  assert_content (f, "outside/precious", "precious\n");
+#endif
+}
+
 static void
 test_create_and_rename (Fixture *f, gconstpointer data)
 {
@@ -963,25 +1002,109 @@ test_file_appeared_meanwhile (Fixture *f, gconstpointer data)
 static void
 test_copy_into_itself_through_a_link (Fixture *f, gconstpointer data)
 {
-  McOpContext ctx = { 0 };
+  static const struct { const gchar *target, *src; } kinds[] = {
+    { "src/docs", "src/docs" },       /* straight into itself */
+    { "src/docs/deep", "src/docs" },  /* further down: it had no end */
+    { "src", "src/docs" },            /* over itself */
+    { "src", "src/alpha.txt" },
+  };
+  McOpContext ctx = { .overwrite = TRUE };
   GError     *error = NULL;
-  gchar      *target = path_of (f, "src/docs");
-  gchar      *link = path_of (f, "dst/scorciatoia");
+  guint       i;
 
   SKIP_WITHOUT_SYMLINKS ();
 
-  g_assert_cmpint (symlink (target, link), ==, 0);
+  for (i = 0; i < 2 * G_N_ELEMENTS (kinds); i++)
+    {
+      gchar *target = path_of (f, kinds[i / 2].target);
+      gchar *link = path_of (f, "dst/link");
 
-  g_assert_true (run (f, mc_op_copy, "src/docs", "dst/scorciatoia", NULL,
-                      &ctx, &error));
-  g_assert_no_error (error);
-  assert_content (f, "src/docs/docs/inner.txt", "inner\n");
-  assert_content (f, "src/docs/docs/deep/leaf", "leaf\n");
-  g_assert_false (exists (f, "src/docs/docs/docs"));
-  g_assert_cmpuint (ctx.files_done, ==, 2);
+      g_assert_cmpint (symlink (target, link), ==, 0);
+      g_assert_false (run (f, i % 2 == 0 ? mc_op_copy : mc_op_move,
+                           kinds[i / 2].src, "dst/link", NULL, &ctx, &error));
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+      g_clear_error (&error);
+      g_assert_cmpuint (ctx.files_done, ==, 0);
+      assert_content (f, "src/alpha.txt", "alpha\n");
+      assert_content (f, "src/docs/inner.txt", "inner\n");
+      assert_content (f, "src/docs/deep/leaf", "leaf\n");
+      g_assert_false (exists (f, "src/docs/docs"));
+      g_assert_false (exists (f, "src/docs/deep/docs"));
+      g_unlink (link);
+      g_free (link);
+      g_free (target);
+    }
 
-  g_free (target);
-  g_free (link);
+  /* A link to another folder is a way like any other; and so is one whose
+   * name only begins like the source's. */
+  {
+    gchar *target = path_of (f, "src/docs-more");
+    gchar *link = path_of (f, "dst/link");
+
+    g_assert_cmpint (g_mkdir (target, 0755), ==, 0);
+    g_assert_cmpint (symlink (target, link), ==, 0);
+    g_assert_true (run (f, mc_op_copy, "src/docs", "dst/link", NULL, &ctx,
+                        &error));
+    g_assert_no_error (error);
+    assert_content (f, "src/docs-more/docs/deep/leaf", "leaf\n");
+    g_free (link);
+    g_free (target);
+  }
+}
+
+/* A folder never takes the place of a file: the file would be gone before
+ * the copy is known to be good. */
+static void
+test_folder_over_a_file (Fixture *f, gconstpointer data)
+{
+  McOpContext ctx = { .overwrite = TRUE };
+  GError     *error = NULL;
+  guint       i;
+
+  write_file (f, "dst/docs", "precious\n");
+  for (i = 0; i < 2; i++)
+    {
+      g_assert_false (run (f, i == 0 ? mc_op_copy : mc_op_move, "src/docs",
+                           "dst", NULL, &ctx, &error));
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY);
+      g_clear_error (&error);
+      assert_content (f, "dst/docs", "precious\n");
+      assert_content (f, "src/docs/deep/leaf", "leaf\n");
+    }
+  ctx.overwrite = FALSE;
+  g_assert_true (run (f, mc_op_copy, "src/docs", "dst", NULL, &ctx, &error));
+  g_assert_cmpuint (ctx.files_skipped, ==, 1);
+  assert_content (f, "dst/docs", "precious\n");
+}
+
+/* The stamp tells apart what the seconds do not. */
+static void
+test_stamp (Fixture *f, gconstpointer data)
+{
+  gchar *uri = uri_of (f, "src/alpha.txt"), *gone = uri_of (f, "src/none");
+  gchar *before = mc_op_stamp (uri), *same = mc_op_stamp (uri), *after;
+
+  g_assert_nonnull (before);
+  g_assert_cmpstr (before, ==, same);
+  g_usleep (20000);
+  {
+    /* in the same file, and in the same second as far as can be told */
+    gchar *path = path_of (f, "src/alpha.txt");
+    FILE  *file = g_fopen (path, "r+b");
+
+    g_assert_nonnull (file);
+    g_assert_cmpint (fputs ("ALPHA\n", file), >=, 0);
+    fclose (file);
+    g_free (path);
+  }
+  after = mc_op_stamp (uri);
+  g_assert_cmpstr (before, !=, after);
+  g_assert_null (mc_op_stamp (gone));
+  g_free (after);
+  g_free (same);
+  g_free (before);
+  g_free (gone);
+  g_free (uri);
 }
 
 static void
@@ -1319,6 +1442,16 @@ test_untrash_other_disk (Fixture *f, gconstpointer data)
       gchar  *uri = uri_of (f, "link/sub dir/x");
       gchar  *info_path = path_of (f, info);
 
+      mc_trash_set_top (f->root);
+      if (i == 1)
+        {
+          /* shared by all: nobody may touch what is not theirs */
+          gchar *shared = path_of (f, ".Trash");
+
+          g_assert_cmpint (g_mkdir (shared, 0777), ==, 0);
+          g_assert_cmpint (g_chmod (shared, 01777), ==, 0);
+          g_free (shared);
+        }
       write_file (f, kept, "x\n");
       write_file (f, info, "[Trash Info]\nPath=src/sub%20dir/x\n"
                            "DeletionDate=2026-01-02T03:04:05\n");
@@ -1344,6 +1477,65 @@ test_untrash_other_disk (Fixture *f, gconstpointer data)
       g_free (kept);
       g_free (trash);
     }
+  mc_trash_set_top (NULL);
+#endif
+}
+
+/* A wastebasket that came with a folder says what it likes: it is not looked
+ * at. Nor, at the top of a disk, one that is a link, or that anybody could
+ * have put in the shared one. */
+static void
+test_untrash_planted (Fixture *f, gconstpointer data)
+{
+#ifdef G_OS_WIN32
+  g_test_skip ("the wastebaskets of freedesktop.org");
+#else
+  gchar  *name = g_strdup_printf (".Trash-%lu", (gulong) getuid ());
+  gchar  *trash = path_of (f, name), *real = path_of (f, "planted");
+  gchar  *kept = g_strconcat (name, "/files/x", NULL);
+  gchar  *info = g_strconcat (name, "/info/x.trashinfo", NULL);
+  gchar  *shared = g_strdup_printf (".Trash/%lu", (gulong) getuid ());
+  gchar  *shared_path = path_of (f, shared), *uri = uri_of (f, "src/x");
+  gchar  *all = path_of (f, ".Trash");
+  GError *error = NULL;
+  guint   i;
+
+  write_file (f, kept, "evil\n");
+  write_file (f, info, "[Trash Info]\nPath=src/x\n"
+                       "DeletionDate=2026-01-02T03:04:05\n");
+  for (i = 0; i < 3; i++)
+    {
+      if (i == 1)               /* at the top, but a link */
+        {
+          mc_trash_set_top (f->root);
+          g_assert_cmpint (g_rename (trash, real), ==, 0);
+          g_assert_cmpint (symlink (real, trash), ==, 0);
+        }
+      if (i == 2)               /* in a shared one that is not protected */
+        {
+          g_unlink (trash);
+          g_assert_cmpint (g_mkdir (all, 0755), ==, 0);
+          g_assert_cmpint (g_rename (real, shared_path), ==, 0);
+        }
+      g_assert_false (untrash (0, &error, uri));
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+      g_clear_error (&error);
+      g_assert_false (exists (f, "src/x"));
+    }
+  /* the same, where it belongs */
+  g_assert_cmpint (g_chmod (all, 01755), ==, 0);
+  g_assert_true (untrash (0, &error, uri));
+  g_assert_no_error (error);
+  mc_trash_set_top (NULL);
+  g_free (all);
+  g_free (uri);
+  g_free (shared_path);
+  g_free (shared);
+  g_free (info);
+  g_free (kept);
+  g_free (real);
+  g_free (trash);
+  g_free (name);
 #endif
 }
 
@@ -1535,6 +1727,10 @@ main (int argc, char **argv)
   ADD ("move-refused", test_move_refused);
   ADD ("delete-tree", test_delete_tree);
   ADD ("delete-symlink-spares-target", test_delete_symlink_spares_target);
+  ADD ("delete-swapped", test_delete_swapped);
+  ADD ("folder-over-a-file", test_folder_over_a_file);
+  ADD ("stamp", test_stamp);
+  ADD ("untrash-planted", test_untrash_planted);
   ADD ("create-and-rename", test_create_and_rename);
   ADD ("create-and-rename-refused", test_create_and_rename_refused);
   ADD ("between-providers", test_between_providers);

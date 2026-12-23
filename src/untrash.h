@@ -25,4 +25,7 @@ void          mc_trash_index_free (McTrashIndex *index);
 gboolean mc_op_untrash (McTrashIndex *index, const gchar *uri,
                         GError **error);
 
+/* For the tests: this folder counts as the top of a disk. NULL to stop. */
+void mc_trash_set_top (const gchar *folder);
+
 #endif

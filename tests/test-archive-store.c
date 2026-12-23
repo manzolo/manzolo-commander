@@ -366,10 +366,23 @@ test_read_only (void)
   static const Item escapes[] = {
     { "../out", "alpha" }, { "in", "beta" }, { NULL }
   };
+  static const Item again[] = {
+    { "dir/", NULL }, { "a", "old" }, { "b", "beta" }, { "a", "new" }, { NULL }
+  };
+  static const Item both[] = {
+    { "a", "a file" }, { "a/", NULL }, { "a/b", "beta" }, { NULL }
+  };
+  static const Item under[] = {
+    { "a", "a file" }, { "a/b", "beta" }, { NULL }
+  };
+  static const Item twice[] = {
+    { "dir/", NULL }, { "dir/a", "alpha" }, { "dir/", NULL }, { NULL }
+  };
   static const Item one[] = { { "a", "alpha" }, { NULL } };
   static const struct { const gchar *name; const Item *items; } kinds[] = {
     { "shares.tar", shares }, { "escapes.tar", escapes }, { "a.cpio", one },
     { "document.odt", one }, { "a.tar.lz4", one },
+    { "again.tar", again }, { "both.tar", both }, { "under.tar", under },
   };
   guint  i;
   Store *store;
@@ -387,6 +400,14 @@ test_read_only (void)
       g_clear_error (&error);
       store_free (store);
     }
+  /* What is seen is the last one; a folder said twice is one folder. */
+  store = open_store ("again.tar");
+  CONTAINS (store, "a", "new", NULL);
+  store_free (store);
+  make ("twice.tar", twice);
+  store = open_store ("twice.tar");
+  g_assert_cmpstr (store_read_only (store), ==, NULL);
+  store_free (store);
   store = open_store ("shares.tar");
   CONTAINS (store, "two", "alpha", NULL);
   store_free (store);

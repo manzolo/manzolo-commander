@@ -231,6 +231,47 @@ test_nothing_is_run (void)
   remove_root ();
 }
 
+/* Nor by what is missing from it: git would fetch it, with the program that
+ * the repository names. */
+static void
+test_nothing_is_fetched (void)
+{
+  gchar *trap, *command, *id = NULL, *object;
+
+  if (!have_git ())
+    return;
+  root = g_dir_make_tmp ("manzolo-commander-git-XXXXXX", NULL);
+  trap = g_build_filename (root, "trap", NULL);
+  git ("init -q");
+  write_file ("old", "one\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+  git ("add .");
+  git ("commit -q -m first");
+  command = g_strdup_printf ("git -C \"%s\" rev-parse HEAD:old", root);
+  g_assert_true (g_spawn_command_line_sync (command, &id, NULL, NULL, NULL));
+  g_free (command);
+  g_assert_cmpuint (strlen (g_strstrip (id)), >=, 40);
+  /* renamed and changed: to say so git reads the one of before */
+  git ("rm -q --cached old");
+  write_file ("new", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n");
+  git ("add new");
+  git ("config core.repositoryformatversion 1");
+  git ("config extensions.partialClone o");
+  git ("config remote.o.url ssh://nowhere/x");
+  git ("config remote.o.promisor true");
+  git ("config remote.o.partialclonefilter blob:none");
+  command = g_strdup_printf ("config core.sshCommand \"touch %s;\"", trap);
+  git (command);
+  g_free (command);
+  object = g_strdup_printf ("%s/.git/objects/%.2s/%s", root, id, id + 2);
+  g_assert_cmpint (g_unlink (object), ==, 0);
+  g_free (status_of (""));
+  g_assert_false (g_file_test (trap, G_FILE_TEST_EXISTS));
+  g_free (object);
+  g_free (id);
+  g_free (trap);
+  remove_root ();
+}
+
 static void
 test_stopped (void)
 {
@@ -256,6 +297,7 @@ main (int argc, char **argv)
   g_test_add_func ("/git-status/parse-cut", test_parse_cut);
   g_test_add_func ("/git-status/repository", test_repository);
   g_test_add_func ("/git-status/nothing-is-run", test_nothing_is_run);
+  g_test_add_func ("/git-status/nothing-is-fetched", test_nothing_is_fetched);
   g_test_add_func ("/git-status/stopped", test_stopped);
   return g_test_run ();
 }

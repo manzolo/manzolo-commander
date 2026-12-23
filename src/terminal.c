@@ -68,3 +68,23 @@ mc_terminal_command (const gchar *setting, const gchar *dir)
     argv = command_from (known[i]);
   return argv != NULL ? tell_folder (argv, dir) : NULL;
 }
+
+gchar *
+mc_terminal_quote (const gchar *argument)
+{
+  GString *text = g_string_new ("\"");
+  guint    slashes = 0;
+
+  for (; *argument != '\0'; argument++)
+    {
+      if (*argument == '"')     /* all those before it, and one for it */
+        for (slashes++; slashes > 0; slashes--)
+          g_string_append_c (text, '\\');
+      slashes = *argument == '\\' ? slashes + 1 : 0;
+      g_string_append_c (text, *argument);
+    }
+  for (; slashes > 0; slashes--)
+    g_string_append_c (text, '\\');
+  g_string_append_c (text, '"');
+  return g_string_free (text, FALSE);
+}

@@ -627,8 +627,8 @@ msgstr "_Sottocartelle"
 msgid "The two folders are the same (%u identical)"
 msgstr "Le due cartelle sono uguali (%u identici)"
 
-msgid "%u to copy → right, %u ← left, %u left alone; %u identical"
-msgstr "%u da copiare → a destra, %u ← a sinistra, %u lasciati stare; %u identici"
+msgid "%u to copy → right, %u ← left: %u new, %u over another file; %u left alone, %u identical"
+msgstr "%u da copiare → a destra, %u ← a sinistra: %u nuovi, %u al posto di un altro file; %u lasciati stare, %u identici"
 
 msgid "Comparing… %s"
 msgstr "Confronto… %s"
@@ -657,8 +657,8 @@ msgstr "Legge i file della stessa dimensione, dalle due parti: più lento, ma le
 msgid "Show the _identical ones"
 msgstr "Mostra gli _identici"
 
-msgid "Click an arrow, or press Space, to turn it or to leave the file alone. Nothing is deleted."
-msgstr "Un clic su una freccia, o Spazio, la gira o lascia stare il file. Non si elimina niente."
+msgid "Click an arrow, or press Space, to turn it; the right button has all the choices. Green: new there. Orange: it replaces the file that is there, for good."
+msgstr "Un clic su una freccia, o Spazio, la gira; il tasto destro ha tutte le scelte. Verde: lì è nuovo. Arancione: sostituisce il file che c'è, senza cestino."
 
 msgid "Local files and network locations of GIO/GVfs"
 msgstr "File locali e posizioni di rete di GIO/GVfs"
@@ -804,8 +804,8 @@ msgstr "%u elemento è già nella destinazione"
 msgid "%u items are already in the destination"
 msgstr "%u elementi sono già nella destinazione"
 
-msgid "Folders of the same name are merged. Files of the same name can be skipped or overwritten."
-msgstr "Le cartelle con lo stesso nome si uniscono. I file con lo stesso nome si possono saltare o sovrascrivere."
+msgid "Folders of the same name are merged. Files of the same name can be skipped or overwritten: what is overwritten does not go to the wastebasket."
+msgstr "Le cartelle con lo stesso nome si uniscono. I file con lo stesso nome si possono saltare o sovrascrivere: quelli sovrascritti non passano dal cestino."
 
 msgid "Overwrite"
 msgstr "Sovrascrivi"
@@ -1637,3 +1637,39 @@ msgstr "Il programma delle miniature non si avvia"
 
 msgid "Videos, covers, fonts, e-books: the system's thumbnailers in the preview"
 msgstr "Video, copertine, caratteri, e-book: le miniature del sistema nell'anteprima"
+
+msgid "In the destination “%s” is not a folder: rename it or move it first"
+msgstr "Nella destinazione “%s” non è una cartella: prima rinominalo o spostalo"
+
+msgid "“%s” cannot be deleted: %s"
+msgstr "“%s” non si può eliminare: %s"
+
+msgid "“%s” could not have its name back: now it is “%s”"
+msgstr "“%s” non ha potuto riavere il suo nome: ora è “%s”"
+
+msgid "it has the same name more than once"
+msgstr "ha più volte lo stesso nome"
+
+msgid "_Undo: Take Back the Name of 1 File"
+msgstr "_Annulla: ridai il nome a 1 file"
+
+msgid "_Undo: Take Back the Names of %u Files"
+msgstr "_Annulla: ridai i nomi a %u file"
+
+msgid "_Undo: Put Back %u Items"
+msgstr "_Annulla: rimetti a posto %u elementi"
+
+msgid "_Undo: Put Back “%s”"
+msgstr "_Annulla: rimetti a posto “%s”"
+
+msgid "Copy Left → _Right"
+msgstr "Copia sinistra → _destra"
+
+msgid "Copy _Left ← Right"
+msgstr "Copia _sinistra ← destra"
+
+msgid "Leave _Alone"
+msgstr "_Lascia stare"
+
+msgid "It replaces the one that is there: %s"
+msgstr "Sostituisce quello che c'è: %s"

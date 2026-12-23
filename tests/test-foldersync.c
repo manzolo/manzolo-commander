@@ -251,6 +251,34 @@ test_copy (void)
   finish ();
 }
 
+/* A folder on one side only: what is hidden in it goes only if asked for. */
+static void
+test_copy_hidden (void)
+{
+  gint hidden;
+
+  for (hidden = 0; hidden < 2; hidden++)
+    {
+      McOpContext context = { 0 };
+      GPtrArray  *items;
+
+      start ();
+      write_text ("a/new/seen", "seen", 0);
+      write_text ("a/new/in/.secret", "secret", 0);
+      write_text ("a/new/.git/config", "secret", 0);
+      items = compare (TRUE, FALSE, hidden);
+      copy_all (items, &context);
+      g_ptr_array_unref (items);
+      assert_holds ("b/new/seen", "seen");
+#ifdef G_OS_UNIX        /* on Windows a dot hides nothing */
+      assert_holds ("b/new/in/.secret", hidden ? "secret" : NULL);
+      assert_holds ("b/new/.git/config", hidden ? "secret" : NULL);
+#endif
+      g_assert_false (context.leave_hidden);
+      finish ();
+    }
+}
+
 /* What changed after the comparison is left alone. */
 static void
 test_copy_changed (void)
@@ -267,7 +295,10 @@ test_copy_changed (void)
   write_text ("b/gone", "old", 100);
   write_text ("a/touched", "from a", 0);
   write_text ("b/touched", "old", 100);
+  write_text ("a/twin", "from a", 0);
+  write_text ("b/twin", "old", 100);
   items = compare (TRUE, FALSE, FALSE);
+  write_text ("b/twin", "new", 100);            /* same size, same second */
   write_text ("b/came", "meanwhile", 0);
   write_text ("b/changed", "meanwhile", 100);
   write_text ("b/touched", "new", 50);
@@ -277,7 +308,8 @@ test_copy_changed (void)
   copy_all (items, &context);
   g_ptr_array_unref (items);
   g_assert_cmpuint (context.files_done, ==, 0);
-  g_assert_cmpuint (context.files_skipped, ==, 4);
+  g_assert_cmpuint (context.files_skipped, ==, 5);
+  assert_holds ("b/twin", "new");
   assert_holds ("b/came", "meanwhile");
   assert_holds ("b/changed", "meanwhile");
   assert_holds ("b/touched", "new");
@@ -373,6 +405,7 @@ main (int argc, char **argv)
   g_test_add_func ("/foldersync/content", test_content);
   g_test_add_func ("/foldersync/copy", test_copy);
   g_test_add_func ("/foldersync/copy-changed", test_copy_changed);
+  g_test_add_func ("/foldersync/copy-hidden", test_copy_hidden);
   g_test_add_func ("/foldersync/ways", test_ways);
   g_test_add_func ("/foldersync/errors", test_errors);
 #ifdef G_OS_UNIX

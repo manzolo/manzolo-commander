@@ -8,6 +8,10 @@
  * ones it needs (the tests pass G_APPLICATION_NON_UNIQUE). */
 GtkApplication *mc_app_new (GApplicationFlags flags);
 
+/* What Undo would take back now, in the File menu: "_Undo: …"; NULL when
+ * there is nothing. */
+void mc_app_set_undo_label (const gchar *label);
+
 /* For the programs started from here: the language of the system, not the
  * program's English. Free with g_object_unref() and g_strfreev(). */
 GAppLaunchContext *mc_app_launch_context (void);

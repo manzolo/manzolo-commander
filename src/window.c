@@ -84,6 +84,7 @@ typedef struct {
   GPtrArray      *drives;     /* McDrive*, as the bar shows them */
   GtkWidget      *drive_bar;
   GVolumeMonitor *monitor;
+  GPtrArray      *requests;   /* DriveRequest*, asked for and not answered */
   GtkWidget      *bars;           /* the row of both, hidden with both off:
                                    * a GtkPaned that follows the panels' one */
   GtkWidget      *panels_paned;
@@ -1504,7 +1505,8 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
       gint   response = ask_choice (
           w, move ? "move" : "copy", question, NULL,
           _("Folders of the same name are merged. Files of the same name "
-          "can be skipped or overwritten."),
+          "can be skipped or overwritten: what is overwritten does not go "
+          "to the wastebasket."),
           _("Cancel"), GTK_RESPONSE_CANCEL,
           _("Overwrite"), GTK_RESPONSE_YES,
           _("Skip"), GTK_RESPONSE_NO, NULL);
@@ -2127,12 +2129,15 @@ show_in_panels (McWindow *w, const gchar *uri)
   return shown;
 }
 
-/* The new names given to many files at once, taken back. */
-static void
+/* The new names given to many files at once, taken back. TRUE if there is
+ * nothing left to take back: not when a place is taken, or the folder cannot
+ * be written now, which may change. */
+static gboolean
 undo_renames (McWindow *w, Undo *undo)
 {
   GError *error = NULL;
   guint   changes, problems;
+  gboolean over = TRUE;
 
   Change  change = { RENAME_MANY, undo->folder, NULL, undo->renames };
 
@@ -2142,6 +2147,14 @@ undo_renames (McWindow *w, Undo *undo)
   if (change.ok)
     log_activity (w, _("Took back the names of %u %s"), changes,
                   changes == 1 ? _("item") : _("items"));
+  else
+    {
+      GPtrArray *rest = mc_rename_remaining (undo->folder, undo->renames);
+
+      over = rest->len == 0;
+      g_ptr_array_unref (undo->renames);
+      undo->renames = rest;
+    }
   reload_both (w);
   if (error != NULL)
     {
@@ -2162,6 +2175,7 @@ undo_renames (McWindow *w, Undo *undo)
                 changes == 1 ? _("item") : _("items"));
       g_free (uri);
     }
+  return over;
 }
 
 /* Ctrl+Z in a panel: the last move to the wastebasket is undone, then the
@@ -2182,9 +2196,11 @@ on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   trashed = g_queue_peek_head (&w->undos);
   if (trashed->renames != NULL)
     {
-      g_queue_pop_head (&w->undos);
-      undo_renames (w, trashed);
-      undo_free (trashed);
+      if (undo_renames (w, trashed))
+        {
+          g_queue_remove (&w->undos, trashed);
+          undo_free (trashed);
+        }
       update_commands (w);
       return;
     }
@@ -2349,14 +2365,20 @@ static void
 on_compare (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   McWindow    *w = user_data;
-  const gchar *left = mc_panel_get_location (w->panels[0]);
-  const gchar *right = mc_panel_get_location (w->panels[1]);
+  gchar       *left, *right;
   GPtrArray   *copies;
 
-  if (w->busy || left == NULL || right == NULL)
+  if (w->busy || mc_panel_get_location (w->panels[0]) == NULL ||
+      mc_panel_get_location (w->panels[1]) == NULL)
     return;
+  /* Of our own: a panel can go elsewhere while the dialog is open, sent by
+   * another program ("show in the folder"). */
+  left = g_strdup (mc_panel_get_location (w->panels[0]));
+  right = g_strdup (mc_panel_get_location (w->panels[1]));
   copies = mc_sync_dialog_run (GTK_WINDOW (w->window), left, right,
                                settings_get ()->show_hidden);
+  g_free (left);
+  g_free (right);
   if (copies != NULL && copies->len > 0)
     {
       GPtrArray *items = g_ptr_array_new_with_free_func (
@@ -2642,7 +2664,12 @@ open_console (gchar **argv, const gchar *cwd, GError **error)
   guint      i;
 
   for (i = 1; argv[i] != NULL; i++)
-    g_string_append_printf (text, "%s\"%s\"", i > 1 ? " " : "", argv[i]);
+    {
+      gchar *quoted = mc_terminal_quote (argv[i]);
+
+      g_string_append_printf (text, "%s%s", i > 1 ? " " : "", quoted);
+      g_free (quoted);
+    }
   program = g_utf8_to_utf16 (argv[0], -1, NULL, NULL, NULL);
   arguments = g_utf8_to_utf16 (text->str, -1, NULL, NULL, NULL);
   dir = g_utf8_to_utf16 (cwd, -1, NULL, NULL, NULL);
@@ -4050,6 +4077,45 @@ set_command (McWindow *w, const gchar *name, const gchar *why)
   g_free (full);
 }
 
+/* "_Undo: Put Back “a.txt”": what Ctrl+Z would do, for the menu. */
+static gchar *
+undo_label (McWindow *w)
+{
+  const Undo *undo = g_queue_peek_head (&w->undos);
+  gchar      *path, *name, **parts, *safe, *label;
+
+  if (undo == NULL)
+    return NULL;
+  if (undo->renames != NULL)
+    return undo->renames->len == 1
+        ? g_strdup (_("_Undo: Take Back the Name of 1 File"))
+        : g_strdup_printf (_("_Undo: Take Back the Names of %u Files"),
+                           undo->renames->len);
+  if (undo->uris->len != 1)
+    return g_strdup_printf (_("_Undo: Put Back %u Items"), undo->uris->len);
+  path = g_filename_from_uri (g_ptr_array_index (undo->uris, 0), NULL, NULL);
+  if (path == NULL)
+    return NULL;
+  name = g_filename_display_basename (path);
+  if (g_utf8_strlen (name, -1) > 32)
+    {
+      gchar *start = g_utf8_substring (name, 0, 31);
+
+      g_free (name);
+      name = g_strconcat (start, "…", NULL);
+      g_free (start);
+    }
+  /* In a menu one "_" is the letter to press. */
+  parts = g_strsplit (name, "_", -1);
+  safe = g_strjoinv ("__", parts);
+  label = g_strdup_printf (_("_Undo: Put Back “%s”"), safe);
+  g_free (safe);
+  g_strfreev (parts);
+  g_free (name);
+  g_free (path);
+  return label;
+}
+
 static void
 update_commands (McWindow *w)
 {
@@ -4108,6 +4174,12 @@ update_commands (McWindow *w)
                    ? _("Nothing to undo: no file was moved to the wastebasket, "
                      "nor many renamed at once, from this window")
                    : NULL);
+  {
+    gchar *label = undo_label (w);
+
+    mc_app_set_undo_label (label);
+    g_free (label);
+  }
   set_command (w, "compare",
                w->busy ? busy
                : same_folder (w)
@@ -4404,7 +4476,8 @@ context_model (McWindow *w, McPanel *panel)
 
 /* ---- the window --------------------------------------------------------- */
 
-static gboolean is_fullscreen (GtkWidget *window);
+static gboolean is_fullscreen       (GtkWidget *window);
+static void     drive_requests_pass (McWindow *w, McWindow *heir);
 
 static void
 mc_window_free (gpointer data)
@@ -4436,6 +4509,8 @@ mc_window_free (gpointer data)
     g_source_remove (w->notice_timer);
   g_queue_clear_full (&w->undos, undo_free);
   g_ptr_array_unref (w->copies);
+  drive_requests_pass (w, NULL);
+  g_ptr_array_unref (w->requests);
   g_hash_table_unref (w->why_not);
   g_free (w);
 }
@@ -4830,14 +4905,45 @@ go_to_drive (McWindow *w, const McDrive *drive)
   g_free (uri);
 }
 
+/* A mount or an eject under way. It can last longer than the window. */
 typedef struct {
-  McWindow *w;
+  McWindow *w;                  /* NULL: closed meanwhile */
   gchar    *name;
 } DriveRequest;
+
+static DriveRequest *
+drive_request_new (McWindow *w, const McDrive *drive)
+{
+  DriveRequest *r = g_new0 (DriveRequest, 1);
+
+  r->w = w;
+  r->name = g_strdup (drive->name);
+  g_ptr_array_add (w->requests, r);
+  return r;
+}
+
+/* All those of `w` go on for `heir`, which may be NULL. */
+static void
+drive_requests_pass (McWindow *w, McWindow *heir)
+{
+  guint i;
+
+  for (i = 0; i < w->requests->len; i++)
+    {
+      DriveRequest *r = g_ptr_array_index (w->requests, i);
+
+      r->w = heir;
+      if (heir != NULL)
+        g_ptr_array_add (heir->requests, r);
+    }
+  g_ptr_array_set_size (w->requests, 0);
+}
 
 static void
 drive_request_free (DriveRequest *r)
 {
+  if (r->w != NULL)
+    g_ptr_array_remove (r->w->requests, r);
   g_free (r->name);
   g_free (r);
 }
@@ -4877,11 +4983,12 @@ on_volume_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
 
   if (!g_volume_mount_finish (G_VOLUME (source), result, &error))
     {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+      if (r->w != NULL &&
+          !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
         show_error (r->w, _("Cannot open the drive"), error->message);
       g_error_free (error);
     }
-  else
+  else if (r->w != NULL)
     {
       GMount *mount = g_volume_get_mount (G_VOLUME (source));
 
@@ -4910,10 +5017,8 @@ on_drive_clicked (GtkButton *button, gpointer user_data)
     go_to_drive (w, drive);
   else if (drive->volume != NULL)
     {
-      DriveRequest *r = g_new0 (DriveRequest, 1);
+      DriveRequest *r = drive_request_new (w, drive);
 
-      r->w = w;
-      r->name = g_strdup (drive->name);
       g_volume_mount (drive->volume, G_MOUNT_MOUNT_NONE,
                       gtk_mount_operation_new (GTK_WINDOW (w->window)), NULL,
                       on_volume_mounted, r);
@@ -4942,7 +5047,9 @@ on_drive_gone (GObject *source, GAsyncResult *result, gpointer user_data)
       ok = g_volume_eject_with_operation_finish (G_VOLUME (source), result, &error);
       verb = _("Ejected");
     }
-  if (ok)
+  if (r->w == NULL)
+    g_clear_error (&error);
+  else if (ok)
     log_activity (r->w, _("%s “%s”: it can be taken out"), verb, r->name);
   else
     {
@@ -4954,7 +5061,8 @@ on_drive_gone (GObject *source, GAsyncResult *result, gpointer user_data)
         }
       g_error_free (error);
     }
-  rebuild_drive_bar (r->w);
+  if (r->w != NULL)
+    rebuild_drive_bar (r->w);
   drive_request_free (r);
 }
 
@@ -4971,9 +5079,7 @@ take_drive_away (McWindow *w, guint index, gboolean eject)
   drive = g_ptr_array_index (w->drives, index);
   if (eject ? !mc_drive_can_eject (drive) : !mc_drive_can_unmount (drive))
     return;
-  r = g_new0 (DriveRequest, 1);
-  r->w = w;
-  r->name = g_strdup (drive->name);
+  r = drive_request_new (w, drive);
   op = gtk_mount_operation_new (GTK_WINDOW (w->window));
   leave_drive (w, drive);
   if (eject && drive->mount != NULL)
@@ -5430,6 +5536,7 @@ mc_window_new (GtkApplication *app)
   gint             i;
 
   w->copies = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_local_copy_drop);
+  w->requests = g_ptr_array_new ();
   w->window = gtk_application_window_new (app);
   g_object_set_data_full (G_OBJECT (w->window), WINDOW_DATA_KEY, w,
                           mc_window_free);
@@ -5703,6 +5810,15 @@ mc_window_replace (GtkWidget *old)
     before->undos = none;
     update_commands (w);
   }
+  /* What came out of an archive and is open in some program, or on its way
+   * there; and the drives that are still going. */
+  {
+    GPtrArray *none = w->copies;
+
+    w->copies = before->copies;
+    before->copies = none;
+  }
+  drive_requests_pass (before, w);
   if (maximized)
     gtk_window_maximize (GTK_WINDOW (window));
   mc_panel_grab_focus (w->panels[active]);

@@ -33,6 +33,8 @@ typedef struct {
   gchar   *to;
   gchar   *problem;             /* why it cannot be, or NULL */
   gboolean done;                /* mc_rename_apply() renamed it */
+  gchar   *left_as;             /* stopped half way: the name of passage it
+                                 * was left with, or NULL */
 } McRenameStep;
 
 /* One McRenameStep* for each of `entries` (McEntry*), in that order; a name
@@ -53,7 +55,12 @@ void mc_rename_count (const GPtrArray *steps, guint *changes,
 gboolean mc_rename_apply (const gchar *folder_uri, GPtrArray *steps,
                           GError **error);
 
-/* The steps that take back those done. */
+/* The steps that take back those done, and those left half way. */
 GPtrArray *mc_rename_reverse (const GPtrArray *steps);
+
+/* The steps still to do after mc_rename_apply() failed: without those of
+ * files that are not in the folder any more. */
+GPtrArray *mc_rename_remaining (const gchar *folder_uri,
+                                const GPtrArray *steps);
 
 #endif

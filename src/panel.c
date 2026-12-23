@@ -1170,11 +1170,12 @@ on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
   wait_free (w);
 }
 
-/* A question to the person stops the clock until it is answered. */
+/* A question to the person stops the clock until it is answered. The two
+ * signals carry different things: swapped, only the Wait is looked at. */
 static void
-on_asking (GMountOperation *operation, gpointer data)
+on_asking (Wait *w)
 {
-  wait_clock_stop (data);
+  wait_clock_stop (w);
 }
 
 static void
@@ -1194,8 +1195,10 @@ mount_later (Wait *w)
 
   w->operation = gtk_mount_operation_new (GTK_IS_WINDOW (toplevel)
                                               ? GTK_WINDOW (toplevel) : NULL);
-  g_signal_connect (w->operation, "ask-password", G_CALLBACK (on_asking), w);
-  g_signal_connect (w->operation, "ask-question", G_CALLBACK (on_asking), w);
+  g_signal_connect_swapped (w->operation, "ask-password",
+                            G_CALLBACK (on_asking), w);
+  g_signal_connect_swapped (w->operation, "ask-question",
+                            G_CALLBACK (on_asking), w);
   g_signal_connect (w->operation, "reply", G_CALLBACK (on_answered), w);
   set_error (w->panel, _("Connecting…"));
   g_file_mount_enclosing_volume (file, G_MOUNT_MOUNT_NONE, w->operation,

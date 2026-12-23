@@ -93,6 +93,29 @@ test_choice (void)
   uninstall (TOLD);
 }
 
+/* As Windows takes a command line apart. */
+static void
+test_quote (void)
+{
+  static const gchar *const pairs[][2] = {
+    { "C:\\", "\"C:\\\\\"" },
+    { "C:\\My Files", "\"C:\\My Files\"" },
+    { "\\\\server\\share\\", "\"\\\\server\\share\\\\\"" },
+    { "say \"hi\"", "\"say \\\"hi\\\"\"" },
+    { "a\\\"b", "\"a\\\\\\\"b\"" },
+    { "", "\"\"" },
+  };
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (pairs); i++)
+    {
+      gchar *quoted = mc_terminal_quote (pairs[i][0]);
+
+      g_assert_cmpstr (quoted, ==, pairs[i][1]);
+      g_free (quoted);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -103,6 +126,7 @@ main (int argc, char **argv)
   g_setenv ("PATH", bin, TRUE);
   g_unsetenv ("TERMINAL");
   g_test_add_func ("/terminal/choice", test_choice);
+  g_test_add_func ("/terminal/quote", test_quote);
   status = g_test_run ();
   g_rmdir (bin);
   g_free (bin);

@@ -613,6 +613,31 @@ languages_menu (void)
   return G_MENU_MODEL (menu);
 }
 
+/* The one row whose words change. */
+static struct {
+  GMenu *section;
+  gint   index;
+  gchar *label;
+} undo_row;
+
+void
+mc_app_set_undo_label (const gchar *label)
+{
+  GMenuItem *item;
+
+  if (label == NULL)
+    label = _("_Undo Delete or Rename");
+  if (undo_row.section == NULL || g_strcmp0 (label, undo_row.label) == 0)
+    return;
+  g_free (undo_row.label);
+  undo_row.label = g_strdup (label);
+  item = g_menu_item_new (label, "win.undo-delete");
+  g_menu_item_set_attribute (item, "accel", "s", "<Primary>z");
+  g_menu_remove (undo_row.section, undo_row.index);
+  g_menu_insert_item (undo_row.section, undo_row.index, item);
+  g_object_unref (item);
+}
+
 static void
 append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
                 gsize n_items)
@@ -638,6 +663,13 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
 
           if (items[i].accel != NULL)
             g_menu_item_set_attribute (item, "accel", "s", items[i].accel);
+          if (g_str_equal (items[i].action, "win.undo-delete"))
+            {
+              g_set_object (&undo_row.section, section);
+              undo_row.index = g_menu_model_get_n_items (G_MENU_MODEL (section));
+              g_free (undo_row.label);
+              undo_row.label = g_strdup (_(items[i].label));
+            }
           g_menu_append_item (section, item);
           g_object_unref (item);
           continue;

@@ -13,6 +13,7 @@
 #include "pathhints.h"
 #include "settings.h"
 #include "sheet.h"
+#include "syncdialog.h"
 #include "vfs.h"
 #include "window.h"
 
@@ -616,6 +617,48 @@ wastebasket (void)
   key (GDK_KEY_Escape, 0);
 }
 
+/* A check that takes its time, the window alive: Enter pressed again and Esc
+ * are not for it, and it is not started twice. */
+static guint checks, checks_inside;
+
+static gboolean
+slow_check (McSheet *sheet, gpointer data)
+{
+  checks++;
+  checks_inside++;
+  CHECK (checks_inside == 1);
+  if (checks_inside == 1)
+    {
+      mc_sheet_respond (sheet, GTK_RESPONSE_OK);
+      mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+      CHECK (mc_sheet_shown (GTK_OVERLAY (data)) == sheet);
+    }
+  checks_inside--;
+  return checks > 1;            /* the first time something is wrong */
+}
+
+static gboolean
+press_ok (gpointer sheet)
+{
+  mc_sheet_respond (sheet, GTK_RESPONSE_OK);
+  return checks < 2 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+static void
+test_slow_check (void)
+{
+  GtkWidget *host = find_child (window (), GTK_TYPE_OVERLAY, NULL);
+  McSheet   *sheet = mc_sheet_new (GTK_OVERLAY (host), NULL, "Slow", NULL);
+
+  mc_sheet_add_answer (sheet, "Cancel", GTK_RESPONSE_CANCEL);
+  mc_sheet_add_answer (sheet, "Go", GTK_RESPONSE_OK);
+  mc_sheet_set_check (sheet, slow_check, host);
+  g_timeout_add (50, press_ok, sheet);
+  CHECK (mc_sheet_run (sheet, NULL) == GTK_RESPONSE_OK);
+  CHECK (checks == 2);
+  mc_sheet_free (sheet);
+}
+
 static void
 test_sheets (void)
 {
@@ -676,6 +719,7 @@ test_sheets (void)
   mc_panel_select_all (panel (0));
   ask ("delete", wastebasket);
   CHECK (file_is ("sheet/here/summary.txt", "a report"));
+  test_slow_check ();
 }
 
 /* ---- many names at once --------------------------------------------------------------- */
@@ -767,6 +811,42 @@ change_ones_mind (GtkWidget *dialog)
   gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
 }
 
+/* What the File menu offers to take back. */
+static gboolean
+undo_says (const gchar *expected)
+{
+  GMenuModel *bar = gtk_application_get_menubar (app);
+  GMenuModel *file = g_menu_model_get_item_link (bar, 0, G_MENU_LINK_SUBMENU);
+  gchar      *label = NULL;
+  gint        i, j;
+
+  for (i = 0; i < g_menu_model_get_n_items (file); i++)
+    {
+      GMenuModel *section = g_menu_model_get_item_link (file, i,
+                                                        G_MENU_LINK_SECTION);
+
+      for (j = 0; section != NULL && j < g_menu_model_get_n_items (section); j++)
+        {
+          gchar *action = NULL;
+
+          g_menu_model_get_item_attribute (section, j, G_MENU_ATTRIBUTE_ACTION,
+                                           "s", &action);
+          if (g_strcmp0 (action, "win.undo-delete") == 0)
+            g_menu_model_get_item_attribute (section, j,
+                                             G_MENU_ATTRIBUTE_LABEL, "s",
+                                             &label);
+          g_free (action);
+        }
+      g_clear_object (&section);
+    }
+  g_object_unref (file);
+  if (g_strcmp0 (label, expected) != 0)
+    g_printerr ("undo says: %s\n", label);
+  i = g_strcmp0 (label, expected);
+  g_free (label);
+  return i == 0;
+}
+
 static void
 test_multi_rename (void)
 {
@@ -788,11 +868,27 @@ test_multi_rename (void)
   CHECK (exists ("many/notes.txt"));
   CHECK (!exists ("many/IMG_1.jpg") && !exists ("many/IMG_2.jpg"));
 
+  CHECK (undo_says ("_Undo: Take Back the Names of 2 Files"));
+
+  /* Ctrl+Z, but there is another one with that name: once it is out of the
+   * way it can be done again. */
+  write_file ("many/IMG_2.jpg", "in the way");
+  ask ("undo-delete", enter);
+  CHECK (exists ("many/sea 01.jpg") && exists ("many/sea 02.jpg"));
+  CHECK (undo_says ("_Undo: Take Back the Names of 2 Files"));
+  {
+    gchar *path = path_of ("many/IMG_2.jpg");
+
+    g_remove (path);
+    g_free (path);
+  }
+
   /* Ctrl+Z: they have their names again */
   win_action ("undo-delete");
   CHECK (exists ("many/IMG_1.jpg") && exists ("many/IMG_2.jpg"));
   CHECK (!exists ("many/sea 01.jpg"));
   CHECK (cursor_is_on (0, "IMG_1.jpg"));
+  CHECK (undo_says ("_Undo Delete or Rename"));
   CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (window ()),
                                              "undo-delete"));
 }
@@ -871,6 +967,98 @@ choose_copies (GtkWidget *dialog)
   gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
 }
 
+static gint
+way_at (GtkWidget *dialog, const gchar *row)
+{
+  GtkTreeModel *model = rows_of (dialog);
+  GtkTreeIter   iter;
+  gint          way = -1;
+
+  if (gtk_tree_model_get_iter_from_string (model, &iter, row))
+    gtk_tree_model_get (model, &iter, 3, &way, -1);
+  return way;
+}
+
+/* The row `n` of the menu of the marked rows. */
+static void
+choose_way (GtkWidget *view, guint n, gboolean can)
+{
+  GList     *items = gtk_container_get_children (GTK_CONTAINER (
+      mc_sync_dialog_menu (view)));
+  GtkWidget *item;
+
+  CHECK (g_list_length (gtk_menu_get_for_attach_widget (view)) == 1);
+  CHECK (g_list_length (items) == 3);
+  item = g_list_nth_data (items, n);
+  CHECK (gtk_widget_get_sensitive (item) == can);
+  if (can)
+    gtk_menu_item_activate (GTK_MENU_ITEM (item));
+  g_list_free (items);
+}
+
+/* The label, or the check button, that is written so. */
+static GtkWidget *
+written (GtkWidget *widget, const gchar *text)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if ((GTK_IS_LABEL (widget) &&
+       g_strcmp0 (gtk_label_get_text (GTK_LABEL (widget)), text) == 0) ||
+      (GTK_IS_CHECK_BUTTON (widget) &&
+       g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), text) == 0))
+    return widget;
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = written (l->data, text);
+  g_list_free (children);
+  return found;
+}
+
+/* What was chosen by hand stays when the identical ones are shown, and goes
+ * with another proposal for all; and the two folders are those compared,
+ * wherever a panel has gone meanwhile. */
+static void
+choose_and_look (GtkWidget *dialog)
+{
+  GtkWidget   *view = find_child (dialog, GTK_TYPE_TREE_VIEW, NULL);
+  GtkWidget   *ways = find_child (dialog, GTK_TYPE_COMBO_BOX, NULL);
+  GtkWidget   *identical = written (dialog, "Show the _identical ones");
+  GtkTreePath *path = gtk_tree_path_new_from_string ("1");
+
+  WAIT_FOR (n_rows (dialog) == 3);              /* new, newer, older */
+  CHECK (written (dialog, "2 to copy → right, 1 ← left: 1 new, 2 over "
+                          "another file; 0 left alone, 1 identical") != NULL);
+  gtk_tree_view_set_cursor (GTK_TREE_VIEW (view), path, NULL, FALSE);
+  CHECK (way_at (dialog, "1") == MC_SYNC_TO_RIGHT);
+  choose_way (view, 1, TRUE);                   /* the other way round */
+  CHECK (way_at (dialog, "1") == MC_SYNC_TO_LEFT);
+  choose_way (view, 2, TRUE);
+  CHECK (way_at (dialog, "1") == MC_SYNC_SKIP);
+  gtk_tree_path_free (path);
+  path = gtk_tree_path_new_from_string ("0");   /* only on the left */
+  gtk_tree_view_set_cursor (GTK_TREE_VIEW (view), path, NULL, FALSE);
+  choose_way (view, 1, FALSE);
+  gtk_tree_path_free (path);
+  take_picture (dialog, "tools-compare-chosen.png");
+
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (identical), TRUE);
+  CHECK (n_rows (dialog) == 4);
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (identical), FALSE);
+  CHECK (way_at (dialog, "0") == MC_SYNC_TO_RIGHT);
+  CHECK (way_at (dialog, "1") == MC_SYNC_SKIP);
+  CHECK (way_at (dialog, "2") == MC_SYNC_TO_LEFT);
+  gtk_combo_box_set_active (GTK_COMBO_BOX (ways), 1);
+  CHECK (way_at (dialog, "1") == MC_SYNC_TO_RIGHT);
+  CHECK (way_at (dialog, "2") == MC_SYNC_SKIP);
+
+  show (0, "sync");
+  show (1, "sync");
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+}
+
 static void
 only_look (GtkWidget *dialog)
 {
@@ -914,6 +1102,23 @@ test_compare (void)
   g_timeout_add (50, when_open, only_look);
   win_action ("compare");
   CHECK (!mc_window_is_busy (window ()));
+
+  write_file ("sync/c/a new", "new");
+  write_file ("sync/c/b newer", "good");
+  write_file ("sync/d/b newer", "old");
+  make_old ("sync/d/b newer", 2);
+  write_file ("sync/c/c older", "old");
+  make_old ("sync/c/c older", 2);
+  write_file ("sync/d/c older", "good");
+  write_file ("sync/c/same", "same");
+  write_file ("sync/d/same", "same");
+  show (0, "sync/c");
+  show (1, "sync/d");
+  g_timeout_add (50, when_open, choose_and_look);
+  win_action ("compare");
+  WAIT_FOR (!mc_window_is_busy (window ()));
+  CHECK (holds ("sync/d/a new", "new") && holds ("sync/d/b newer", "good"));
+  CHECK (holds ("sync/c/c older", "old") && holds ("sync/d/c older", "good"));
 }
 
 /* ---- tabs --------------------------------------------------------------------------------- */
@@ -1173,6 +1378,8 @@ text_is_shown (GtkWidget *widget, const gchar *text)
   return same;
 }
 
+static void speak (const gchar *language);
+
 static void
 test_archive (void)
 {
@@ -1262,6 +1469,14 @@ test_archive (void)
       ? mc_panel_get_cursor_entry (panel (1))->name : "");
   CHECK (g_str_equal (here, "box.zip"));
   g_free (here);
+  /* The copy is still open in some program: another language does not take
+   * it away. */
+  CHECK (g_file_test (opened, G_FILE_TEST_EXISTS));
+  speak ("it");
+  CHECK (g_file_test (opened, G_FILE_TEST_EXISTS));
+  speak ("en");
+  CHECK (g_file_test (opened, G_FILE_TEST_EXISTS));
+  give_keyboard ();
   g_clear_pointer (&opened, g_free);
   mc_window_set_launch_hooks (NULL);
   g_free (path);

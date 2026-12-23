@@ -18,6 +18,7 @@ struct _McSheet {
   GtkWidget  *by_default;
   GMainLoop  *loop;             /* while it runs */
   gboolean    answered;         /* about to close */
+  gboolean    checking;         /* what was given, not answered yet */
   McSheetCheck check;
   gpointer    check_data;
   gint        response;
@@ -268,11 +269,20 @@ mc_sheet_set_check (McSheet *s, McSheetCheck check, gpointer user_data)
 void
 mc_sheet_respond (McSheet *s, gint response)
 {
-  if (s->loop == NULL)
+  gboolean good;
+
+  /* The check may take its time with the window alive (an archive written
+   * again): what is pressed meanwhile was not for it. */
+  if (s->loop == NULL || s->checking)
     return;
-  if (response != GTK_RESPONSE_CANCEL && s->check != NULL &&
-      !s->check (s, s->check_data))
-    return;
+  if (response != GTK_RESPONSE_CANCEL && s->check != NULL)
+    {
+      s->checking = TRUE;
+      good = s->check (s, s->check_data);
+      s->checking = FALSE;
+      if (!good || s->answered)
+        return;
+    }
   s->response = response;
   s->answered = TRUE;
   g_main_loop_quit (s->loop);
@@ -298,7 +308,12 @@ mc_sheet_shown (GtkOverlay *host)
 static void
 on_veil_gone (GtkWidget *veil, gpointer user_data)
 {
-  mc_sheet_respond (user_data, GTK_RESPONSE_CANCEL);
+  McSheet *s = user_data;
+
+  /* Not to be refused, not even during a check. */
+  s->response = GTK_RESPONSE_CANCEL;
+  s->answered = TRUE;
+  g_main_loop_quit (s->loop);
 }
 
 gint

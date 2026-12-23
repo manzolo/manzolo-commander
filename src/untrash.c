@@ -11,6 +11,7 @@
 #include <sddl.h>
 #else
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -38,6 +39,15 @@ found_free (gpointer data)
   g_free (found->kept);
   g_free (found->info);
   g_free (found);
+}
+
+static gchar *test_top;         /* mc_trash_set_top() */
+
+void
+mc_trash_set_top (const gchar *folder)
+{
+  g_free (test_top);
+  test_top = g_strdup (folder);
 }
 
 /* ---- paths that can be compared ----------------------------------------- */
@@ -306,8 +316,38 @@ read_trash (McTrashIndex *index, const gchar *trash, const gchar *top)
   g_free (folder);
 }
 
-/* The one of the home and, on another disk, the one at its top: which
- * folder is the top is not asked, all those above the item are tried. */
+/* A folder, not a link to one, of this person. */
+static gboolean
+is_our_folder (const gchar *path)
+{
+  struct stat s;
+
+  return lstat (path, &s) == 0 && S_ISDIR (s.st_mode) && s.st_uid == getuid ();
+}
+
+/* The folder shared by all, which nobody can take from another. */
+static gboolean
+is_shared_trash (const gchar *path)
+{
+  struct stat s;
+
+  return lstat (path, &s) == 0 && S_ISDIR (s.st_mode) &&
+         (s.st_mode & S_ISVTX) != 0;
+}
+
+static gboolean
+is_top_of_disk (const gchar *folder, const gchar *above)
+{
+  struct stat s, up;
+
+  return g_str_equal (folder, above) || g_strcmp0 (folder, test_top) == 0 ||
+         (stat (folder, &s) == 0 && stat (above, &up) == 0 &&
+          s.st_dev != up.st_dev);
+}
+
+/* The one of the home and, on another disk, the one at its top. Only there:
+ * in any other folder one called so came with the folder, and what it says
+ * was not written by this program or by its fellows. */
 static void
 read_trashes_of (McTrashIndex *index, const gchar *path)
 {
@@ -318,14 +358,20 @@ read_trashes_of (McTrashIndex *index, const gchar *path)
   read_trash (index, home, "/");
   while (g_hash_table_add (index->seen, g_strconcat (folder, "/", NULL)))
     {
-      gchar *shared = g_strdup_printf ("%s/.Trash/%lu", folder,
-                                       (gulong) getuid ());
+      gchar *all = g_strdup_printf ("%s/.Trash", folder);
+      gchar *shared = g_strdup_printf ("%s/%lu", all, (gulong) getuid ());
       gchar *own = g_strdup_printf ("%s/.Trash-%lu", folder,
                                     (gulong) getuid ());
       gchar *above = g_path_get_dirname (folder);
 
-      read_trash (index, shared, folder);
-      read_trash (index, own, folder);
+      if (is_top_of_disk (folder, above))
+        {
+          if (is_shared_trash (all) && is_our_folder (shared))
+            read_trash (index, shared, folder);
+          if (is_our_folder (own))
+            read_trash (index, own, folder);
+        }
+      g_free (all);
       g_free (own);
       g_free (shared);
       g_free (folder);

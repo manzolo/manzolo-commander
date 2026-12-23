@@ -11,4 +11,7 @@
 GPtrArray *mc_sync_dialog_run (GtkWindow *parent, const gchar *left_uri,
                                const gchar *right_uri, gboolean hidden);
 
+/* For the tests: the menu of the marked rows of its list, not shown yet. */
+GtkWidget *mc_sync_dialog_menu (GtkWidget *view);
+
 #endif

@@ -22,6 +22,8 @@ typedef struct {
   McEntry     *right;
   McSyncState  state;
   gchar       *note;            /* why it is blocked, or NULL */
+  gchar       *stamps[2];       /* of the two, where a copy may replace one */
+  gboolean     leave_hidden;    /* compared without the hidden ones */
 } McSyncItem;
 
 typedef struct {
@@ -61,6 +63,8 @@ typedef struct {
   McEntry *item;
   gchar   *dst_dir;
   McEntry *replaces;            /* what was there when compared, or NULL */
+  gchar   *stamp;               /* of that one: mc_op_stamp() */
+  gboolean leave_hidden;        /* of a folder: not what is hidden in it */
 } McSyncCopy;
 
 McSyncCopy *mc_sync_copy_new  (const McSyncItem *item, McSyncWay way,

@@ -1738,6 +1738,141 @@ panel_says (GtkWidget *win, const gchar *text)
                       is_label_containing, text) != NULL;
 }
 
+/* asks://…, a server that wants a password before it lets one in: of GIO's
+ * own places, the least that a panel needs. */
+typedef struct { GObject parent; gchar *uri; } AskingFile;
+typedef struct { GObjectClass parent; } AskingFileClass;
+static void asking_file_iface (GFileIface *iface);
+G_DEFINE_TYPE_WITH_CODE (AskingFile, asking_file, G_TYPE_OBJECT,
+                         G_IMPLEMENT_INTERFACE (G_TYPE_FILE, asking_file_iface))
+
+static guint asking_answered;   /* 1: answered; 2: let in */
+
+static void asking_file_init (AskingFile *f) { }
+static void asking_file_class_init (AskingFileClass *k) { }
+
+static GFile *
+asking_new (GVfs *vfs, const char *uri, gpointer data)
+{
+  AskingFile *f = g_object_new (asking_file_get_type (), NULL);
+
+  f->uri = g_strdup (uri);
+  return G_FILE (f);
+}
+
+static GFile *asking_dup (GFile *f) { return asking_new (NULL, ((AskingFile *) f)->uri, NULL); }
+static guint asking_hash (GFile *f) { return g_str_hash (((AskingFile *) f)->uri); }
+static gboolean asking_equal (GFile *a, GFile *b)
+{ return g_str_equal (((AskingFile *) a)->uri, ((AskingFile *) b)->uri); }
+static gboolean asking_native (GFile *f) { return FALSE; }
+static gboolean asking_has_scheme (GFile *f, const char *s) { return g_str_equal (s, "asks"); }
+static char *asking_scheme (GFile *f) { return g_strdup ("asks"); }
+static char *asking_text (GFile *f) { return g_strdup (((AskingFile *) f)->uri); }
+static char *asking_path (GFile *f) { return NULL; }
+static GFile *asking_parent (GFile *f) { return NULL; }
+
+static GFileEnumerator *
+asking_list (GFile *f, const char *attributes, GFileQueryInfoFlags flags,
+             GCancellable *cancellable, GError **error)
+{
+  g_set_error (error, G_IO_ERROR, asking_answered >= 2
+                   ? G_IO_ERROR_PERMISSION_DENIED : G_IO_ERROR_NOT_MOUNTED,
+               asking_answered >= 2 ? "Let in, and nothing to see"
+                                    : "Not connected");
+  return NULL;
+}
+
+/* The person takes longer to write the password than a server gets to
+ * answer. */
+static gboolean
+asking_reply (gpointer data)
+{
+  asking_answered = 1;
+  g_mount_operation_reply (data, G_MOUNT_OPERATION_HANDLED);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+asking_let_in (gpointer data)
+{
+  GTask *task = data;
+
+  if (asking_answered == 1)
+    asking_answered = 2;
+  if (!g_task_return_error_if_cancelled (task))
+    g_task_return_boolean (task, TRUE);
+  g_object_unref (task);
+  return G_SOURCE_REMOVE;
+}
+
+/* The dialog of GTK is not what is tried here. */
+static void
+asking_no_dialog (GMountOperation *op, gpointer data)
+{
+  g_signal_stop_emission_by_name (op, "ask-password");
+}
+
+static void
+asking_mount (GFile *f, GMountMountFlags flags, GMountOperation *op,
+              GCancellable *cancellable, GAsyncReadyCallback callback,
+              gpointer data)
+{
+  GTask *task = g_task_new (f, cancellable, callback, data);
+
+  g_signal_connect (op, "ask-password", G_CALLBACK (asking_no_dialog), NULL);
+  g_signal_emit_by_name (op, "ask-password", "The password of the server",
+                         "me", "", G_ASK_PASSWORD_NEED_PASSWORD);
+  g_timeout_add (1200, asking_reply, op);
+  g_timeout_add (1300, asking_let_in, task);
+}
+
+static gboolean
+asking_mounted (GFile *f, GAsyncResult *result, GError **error)
+{
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+static void
+asking_file_iface (GFileIface *iface)
+{
+  iface->dup = asking_dup;
+  iface->hash = asking_hash;
+  iface->equal = asking_equal;
+  iface->is_native = asking_native;
+  iface->has_uri_scheme = asking_has_scheme;
+  iface->get_uri_scheme = asking_scheme;
+  iface->get_basename = asking_text;
+  iface->get_path = asking_path;
+  iface->get_uri = asking_text;
+  iface->get_parse_name = asking_text;
+  iface->get_parent = asking_parent;
+  iface->enumerate_children = asking_list;
+  iface->mount_enclosing_volume = asking_mount;
+  iface->mount_enclosing_volume_finish = asking_mounted;
+}
+
+/* While a password is written the clock does not run. */
+static void
+test_password_takes_time (void)
+{
+  McPanel *p = panel (1);
+  gint     k;
+
+  g_vfs_register_uri_scheme (g_vfs_get_default (), "asks", asking_new, NULL,
+                             NULL, asking_new, NULL, NULL);
+  g_setenv ("MC_TEST_ANSWER_TIMEOUT_MS", "500", TRUE);
+  mc_panel_set_location (p, "asks://server/");
+  for (k = 0; k < 50 && find_widget (mc_panel_get_widget (p),
+                                     is_label_containing,
+                                     "Let in, and nothing to see") == NULL; k++)
+    wait_ms (100);
+  CHECK (asking_answered == 2);
+  CHECK (find_widget (mc_panel_get_widget (p), is_label_containing,
+                      "Let in, and nothing to see") != NULL);
+  g_unsetenv ("MC_TEST_ANSWER_TIMEOUT_MS");
+  mc_panel_reload (p);
+}
+
 /* The folder of last time does not answer: the window opens at once, at
  * home, and goes there if it answers; if not, it says so and stays. */
 static void
@@ -1838,6 +1973,7 @@ test_place_not_answering (void)
   }
   wait_ms (200);
   g_free (home);
+  test_password_takes_time ();
 }
 
 /* Properties, or any other window of the program, and back: that is not
@@ -4313,6 +4449,23 @@ test_drives (void)
                                   g_variant_new_uint32 (1));
   wait_ms (100);
   CHECK (g_str_equal (fake_asked->str, "eject STICK;"));
+
+  /* The language changes, or the window closes, before the answer comes. */
+  {
+    GtkWidget *other = mc_window_new (app);
+
+    g_action_group_activate_action (G_ACTION_GROUP (other), "drive-eject",
+                                    g_variant_new_uint32 (0));
+    other = mc_window_replace (other);
+    wait_ms (200);
+    CHECK (logged (other, "Ejected “STICK”"));
+    g_action_group_activate_action (G_ACTION_GROUP (other), "drive-eject",
+                                    g_variant_new_uint32 (0));
+    gtk_widget_destroy (other);
+    wait_ms (200);
+    CHECK (g_str_equal (fake_asked->str,
+                        "eject STICK;eject STICK;eject STICK;"));
+  }
 
   mc_window_set_drives_source (NULL);
   g_free (uri);
