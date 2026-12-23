@@ -143,6 +143,7 @@ void mc_panel_grab_focus (McPanel *panel);
 /* The path as a field to type in; the list of recent folders. */
 void mc_panel_focus_path  (McPanel *panel);
 void mc_panel_show_recent (McPanel *panel);
+void mc_panel_browse      (McPanel *panel);
 
 /* The active panel is drawn stronger. */
 void mc_panel_set_active (McPanel *panel, gboolean active);

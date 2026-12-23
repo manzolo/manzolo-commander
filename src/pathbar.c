@@ -18,6 +18,8 @@ struct _McPathBar {
   GtkWidget *crumbs;
   GtkWidget *more;          /* "…", for the folders with no room */
   GtkWidget *entry;
+  GtkWidget *browse;
+  GtkFileChooserNative *chooser;    /* NULL when closed */
   GtkWidget *arrow;
   GtkWidget *popover;       /* NULL when closed */
   GtkWidget *popover_list;
@@ -749,6 +751,49 @@ mc_path_bar_show_recent (McPathBar *bar)
   move_selection (GTK_LIST_BOX (bar->popover_list), 1);
 }
 
+/* ---- the dialog to choose a folder ------------------------------------------- */
+
+static void
+on_browse_response (GtkNativeDialog *dialog, gint response, gpointer user_data)
+{
+  McPathBar *bar = user_data;
+  gchar     *uri = response == GTK_RESPONSE_ACCEPT
+                       ? gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog))
+                       : NULL;
+
+  bar->chooser = NULL;
+  gtk_native_dialog_destroy (dialog);
+  g_object_unref (dialog);
+  if (uri != NULL)
+    go (bar, uri, NULL);
+  else
+    bar->callbacks.leave (bar->callbacks.user_data);
+  g_free (uri);
+}
+
+void
+mc_path_bar_browse (McPathBar *bar)
+{
+  if (bar->chooser != NULL)
+    return;
+  bar->callbacks.focused (bar->callbacks.user_data);
+  bar->chooser = gtk_file_chooser_native_new (
+      "Go to Folder", GTK_WINDOW (gtk_widget_get_toplevel (bar->row)),
+      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Open", "_Cancel");
+  gtk_native_dialog_set_modal (GTK_NATIVE_DIALOG (bar->chooser), TRUE);
+  gtk_file_chooser_set_show_hidden (GTK_FILE_CHOOSER (bar->chooser),
+                                    bar->show_hidden);
+  /* From the folder shown; an archive, or a place on the network that may
+   * not answer, is not for the dialog: it starts where it likes. */
+  if (bar->uri != NULL && g_str_has_prefix (bar->uri, "file://")
+      && !mc_panel_location_may_wait (bar->uri))
+    gtk_file_chooser_set_current_folder_uri (GTK_FILE_CHOOSER (bar->chooser),
+                                             bar->uri);
+  g_signal_connect (bar->chooser, "response", G_CALLBACK (on_browse_response),
+                    bar);
+  gtk_native_dialog_show (GTK_NATIVE_DIALOG (bar->chooser));
+}
+
 /* ---- the strip ------------------------------------------------------------- */
 
 void
@@ -805,6 +850,11 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
   gtk_container_add (GTK_CONTAINER (bar->stack), events);
   gtk_container_add (GTK_CONTAINER (bar->stack), bar->entry);
 
+  bar->browse = gtk_button_new_from_icon_name ("document-open-symbolic",
+                                               GTK_ICON_SIZE_MENU);
+  gtk_widget_set_can_focus (bar->browse, FALSE);
+  gtk_widget_set_tooltip_text (bar->browse, "Browse for a folder");
+
   bar->arrow = gtk_button_new_from_icon_name ("pan-down-symbolic",
                                               GTK_ICON_SIZE_MENU);
   gtk_widget_set_can_focus (bar->arrow, FALSE);
@@ -819,6 +869,7 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
                                                     GTK_ICON_SIZE_MENU),
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (bar->row), bar->stack, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (bar->row), bar->browse, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (bar->row), bar->arrow, FALSE, FALSE, 0);
   gtk_widget_show_all (bar->row);
   g_object_ref_sink (bar->row);
@@ -827,6 +878,8 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
                     G_CALLBACK (on_crumbs_pressed), bar);
   g_signal_connect (bar->scroller, "size-allocate",
                     G_CALLBACK (on_scroller_allocated), bar);
+  g_signal_connect_swapped (bar->browse, "clicked",
+                            G_CALLBACK (mc_path_bar_browse), bar);
   g_signal_connect_swapped (bar->arrow, "clicked",
                             G_CALLBACK (mc_path_bar_show_recent), bar);
   /* Before the completion's own handlers: Tab is ours, and the hints are
@@ -865,6 +918,7 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
   g_object_ref (bar->crumbs);
   g_object_ref (bar->scroller);
   g_object_ref (bar->entry);
+  g_object_ref (bar->browse);
   g_object_ref (bar->arrow);
   return bar;
 }
@@ -883,7 +937,14 @@ mc_path_bar_free (McPathBar *bar)
     }
   g_signal_handlers_disconnect_by_data (bar->scroller, bar);
   g_signal_handlers_disconnect_by_data (bar->entry, bar);
+  g_signal_handlers_disconnect_by_data (bar->browse, bar);
   g_signal_handlers_disconnect_by_data (bar->arrow, bar);
+  if (bar->chooser != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (bar->chooser, bar);
+      gtk_native_dialog_destroy (GTK_NATIVE_DIALOG (bar->chooser));
+      g_object_unref (bar->chooser);
+    }
   completion = gtk_entry_get_completion (GTK_ENTRY (bar->entry));
   if (completion != NULL)
     g_signal_handlers_disconnect_by_data (completion, bar);
@@ -891,6 +952,7 @@ mc_path_bar_free (McPathBar *bar)
   g_object_unref (bar->crumbs);
   g_object_unref (bar->scroller);
   g_object_unref (bar->entry);
+  g_object_unref (bar->browse);
   g_object_unref (bar->arrow);
   g_object_unref (bar->row);
   g_object_unref (bar->hints);

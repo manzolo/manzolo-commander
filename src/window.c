@@ -1753,6 +1753,12 @@ on_focus_path (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 }
 
 static void
+on_browse (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  mc_panel_browse (active_panel (user_data));
+}
+
+static void
 on_recent_folders (GSimpleAction *action, GVariant *parameter,
                    gpointer user_data)
 {
@@ -2418,6 +2424,7 @@ static const GActionEntry window_actions[] = {
   { "go-back", on_go_back },
   { "go-forward", on_go_forward },
   { "focus-path", on_focus_path },
+  { "browse", on_browse },
   { "recent-folders", on_recent_folders },
   { "clear-recent-folders", on_clear_recent_folders },
   { "swap", on_swap },

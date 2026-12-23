@@ -1674,6 +1674,7 @@ mc_panel_set_show_hidden (McPanel *p, gboolean show)
   if (p->show_hidden == show)
     return;
   p->show_hidden = show;
+  mc_path_bar_set_show_hidden (p->path_bar, show);
   if (p->uri == NULL)
     return;
 
@@ -1756,6 +1757,12 @@ void
 mc_panel_focus_path (McPanel *p)
 {
   mc_path_bar_edit (p->path_bar);
+}
+
+void
+mc_panel_browse (McPanel *p)
+{
+  mc_path_bar_browse (p->path_bar);
 }
 
 void

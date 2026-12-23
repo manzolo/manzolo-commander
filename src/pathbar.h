@@ -1,7 +1,7 @@
 /* pathbar.h - the strip with the path of a panel. Every folder of the path is
  * a button; a click beside them, or Ctrl+L, turns the strip into a field to
- * type in, with hints; the arrow at the end lists the folders seen lately and
- * the bookmarks. */
+ * type in, with hints; at the end a button opens the dialog to choose a
+ * folder, and an arrow lists the folders seen lately and the bookmarks. */
 #ifndef MANZOLO_COMMANDER_PATHBAR_H
 #define MANZOLO_COMMANDER_PATHBAR_H
 
@@ -34,6 +34,9 @@ void mc_path_bar_set_show_hidden (McPathBar *bar, gboolean show);
 
 /* The field to type in, with the path selected. */
 void mc_path_bar_edit (McPathBar *bar);
+
+/* The system's dialog to choose a folder, starting from the one shown. */
+void mc_path_bar_browse (McPathBar *bar);
 
 /* The list of the arrow. */
 void mc_path_bar_show_recent (McPathBar *bar);

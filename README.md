@@ -63,7 +63,8 @@ deleted, renamed or compressed, and what failed.
   cursor on the one you came from; when there is no room the first ones
   become "…". A click beside them, or Ctrl+L, turns the strip into a field to
   type in: it proposes the folders that match (Tab completes, as in a shell)
-  and the recent ones that contain the text. The arrow at the end, or
+  and the recent ones that contain the text. The folder button at the end
+  (*Go › Browse…*) opens the system's dialog; the arrow beside it, or
   Alt+Down, lists the last 15 folders seen and the bookmarks; a few letters
   filter it. The recent folders are kept in
   `~/.config/manzolo-commander/recent-folders`, readable by you only, never

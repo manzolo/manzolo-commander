@@ -2449,6 +2449,28 @@ check_path_strip (void)
       g_free (expected);
     }
   take_snapshot ("28-path-hints.png");
+  /* A hidden folder is proposed only while hidden files are shown. */
+  {
+    gchar   *hidden = path_of ("crumbs/.nascosta");
+    gchar   *all = path_of ("crumbs" G_DIR_SEPARATOR_S);
+    gint     with;
+    gboolean shown = settings_get ()->show_hidden;
+
+    g_mkdir (hidden, 0755);
+    mc_panel_set_show_hidden (panel (0), TRUE);
+    mc_panel_focus_path (panel (0));
+    gtk_entry_set_text (GTK_ENTRY (entry), all);
+    with = gtk_tree_model_iter_n_children (hints, NULL);
+    mc_panel_set_show_hidden (panel (0), FALSE);
+    mc_panel_focus_path (panel (0));
+    gtk_entry_set_text (GTK_ENTRY (entry), all);
+    CHECK (gtk_tree_model_iter_n_children (hints, NULL) == with - 1);
+    mc_panel_set_show_hidden (panel (0), shown);
+    mc_panel_focus_path (panel (0));
+    gtk_entry_set_text (GTK_ENTRY (entry), path);
+    g_free (hidden);
+    g_free (all);
+  }
   press_in (entry, GDK_KEY_Tab);
   g_free (path);
   path = path_of ("crumbs/Prim");
@@ -2508,6 +2530,35 @@ check_path_strip (void)
   wait_ms (400);
   CHECK (panel_is_in (0, "crumbs/Altro"));
   CHECK (gtk_widget_has_focus (list_of (0)));
+
+  /* Browse: the dialog starts from the folder shown, and where it says the
+   * panel goes; cancelled, it stays. */
+  for (i = 0; i < 2; i++)
+    {
+      GtkWidget *dialog;
+
+      g_action_group_activate_action (G_ACTION_GROUP (window ()), "browse",
+                                      NULL);
+      wait_ms (500);
+      dialog = open_dialog ();
+      CHECK (GTK_IS_FILE_CHOOSER (dialog));
+      if (!GTK_IS_FILE_CHOOSER (dialog))
+        break;
+      path = path_of ("crumbs/Altro");
+      uri = gtk_file_chooser_get_current_folder (GTK_FILE_CHOOSER (dialog));
+      CHECK (g_strcmp0 (uri, path) == 0);
+      g_free (uri);
+      g_free (path);
+      uri = uri_of ("crumbs/Primavera");
+      gtk_file_chooser_set_current_folder_uri (GTK_FILE_CHOOSER (dialog), uri);
+      g_free (uri);
+      wait_ms (500);
+      gtk_dialog_response (GTK_DIALOG (dialog), i == 0 ? GTK_RESPONSE_CANCEL
+                                                       : GTK_RESPONSE_ACCEPT);
+      wait_ms (400);
+      CHECK (panel_is_in (0, i == 0 ? "crumbs/Altro" : "crumbs/Primavera"));
+      CHECK (open_dialog () == NULL);
+    }
 
   g_action_group_activate_action (G_ACTION_GROUP (window ()),
                                   "clear-recent-folders", NULL);
