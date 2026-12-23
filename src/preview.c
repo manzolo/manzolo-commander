@@ -208,7 +208,7 @@ mc_preview_choose (const McEntry *entry)
 
   if (entry == NULL || entry->is_dir)
     return NULL;
-  type = mc_entry_get_content_type (entry);
+  type = mc_entry_get_mime_type (entry);
   for (i = 0; chosen == NULL && i < all->len; i++)
     {
       const McPreviewer *p = g_ptr_array_index (all, i);
@@ -337,7 +337,7 @@ mc_preview_show_now (McPreview *p, const McEntry *entry)
   previewer = mc_preview_choose (entry);
   if (previewer != NULL)
     {
-      gchar *type = mc_entry_get_content_type (entry);
+      gchar *type = mc_entry_get_mime_type (entry);
 
       shown = previewer->create (entry, type, width, height, &error,
                                  previewer->user_data);

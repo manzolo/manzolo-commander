@@ -73,8 +73,14 @@ cp "$root/data/it.manzolo.Commander.svg" "$stage/share/icons/hicolor/scalable/ap
 cp "$root"/data/icons/*.svg "$stage/share/manzolo-commander/icons/"
 mkdir -p "$stage/share/manzolo-commander/icons/toolbar"
 cp "$root"/data/toolbar/*.svg "$stage/share/manzolo-commander/icons/toolbar/"
-gtk-update-icon-cache -q -f "$stage/share/icons/Adwaita" || true
-gtk-update-icon-cache -q -f "$stage/share/icons/hicolor" || true
+# Only the folders that hold something: hicolor comes with some 690 empty
+# ones, and GTK looks into each of them at every start (measured on Windows
+# 11 with its antivirus: 8 s to the window with them, 3.7 s without). And no
+# icon-theme.cache: unpacking the zip gives the folders the date of that
+# moment, newer than the cache, which GTK then takes for outdated and does
+# not read; without the empty folders it makes no difference.
+rm -f "$stage"/share/icons/*/icon-theme.cache
+find "$stage/share/icons" -type d -empty -delete
 
 # What Poppler needs to read the PDFs with fonts of the Far East.
 [ -d "$prefix/share/poppler" ] && cp -r "$prefix/share/poppler" "$stage/share/"

@@ -1428,16 +1428,31 @@ on_rename (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_ptr_array_unref (items);
 }
 
+/* A file of this computer is handed over as a file, anything else as a
+ * location. For the programs of a desktop it is the same thing; Windows
+ * starts its packaged ones (Notepad, Photos) without the document when it
+ * is given as a location. */
 static gboolean
 real_open_with (GAppInfo *app, const gchar *uri, GError **error)
 {
-  GList             *uris = g_list_prepend (NULL, (gpointer) uri);
   GAppLaunchContext *context = mc_app_launch_context ();
+  GFile             *file = g_file_new_for_uri (uri);
+  GList             *one;
   gboolean           ok;
 
-  ok = g_app_info_launch_uris (app, uris, context, error);
+  if (g_file_is_native (file))
+    {
+      one = g_list_prepend (NULL, file);
+      ok = g_app_info_launch (app, one, context, error);
+    }
+  else
+    {
+      one = g_list_prepend (NULL, (gpointer) uri);
+      ok = g_app_info_launch_uris (app, one, context, error);
+    }
+  g_list_free (one);
+  g_object_unref (file);
   g_object_unref (context);
-  g_list_free (uris);
   return ok;
 }
 
@@ -2413,6 +2428,22 @@ why_not_edit (McWindow *w)
   return text;
 }
 
+/* Why the wastebasket cannot be shown, where it cannot: NULL where it can.
+ * On Windows there is nothing to install: the Recycle Bin is Windows' own
+ * to show, and this program only moves files there. */
+static const gchar *
+trash_why (void)
+{
+  if (mc_op_trash_browsable ())
+    return NULL;
+#ifdef G_OS_WIN32
+  return "The Recycle Bin is opened from Windows: F8 moves files there, but "
+         "this program cannot show what it holds";
+#else
+  return "The wastebasket cannot be opened here (GVfs is not installed)";
+#endif
+}
+
 /* Turns a window command on or off; off, `why` says why, in the tooltip
  * of its icon and in a notice if its key is pressed all the same. */
 static void
@@ -2497,15 +2528,8 @@ update_commands (McWindow *w)
                    ? "Restore puts back what is in the wastebasket: open it "
                      "first (Go › Wastebasket)"
                    : NULL);
-  set_command (w, "empty-trash", w->busy ? busy
-               : !mc_op_trash_browsable ()
-                   ? "The wastebasket cannot be opened here (GVfs is not "
-                     "installed)"
-                   : NULL);
-  set_command (w, "go-trash", !mc_op_trash_browsable ()
-                   ? "The wastebasket cannot be opened here (GVfs is not "
-                     "installed)"
-                   : NULL);
+  set_command (w, "empty-trash", w->busy ? busy : trash_why ());
+  set_command (w, "go-trash", trash_why ());
   set_command (w, "edit", edit_why);
   set_command (w, "go-back", mc_panel_can_go_back (panel)
                                  ? NULL : "Nothing to go back to");

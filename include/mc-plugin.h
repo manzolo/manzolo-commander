@@ -142,7 +142,11 @@ typedef struct {
  * own (images and text), and uses the first that applies. */
 typedef struct {
   const gchar *id;        /* unique: "plugin-name.previewer" */
-  /* TRUE if it can show this file. `content_type` is never NULL. */
+  /* TRUE if it can show this file. `content_type` is never NULL: a MIME
+   * type ("application/pdf") on every system, also on Windows where GIO
+   * names the kinds of file by their extension; there text of any dialect
+   * comes as "text/plain". What could not be told is the unknown type of
+   * the system (g_content_type_is_unknown()). */
   gboolean (*applies) (const McEntry *entry, const gchar *content_type,
                        gpointer user_data);
   /* The widget that shows the file, or NULL with `error` set. Called in the

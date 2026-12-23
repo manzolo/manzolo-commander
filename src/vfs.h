@@ -56,6 +56,17 @@ gchar *mc_entry_format_mode (const McEntry *entry);
  * its name; "inode/directory" for a folder. To be freed with g_free(). */
 gchar *mc_entry_get_content_type (const McEntry *entry);
 
+/* The same as a MIME type on every system, which is what previewers are
+ * asked with. It differs on Windows, where GIO calls a kind of file by its
+ * extension (".pdf"): there text of any dialect is "text/plain" and what
+ * the system does not tell apart is the unknown type ("*"). To be freed. */
+gchar *mc_entry_get_mime_type (const McEntry *entry);
+
+/* The MIME type of the kinds of file the program has a previewer for
+ * (archives, PDF, pictures, plain text), told from the end of the name
+ * alone and whatever the case; NULL for every other name. */
+const gchar *mc_mime_type_from_name (const gchar *name);
+
 /* The icon to show for an entry: its kind of file, or for folders the
  * place it is (home, Downloads...), with an arrow on links. */
 GIcon *mc_entry_get_icon (const McEntry *entry);

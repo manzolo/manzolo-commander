@@ -5,9 +5,11 @@
  *   MC_TEST_EXAMPLE_DIR   example.so
  *   MC_TEST_BROKEN_DIR    bad-version.so, failing-init.so, not-a-plugin.so
  */
+#include <glib/gstdio.h>
 #include <gmodule.h>
 
 #include "plugin.h"
+#include "preview.h"
 #include "vfs.h"
 
 static gchar *
@@ -337,6 +339,108 @@ test_ssh_menu (void)
     g_assert_true (mc_plugins_get_actions ()->pdata[i] != action);
 }
 
+/* The whole way, as when the cursor rests on a file: real files in a real
+ * folder, listed by the program, each given to the previewer chosen for
+ * it. The tests above ask a previewer with a type written by hand, and
+ * passed on Windows while nothing was ever previewed there: GIO calls a
+ * PDF ".pdf" on that system, and no previewer knew that name. */
+static void
+write_file (const gchar *dir, const gchar *name, const gchar *bytes,
+            gssize length)
+{
+  gchar *path = g_build_filename (dir, name, NULL);
+
+  g_assert_true (g_file_set_contents (path, bytes, length, NULL));
+  g_free (path);
+}
+
+static const gchar *
+chosen_for (const GPtrArray *listed, const gchar *name)
+{
+  const McPreviewer *chosen;
+  guint              i;
+
+  for (i = 0; i < listed->len; i++)
+    {
+      const McEntry *entry = g_ptr_array_index (listed, i);
+
+      if (g_str_equal (entry->name, name))
+        {
+          chosen = mc_preview_choose (entry);
+          return chosen != NULL ? chosen->id : "(none)";
+        }
+    }
+  return "(not listed)";
+}
+
+static void
+test_chosen_for_listed_files (void)
+{
+  GError    *error = NULL;
+  gchar     *dir = g_dir_make_tmp ("mc-chosen-XXXXXX", &error);
+  gchar     *uri, *inside;
+  GPtrArray *listed;
+
+  g_assert_no_error (error);
+  write_file (dir, "notes.txt", "plain words\n", -1);
+  write_file (dir, "photo.png", "\x89PNG\r\n\x1a\n", 8);
+  write_file (dir, "doc.pdf", "%PDF-1.4\n", -1);
+  write_file (dir, "pack.zip", "PK\x03\x04", 4);
+  write_file (dir, "pack.tar.gz", "\x1f\x8b\x08", 3);
+  /* An ending no system knows: only the first bytes can tell. */
+  write_file (dir, "readme.zzq9", "words in a file of no known kind\n", -1);
+  write_file (dir, "blob.zzq9", "\x00\x01\x02\x03\x00\x00\xff\xfe", 8);
+  inside = g_build_filename (dir, "folder.zip", NULL);
+  g_assert_cmpint (g_mkdir (inside, 0700), ==, 0);
+
+  uri = g_filename_to_uri (dir, NULL, &error);
+  g_assert_no_error (error);
+  listed = mc_vfs_for_uri (uri)->list (uri, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (listed);
+  g_assert_cmpuint (listed->len, ==, 8);
+
+  /* As the program does: the previewers of the plugins, then its own. */
+  mc_preview_register_builtin ();
+
+  g_assert_cmpstr (chosen_for (listed, "notes.txt"), ==, "builtin.text");
+  g_assert_cmpstr (chosen_for (listed, "photo.png"), ==, "builtin.image");
+  g_assert_cmpstr (chosen_for (listed, "readme.zzq9"), ==, "builtin.text");
+  g_assert_cmpstr (chosen_for (listed, "blob.zzq9"), ==, "(none)");
+  g_assert_cmpstr (chosen_for (listed, "folder.zip"), ==, "(none)");
+  if (has_pdf_preview ())
+    g_assert_cmpstr (chosen_for (listed, "doc.pdf"), ==, "pdf-preview.pdf");
+  if (has_plugin ("archive-preview"))
+    {
+      g_assert_cmpstr (chosen_for (listed, "pack.zip"), ==,
+                       "archive-preview.archives");
+      g_assert_cmpstr (chosen_for (listed, "pack.tar.gz"), ==,
+                       "archive-preview.archives");
+    }
+
+  g_ptr_array_unref (listed);
+  {
+    static const gchar *const names[] = {
+      "notes.txt", "photo.png", "doc.pdf", "pack.zip", "pack.tar.gz",
+      "readme.zzq9", "blob.zzq9",
+    };
+    gsize i;
+
+    for (i = 0; i < G_N_ELEMENTS (names); i++)
+      {
+        gchar *path = g_build_filename (dir, names[i], NULL);
+
+        g_assert_cmpint (g_remove (path), ==, 0);
+        g_free (path);
+      }
+  }
+  g_assert_cmpint (g_rmdir (inside), ==, 0);
+  g_assert_cmpint (g_rmdir (dir), ==, 0);
+  g_free (inside);
+  g_free (uri);
+  g_free (dir);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -359,6 +463,8 @@ main (int argc, char **argv)
 
   g_test_add_func ("/plugin/ssh-menu", test_ssh_menu);
   g_test_add_func ("/plugin/legacy-v3", test_legacy_plugin);
+  g_test_add_func ("/plugin/chosen-for-listed-files",
+                   test_chosen_for_listed_files);
 
   return g_test_run ();
 }

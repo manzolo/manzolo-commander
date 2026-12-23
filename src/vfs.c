@@ -4,6 +4,9 @@
 
 #include <string.h>
 #include <sys/stat.h>
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
 
 static GPtrArray *providers;    /* const McVfs*, the first asked last */
 
@@ -208,6 +211,233 @@ mc_entry_get_content_type (const McEntry *entry)
   return g_content_type_guess (entry->name, NULL, 0, NULL);
 }
 
+/* ---- the kind of a file as a MIME type ---------------------------------- */
+
+/* The kinds of file this program has something to show for, by the end of
+ * the name. Where the system keeps a database of types GIO knows them on
+ * its own; on Windows it calls a type by its extension (".pdf") and knows
+ * nothing more, so they are spelled here, with the icon of their family.
+ * A longer ending comes before the shorter one it ends with. */
+static const struct {
+  const gchar *ending;
+  const gchar *mime;
+  const gchar *icon;
+} named_types[] = {
+  { ".tar.gz", "application/x-compressed-tar", "package-x-generic" },
+  { ".tar.bz2", "application/x-bzip-compressed-tar", "package-x-generic" },
+  { ".tar.xz", "application/x-xz-compressed-tar", "package-x-generic" },
+  { ".tar.zst", "application/x-zstd-compressed-tar", "package-x-generic" },
+  { ".tar.lzma", "application/x-lzma-compressed-tar", "package-x-generic" },
+  { ".tgz", "application/x-compressed-tar", "package-x-generic" },
+  { ".tbz2", "application/x-bzip-compressed-tar", "package-x-generic" },
+  { ".txz", "application/x-xz-compressed-tar", "package-x-generic" },
+  { ".tzst", "application/x-zstd-compressed-tar", "package-x-generic" },
+  { ".tlz", "application/x-lzma-compressed-tar", "package-x-generic" },
+  { ".zip", "application/zip", "package-x-generic" },
+  { ".jar", "application/java-archive", "package-x-generic" },
+  { ".tar", "application/x-tar", "package-x-generic" },
+  { ".7z", "application/x-7z-compressed", "package-x-generic" },
+  { ".rar", "application/vnd.rar", "package-x-generic" },
+  { ".cpio", "application/x-cpio", "package-x-generic" },
+  { ".iso", "application/x-iso9660-image", "package-x-generic" },
+  { ".deb", "application/vnd.debian.binary-package", "package-x-generic" },
+  { ".xar", "application/x-xar", "package-x-generic" },
+  { ".cab", "application/vnd.ms-cab-compressed", "package-x-generic" },
+  { ".pdf", "application/pdf", "x-office-document" },
+  { ".png", "image/png", "image-x-generic" },
+  { ".jpg", "image/jpeg", "image-x-generic" },
+  { ".jpeg", "image/jpeg", "image-x-generic" },
+  { ".gif", "image/gif", "image-x-generic" },
+  { ".bmp", "image/bmp", "image-x-generic" },
+  { ".svg", "image/svg+xml", "image-x-generic" },
+  { ".ico", "image/vnd.microsoft.icon", "image-x-generic" },
+  { ".tif", "image/tiff", "image-x-generic" },
+  { ".tiff", "image/tiff", "image-x-generic" },
+  { ".webp", "image/webp", "image-x-generic" },
+  { ".txt", "text/plain", "text-x-generic" },
+};
+
+static gssize
+named_type_index (const gchar *name)
+{
+  gchar *lower;
+  gssize found = -1;
+  gsize  i;
+
+  if (name == NULL)
+    return -1;
+  lower = g_ascii_strdown (name, -1);
+  for (i = 0; found < 0 && i < G_N_ELEMENTS (named_types); i++)
+    if (g_str_has_suffix (lower, named_types[i].ending))
+      found = (gssize) i;
+  g_free (lower);
+  return found;
+}
+
+const gchar *
+mc_mime_type_from_name (const gchar *name)
+{
+  gssize i = named_type_index (name);
+
+  return i >= 0 ? named_types[i].mime : NULL;
+}
+
+#ifdef G_OS_WIN32
+/* What Windows keeps about an extension, as far as a previewer or an icon
+ * can use it. */
+typedef struct {
+  gchar       *mime;
+  const gchar *icon;
+} WindowsType;
+
+static gboolean
+registered_as_text (const gchar *mime)
+{
+  static const gchar *const texts[] = {
+    "application/json", "application/xml", "application/javascript",
+    "application/x-javascript", "application/x-sh", "application/x-yaml",
+    "application/sql", "application/xhtml+xml",
+  };
+  gsize i;
+
+  if (g_str_has_prefix (mime, "text/"))
+    return TRUE;
+  for (i = 0; i < G_N_ELEMENTS (texts); i++)
+    if (g_ascii_strcasecmp (mime, texts[i]) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+/* A value Windows keeps for an extension in its registry ("Content Type",
+ * "PerceivedType"), or NULL. */
+static gchar *
+registry_says (const gchar *extension, const wchar_t *what)
+{
+  wchar_t *key;
+  wchar_t  value[256];
+  DWORD    size = sizeof value;
+  gchar   *said = NULL;
+
+  if (extension[0] != '.')
+    return NULL;
+  key = (wchar_t *) g_utf8_to_utf16 (extension, -1, NULL, NULL, NULL);
+  if (key != NULL &&
+      RegGetValueW (HKEY_CLASSES_ROOT, key, what, RRF_RT_REG_SZ, NULL, value,
+                    &size) == ERROR_SUCCESS)
+    said = g_utf16_to_utf8 ((const gunichar2 *) value, -1, NULL, NULL, NULL);
+  g_free (key);
+  return said;
+}
+
+/* Text of any dialect is "text/plain": without a database of types nothing
+ * says that "text/x-csrc" is text. What is neither text nor picture nor
+ * sound is left unknown ("*"), and the text previewer then looks at the
+ * first bytes: here it is the only way to know that a .csv registered by a
+ * spreadsheet, or a .bat, can be read. */
+static WindowsType *
+ask_windows (const gchar *type)
+{
+  static const struct {
+    const gchar *family;    /* a PerceivedType of the registry */
+    const gchar *prefix;    /* the MIME types of the family, if it has them */
+    const gchar *icon;
+  } families[] = {
+    { "text", "text/", "text-x-generic" },
+    { "image", "image/", "image-x-generic" },
+    { "audio", "audio/", "audio-x-generic" },
+    { "video", "video/", "video-x-generic" },
+    { "compressed", NULL, "package-x-generic" },
+    { "document", NULL, "x-office-document" },
+  };
+  WindowsType *known = g_new0 (WindowsType, 1);
+  gchar       *said = registry_says (type, L"Content Type");
+  gchar       *mime = said != NULL ? g_ascii_strdown (said, -1) : NULL;
+  gchar       *family = registry_says (type, L"PerceivedType");
+  gint         found = -1;
+  gsize        i;
+
+  /* The type registered says more than the family, when there is one. */
+  if (mime != NULL && registered_as_text (mime))
+    found = 0;
+  for (i = 1; found < 0 && mime != NULL && i < G_N_ELEMENTS (families); i++)
+    if (families[i].prefix != NULL &&
+        g_str_has_prefix (mime, families[i].prefix))
+      found = (gint) i;
+  for (i = 0; found < 0 && family != NULL && i < G_N_ELEMENTS (families); i++)
+    if (g_ascii_strcasecmp (family, families[i].family) == 0)
+      found = (gint) i;
+
+  if (found == 0)
+    known->mime = g_strdup ("text/plain");
+  else if (found > 0 && families[found].prefix != NULL)
+    known->mime = mime != NULL && g_str_has_prefix (mime, families[found].prefix)
+                      ? g_strdup (mime)
+                      : g_strconcat (families[found].prefix, "x-unknown", NULL);
+  else
+    known->mime = g_strdup ("*");
+  if (found >= 0)
+    known->icon = families[found].icon;
+  else
+    known->icon = g_content_type_can_be_executable (type)
+                      ? "application-x-executable"
+                      : "text-x-generic";
+  g_free (family);
+  g_free (mime);
+  g_free (said);
+  return known;
+}
+
+/* Asked once for each extension: a folder is full of the same few, and
+ * every row drawn asks again. The answers are kept until the program
+ * ends. */
+static const WindowsType *
+windows_type (const McEntry *entry)
+{
+  static GMutex      lock;
+  static GHashTable *asked;
+  gchar             *type = mc_entry_get_content_type (entry);
+  WindowsType       *known;
+
+  g_mutex_lock (&lock);
+  if (asked == NULL)
+    asked = g_hash_table_new (g_str_hash, g_str_equal);
+  known = g_hash_table_lookup (asked, type);
+  if (known == NULL)
+    {
+      known = ask_windows (type);
+      g_hash_table_insert (asked, g_strdup (type), known);
+    }
+  g_mutex_unlock (&lock);
+  g_free (type);
+  return known;
+}
+
+/* GIO answers with the icon Windows keeps inside a program file, which GTK
+ * cannot draw: here the icon of the family, from the theme in the folder. */
+static const gchar *
+windows_icon_name (const McEntry *entry)
+{
+  gssize i = named_type_index (entry->name);
+
+  return i >= 0 ? named_types[i].icon : windows_type (entry)->icon;
+}
+#endif
+
+gchar *
+mc_entry_get_mime_type (const McEntry *entry)
+{
+#ifdef G_OS_WIN32
+  const gchar *named;
+
+  if (entry->is_dir)
+    return g_strdup ("inode/directory");
+  named = mc_mime_type_from_name (entry->name);
+  return g_strdup (named != NULL ? named : windows_type (entry)->mime);
+#else
+  return mc_entry_get_content_type (entry);
+#endif
+}
+
 /* The icons of the folders that have a name of their own on the desktop:
  * home, Desktop, Downloads... */
 static const gchar *
@@ -262,10 +492,14 @@ mc_entry_get_icon (const McEntry *entry)
     }
   else
     {
+#ifdef G_OS_WIN32
+      icon = g_themed_icon_new (windows_icon_name (entry));
+#else
       gchar *type = mc_entry_get_content_type (entry);
 
       icon = g_content_type_get_icon (type);
       g_free (type);
+#endif
     }
 
   if (entry->is_symlink)
