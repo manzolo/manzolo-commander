@@ -612,6 +612,9 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "F_ull Screen", "win.fullscreen" },
   };
+  static const MenuItem tools_items[] = {
+    { "_Find Files…", "win.find" },
+  };
   static const MenuItem help_items[] = {
     { "Loaded _Plugins", "app.plugins" },
     { "_About", "app.about" },
@@ -621,6 +624,7 @@ setup_menubar (GtkApplication *app)
   append_submenu (bar, "_File", file_items, G_N_ELEMENTS (file_items));
   append_submenu (bar, "_Go", go_items, G_N_ELEMENTS (go_items));
   append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
+  append_submenu (bar, "_Tools", tools_items, G_N_ELEMENTS (tools_items));
   append_submenu (bar, "_Help", help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
@@ -644,6 +648,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.move", { "F6" } },
     { "win.make-directory", { "F7" } },
     { "win.delete", { "F8" } },
+    { "win.find", { "<Alt>F7", "<Primary><Shift>f" } },
     { "win.delete-for-good", { "<Shift>F8" } },
     { "app.quit", { "F10", "<Primary>q" } },
     { "app.show-hidden", { "<Primary>h" } },

@@ -49,6 +49,7 @@ core = static_library('commander-core',
   'src/dirsize.c',
   'src/drives.c',
   'src/filemanager1.c',
+  'src/namematch.c',
   'src/operations.c',
   'src/panel.c',
   'src/pathbar.c',
@@ -56,6 +57,8 @@ core = static_library('commander-core',
   'src/plugin.c',
   'src/preview.c',
   'src/properties.c',
+  'src/search.c',
+  'src/searchdialog.c',
   'src/settings.c',
   'src/untrash.c',
   'src/vfs.c',
@@ -122,7 +125,7 @@ unix_tests = ['vfs', 'dirsize']
 suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhints', 'activity',
              'dirsize', 'properties', 'preview',
-             'checksums', 'filemanager1', 'drives']
+             'checksums', 'filemanager1', 'drives', 'search']
   if on_windows and name in unix_tests
     continue
   endif
@@ -161,6 +164,22 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
   env: gui_env,
   depends: [gui_snapshot, example_plugin] + optional_plugins,
   timeout: 600,
+  is_parallel: false,
+  suite: 'window',
+)
+
+# The windows of the Tools menu, on a display of their own.
+gui_tools = executable('gui-tools', 'tests' / 'gui-tools.c',
+  dependencies: core_dep,
+  build_by_default: false,
+)
+gui_env.set('GUI_PROGRAM', gui_tools.full_path())
+gui_env.set('GUI_DISPLAY', ':97')
+test('gui-tools', find_program('tests' / 'gui-snapshot.sh'),
+  args: [meson.current_build_dir() / 'snapshots'],
+  env: gui_env,
+  depends: [gui_tools, example_plugin] + optional_plugins,
+  timeout: 300,
   is_parallel: false,
   suite: 'window',
 )

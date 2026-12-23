@@ -79,4 +79,4 @@ sleep 1
 GIO_USE_VOLUME_MONITOR=unix GIO_USE_VFS=local G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config LANGUAGE=it LANG=it_IT.UTF-8 \
   HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$build/plugins \
-  "$build/gui-snapshot" "$out"
+  "${GUI_PROGRAM:-$build/gui-snapshot}" "$out"

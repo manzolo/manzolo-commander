@@ -49,6 +49,9 @@ void mc_window_log_activity (GtkWidget *window, const gchar *message);
 /* The notice shown now at the bottom of the window, or NULL. */
 const gchar *mc_window_get_notice (GtkWidget *window);
 
+/* The window that finds files (a McSearchDialog*), made the first time. */
+gpointer mc_window_get_search (GtkWidget *window);
+
 /* How the window opens a file with its program and starts the editor. The
  * tests put recorders here, so that nothing is launched; NULL puts back
  * the real ones. */

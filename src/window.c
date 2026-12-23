@@ -19,6 +19,7 @@
 #define MC_TOOL_ICON_SIZE 24
 #define MC_PREVIEW_BOX_SHARE 0.4
 #include "properties.h"
+#include "searchdialog.h"
 #include "settings.h"
 #include "untrash.h"
 #include "vfs.h"
@@ -97,6 +98,8 @@ typedef struct {
   GtkWidget  *activity_revealer;
   GtkTextBuffer *activity_buffer;
   guint       activity_timer;
+
+  McSearchDialog *search;     /* made the first time it is asked for */
 
   GtkWidget  *toolbar;
   GQueue      trashed;        /* Trashed*, the last one first */
@@ -1494,6 +1497,37 @@ on_go_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
     mc_panel_set_location (active_panel (w), "trash:///");
 }
 
+/* Alt+F7: find files under the active panel's folder. */
+static void
+on_search_go (const gchar *uri, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  gtk_window_present (GTK_WINDOW (w->window));
+  mc_window_show_location (w->window, -1, uri, TRUE, FALSE);
+}
+
+gpointer
+mc_window_get_search (GtkWidget *window)
+{
+  McWindow *w = get_data (window);
+
+  if (w->search == NULL)
+    w->search = mc_search_dialog_new (GTK_WINDOW (w->window), on_search_go, w);
+  return w->search;
+}
+
+static void
+on_find (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow    *w = user_data;
+  const gchar *here = mc_panel_get_location (active_panel (w));
+
+  if (here != NULL)
+    mc_search_dialog_show (mc_window_get_search (w->window), here,
+                           settings_get ()->show_hidden);
+}
+
 /* F7 and Shift+F4: something new in the active panel's folder. */
 static void
 create_item (McWindow *w, gboolean folder)
@@ -2817,6 +2851,7 @@ static const GActionEntry window_actions[] = {
   { "delete-for-good", on_delete_for_good },
   { "restore", on_restore },
   { "undo-delete", on_undo_delete },
+  { "find", on_find },
   { "empty-trash", on_empty_trash },
   { "go-trash", on_go_trash },
   { "refresh", on_refresh },
@@ -3257,6 +3292,7 @@ mc_window_free (gpointer data)
   if (w->away_check != 0)
     g_source_remove (w->away_check);
   stop_watching_away (w);
+  mc_search_dialog_free (w->search);
   drop_context_menu (w);
   mc_recent_flush ();
   mc_panel_free (w->panels[0]);

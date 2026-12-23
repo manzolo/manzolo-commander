@@ -177,6 +177,13 @@ deleted, renamed or compressed, and what failed.
   then the size, and the total of the marked rows includes it. Links are
   counted as links, never followed; folders that cannot be read are left
   out and said so. Kept while the panel stays in that folder
+- Find Files (Alt+F7 or Ctrl+Shift+F, *Tools › Find Files…*): under the
+  folder of the active panel, by name (`report`, or `*.pdf;*.odt`), by what
+  is written in the file, or both. It works in the background and can be
+  stopped; Enter on a result takes the panel there, with the cursor on the
+  file, and opening the window again shows the results as they were. Links
+  to folders are not followed. The text is looked for in every file as it is
+  (UTF-8 and Latin-1): not inside a PDF, an ODT or an archive
 - Properties (Alt+Enter, *File › Properties*, the right button): name,
   kind, location, exact size, when it was modified, last read, created
   (where the file system records it) and when its details changed,
@@ -255,6 +262,7 @@ deleted, renamed or compressed, and what failed.
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
 | Ctrl+Z | Put back what was last moved to the wastebasket |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
+| Alt+F7 or Ctrl+Shift+F | Find files |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
 | F9 | Preview |
@@ -541,6 +549,8 @@ src/properties.c      the Properties window
 src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move, delete and the wastebasket, on any pair of providers
+src/search.c, src/searchdialog.c   finding files, and its window
+src/namematch.c       names chosen by what one types
 src/untrash.c         Ctrl+Z: reads the wastebasket on the disk, Windows' too
 src/drives.c          the disks of the bar, from GIO's volumes and mounts
 src/filemanager1.c    org.freedesktop.FileManager1 on the session bus
