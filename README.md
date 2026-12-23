@@ -59,6 +59,15 @@ deleted, renamed or compressed, and what failed.
   the full colour is only on the side where the keyboard is. *View › Theme
   Colours* takes the accent of the desktop's theme instead. All of it is GTK
   3 CSS, in light and dark, with desktop or Manzolo icons
+- The path is made of buttons: a click on a folder goes there, with the
+  cursor on the one you came from; when there is no room the first ones
+  become "…". A click beside them, or Ctrl+L, turns the strip into a field to
+  type in: it proposes the folders that match (Tab completes, as in a shell)
+  and the recent ones that contain the text. The arrow at the end, or
+  Alt+Down, lists the last 15 folders seen and the bookmarks; a few letters
+  filter it. The recent folders are kept in
+  `~/.config/manzolo-commander/recent-folders`, readable by you only, never
+  with a password in them; *Go › Clear Recent Folders* deletes them
 - *View › Activity Log* enables a small button below the panels. Click it
   to slide the history open or closed; each new result also appears beside
   the button for five seconds. The setting is `view/activity-log` in
@@ -244,7 +253,8 @@ deleted, renamed or compressed, and what failed.
 | F11 | Full screen, and back |
 | Ctrl+D | Bookmark this folder |
 | Ctrl+R | Refresh |
-| Ctrl+L | Type a path |
+| Ctrl+L | Type a path (Tab completes, Esc leaves) |
+| Alt+Down | Recent folders and bookmarks |
 | Ctrl+U / Alt+I | Swap the panels / same folder in the other panel |
 | Alt+Up / Alt+Home | The folder above / the home folder |
 | letters | Jump to the name that starts with them |

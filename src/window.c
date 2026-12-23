@@ -12,6 +12,7 @@
 #include "dirsize.h"
 #include "operations.h"
 #include "panel.h"
+#include "pathhints.h"
 #include "plugin.h"
 #include "preview.h"
 
@@ -1751,6 +1752,20 @@ on_focus_path (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   mc_panel_focus_path (active_panel (user_data));
 }
 
+static void
+on_recent_folders (GSimpleAction *action, GVariant *parameter,
+                   gpointer user_data)
+{
+  mc_panel_show_recent (active_panel (user_data));
+}
+
+static void
+on_clear_recent_folders (GSimpleAction *action, GVariant *parameter,
+                         gpointer user_data)
+{
+  mc_recent_clear ();
+}
+
 /* Ctrl+U: the two panels trade folders. */
 static void
 on_swap (GSimpleAction *action, GVariant *parameter, gpointer user_data)
@@ -2403,6 +2418,8 @@ static const GActionEntry window_actions[] = {
   { "go-back", on_go_back },
   { "go-forward", on_go_forward },
   { "focus-path", on_focus_path },
+  { "recent-folders", on_recent_folders },
+  { "clear-recent-folders", on_clear_recent_folders },
   { "swap", on_swap },
   { "same-folder", on_same_folder },
   { "select-all", on_select_all },
@@ -2810,6 +2827,7 @@ mc_window_free (gpointer data)
     g_source_remove (w->away_check);
   stop_watching_away (w);
   drop_context_menu (w);
+  mc_recent_flush ();
   mc_panel_free (w->panels[0]);
   mc_panel_free (w->panels[1]);
   mc_preview_free (w->previews[0]);
@@ -3768,12 +3786,21 @@ open_initial (McWindow *w, McPanel *panel, const gchar *uri)
     }
 }
 
+static const GPtrArray *
+on_panel_bookmarks (McPanel *panel, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  return w->bookmarks;
+}
+
 GtkWidget *
 mc_window_new (GtkApplication *app)
 {
   static const McPanelCallbacks callbacks_template = {
     on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
-    on_cursor_moved, on_marks_changed, on_dropped, on_panel_note, NULL
+    on_cursor_moved, on_marks_changed, on_dropped, on_panel_note,
+    on_panel_bookmarks, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();

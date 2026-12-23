@@ -7,6 +7,8 @@
  */
 #include "dirsize.h"
 #include "panel.h"
+#include "pathbar.h"
+#include "pathhints.h"
 
 #include <gdk/gdkkeysyms.h>
 #ifdef G_OS_UNIX
@@ -33,7 +35,7 @@ enum {
 struct _McPanel {
   McPanelCallbacks   callbacks;
   GtkWidget         *box;
-  GtkWidget         *path_entry;
+  McPathBar         *path_bar;
   GtkWidget         *view;
   GtkWidget         *status;
   GtkListStore      *store;
@@ -664,9 +666,6 @@ static void
 show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
               const gchar *select_uri, const gchar *select_name)
 {
-  const McVfs *vfs = mc_vfs_for_uri (uri);
-  gchar       *shown;
-
   /* Wherever the panel goes, a folder still being opened in the
    * background no longer matters. */
   p->opening++;
@@ -701,9 +700,8 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
     }
   g_clear_pointer (&p->error, g_free);
 
-  shown = vfs->display_name (p->uri);
-  gtk_entry_set_text (GTK_ENTRY (p->path_entry), shown);
-  g_free (shown);
+  mc_recent_add (p->uri);
+  mc_path_bar_set_location (p->path_bar, p->uri);
 
   fill (p, select_uri, select_name);
   update_disk (p);
@@ -719,18 +717,6 @@ load (McPanel *p, const gchar *uri, const gchar *select_uri,
     return FALSE;
   show_listing (p, uri, entries, select_uri, select_name);
   return TRUE;
-}
-
-static void
-reset_path_entry (McPanel *p)
-{
-  gchar *shown;
-
-  if (p->uri == NULL)
-    return;
-  shown = mc_vfs_for_uri (p->uri)->display_name (p->uri);
-  gtk_entry_set_text (GTK_ENTRY (p->path_entry), shown);
-  g_free (shown);
 }
 
 /* ---- places that may not answer -------------------------------------------- */
@@ -862,7 +848,6 @@ wait_failed (Wait *w, const GError *error)
       : g_strdup (error != NULL ? error->message : "cannot reach the location");
 
   set_error (w->panel, why);
-  reset_path_entry (w->panel);
   if (w->noted)
     note_not_opened (w->panel, w->uri, why);
   g_free (why);
@@ -990,11 +975,12 @@ mc_panel_open_in_background (McPanel *p, const gchar *uri)
   open_later (wait_new (p, uri, NULL, TRUE));
 }
 
-void
-mc_panel_set_location (McPanel *p, const gchar *uri)
+/* Shows a folder, the cursor on `select_uri` if it is in there. */
+static void
+go_to (McPanel *p, const gchar *uri, const gchar *select_uri)
 {
   GError *error = NULL;
-  gchar  *previous = g_strdup (p->uri);
+  gchar  *previous = g_strdup (select_uri);
   gchar  *target = g_strdup (uri);    /* `uri` may be an entry's, freed
                                        * while loading */
 
@@ -1011,7 +997,6 @@ mc_panel_set_location (McPanel *p, const gchar *uri)
       else
         {
           set_error (p, error->message);
-          reset_path_entry (p);
         }
       g_error_free (error);
     }
@@ -1592,6 +1577,12 @@ mc_panel_get_folder_size (McPanel *p, const gchar *name, McDirSize *size)
 }
 
 void
+mc_panel_set_location (McPanel *p, const gchar *uri)
+{
+  go_to (p, uri, p->uri);
+}
+
+void
 mc_panel_go_up (McPanel *p)
 {
   gchar *parent;
@@ -1764,7 +1755,13 @@ mc_panel_grab_focus (McPanel *p)
 void
 mc_panel_focus_path (McPanel *p)
 {
-  gtk_widget_grab_focus (p->path_entry);
+  mc_path_bar_edit (p->path_bar);
+}
+
+void
+mc_panel_show_recent (McPanel *p)
+{
+  mc_path_bar_show_recent (p->path_bar);
 }
 
 void
@@ -2046,32 +2043,36 @@ mc_panel_get_cursor_entry (McPanel *p)
   return cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
 }
 
-static void
-on_path_activate (GtkEntry *entry, gpointer user_data)
-{
-  McPanel *p = user_data;
-  gchar   *uri = mc_vfs_uri_from_input (gtk_entry_get_text (entry));
+/* ---- the strip with the path --------------------------------------------- */
 
-  if (uri != NULL)
-    {
-      mc_panel_set_location (p, uri);
-      g_free (uri);
-    }
-  else
-    reset_path_entry (p);
-  mc_panel_grab_focus (p);
+static void
+on_path_go (const gchar *uri, const gchar *select_uri, gpointer user_data)
+{
+  go_to (user_data, uri, select_uri);
 }
 
-static gboolean
-on_path_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+static void
+on_path_focused (gpointer user_data)
 {
   McPanel *p = user_data;
 
-  if (event->keyval != GDK_KEY_Escape)
-    return FALSE;
-  reset_path_entry (p);
-  mc_panel_grab_focus (p);
-  return TRUE;
+  if (p->callbacks.focused != NULL)
+    p->callbacks.focused (p, p->callbacks.user_data);
+}
+
+static void
+on_path_leave (gpointer user_data)
+{
+  mc_panel_grab_focus (user_data);
+}
+
+static const GPtrArray *
+on_path_bookmarks (gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  return p->callbacks.bookmarks != NULL
+             ? p->callbacks.bookmarks (p, p->callbacks.user_data) : NULL;
 }
 
 static void
@@ -2352,11 +2353,13 @@ mc_panel_new (const McPanelCallbacks *callbacks)
                                  G_TYPE_BOOLEAN, G_TYPE_INT, G_TYPE_STRING,
                                  G_TYPE_STRING, G_TYPE_POINTER);
 
-  p->path_entry = gtk_entry_new ();
-  gtk_style_context_add_class (gtk_widget_get_style_context (p->path_entry),
-                               "mc-path");
-  gtk_entry_set_icon_from_icon_name (GTK_ENTRY (p->path_entry),
-                                     GTK_ENTRY_ICON_PRIMARY, "folder-symbolic");
+  {
+    McPathBarCallbacks path_callbacks = {
+      on_path_go, on_path_focused, on_path_leave, on_path_bookmarks, p
+    };
+
+    p->path_bar = mc_path_bar_new (&path_callbacks);
+  }
 
   p->view = gtk_tree_view_new_with_model (GTK_TREE_MODEL (p->store));
   gtk_tree_selection_set_mode (
@@ -2452,14 +2455,13 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_style_context_add_class (gtk_widget_get_style_context (p->box),
                                "mc-panel");
   gtk_box_pack_start (GTK_BOX (p->box), p->disk_box, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (p->box), p->path_entry, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (p->box), mc_path_bar_get_widget (p->path_bar), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->status, FALSE, FALSE, 0);
   /* References of our own: a container lets go of its children when it is
    * destroyed, which may be before mc_panel_free(). */
   g_object_ref_sink (p->box);
   g_object_ref (p->view);
-  g_object_ref (p->path_entry);
 
   /* Drag and drop: locations (text/uri-list), as file managers and
    * browsers give and take them: a copy, or a move with Shift. */
@@ -2491,12 +2493,6 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   g_signal_connect (p->view, "focus-in-event", G_CALLBACK (on_focus_in), p);
   g_signal_connect (p->view, "cursor-changed",
                     G_CALLBACK (on_cursor_changed), p);
-  g_signal_connect (p->path_entry, "focus-in-event",
-                    G_CALLBACK (on_focus_in), p);
-  g_signal_connect (p->path_entry, "activate",
-                    G_CALLBACK (on_path_activate), p);
-  g_signal_connect (p->path_entry, "key-press-event",
-                    G_CALLBACK (on_path_key_press), p);
 
   return p;
 }
@@ -2527,7 +2523,7 @@ mc_panel_free (McPanel *p)
   g_ptr_array_unref (p->back);
   g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);
-  g_signal_handlers_disconnect_by_data (p->path_entry, p);
+  mc_path_bar_free (p->path_bar);
   for (i = 0; i < G_N_ELEMENTS (p->sort_columns); i++)
     {
       g_signal_handlers_disconnect_by_data (p->sort_columns[i], p);
@@ -2537,7 +2533,6 @@ mc_panel_free (McPanel *p)
   gtk_list_store_clear (p->store);
   g_object_unref (p->store);
   g_object_unref (p->view);
-  g_object_unref (p->path_entry);
   g_object_unref (p->box);
   g_object_unref (p->cancellable);
   g_ptr_array_unref (p->entries);

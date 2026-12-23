@@ -34,6 +34,8 @@ typedef struct {
   /* Something worth keeping in the activity log: a folder opened in the
    * background (mc_panel_open_in_background) that could not be. */
   void (*note) (McPanel *panel, const gchar *message, gpointer user_data);
+  /* The bookmarks to list with the recent folders: McBookmark*. */
+  const GPtrArray *(*bookmarks) (McPanel *panel, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 
@@ -138,7 +140,9 @@ void    mc_panel_drop_uris     (McPanel *panel, const gchar *const *uris,
                                 const gchar *on_name, gboolean move);
 
 void mc_panel_grab_focus (McPanel *panel);
-void mc_panel_focus_path (McPanel *panel);
+/* The path as a field to type in; the list of recent folders. */
+void mc_panel_focus_path  (McPanel *panel);
+void mc_panel_show_recent (McPanel *panel);
 
 /* The active panel is drawn stronger. */
 void mc_panel_set_active (McPanel *panel, gboolean active);

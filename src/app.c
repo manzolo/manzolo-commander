@@ -53,21 +53,39 @@ static const gchar STYLE[] =
     ".mc-disk levelbar block.filled { background-color: @theme_selected_bg_color; }"
     ".mc-disk.mc-full levelbar block.filled { background-color: @error_color; }"
     ".mc-disk levelbar block.empty { background-color: transparent; }"
-    /* the path: a strip, full of the accent where the keyboard is */
-    ".mc-path { margin: 0; padding: 2px 8px; min-height: 22px; "
-    "  border-radius: 0; background-image: none; "
+    /* the path: a strip, full of the accent where the keyboard is; its
+     * folders are buttons, or it is a field to type in */
+    ".mc-path { padding: 0 0 0 8px; min-height: 26px; font-weight: 600; "
     "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.40); "
-    "  border: none; box-shadow: none; font-weight: 600; "
     "  color: @theme_fg_color; }"
-    ".mc-path image { color: alpha(@theme_fg_color, 0.50); margin-right: 4px; }"
     ".mc-panel.mc-active .mc-path { color: @theme_selected_fg_color; "
-    "  caret-color: @theme_selected_fg_color; "
     "  background-color: @theme_selected_bg_color; }"
-    ".mc-panel.mc-active .mc-path image { color: @theme_selected_fg_color; }"
-    ".mc-panel .mc-path:focus { color: @theme_fg_color; "
-    "  caret-color: @theme_fg_color; background-color: @theme_base_color; "
+    ".mc-panel .mc-path.mc-typing { color: @theme_fg_color; "
+    "  background-color: @theme_base_color; "
     "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
-    ".mc-panel .mc-path:focus image { color: @theme_selected_bg_color; }"
+    ".mc-path > image { margin-right: 4px; opacity: 0.7; }"
+    ".mc-panel .mc-path scrolledwindow, .mc-panel .mc-path viewport { "
+    "  background-color: transparent; border: none; }"
+    ".mc-path entry { margin: 0; padding: 0 4px; min-height: 24px; "
+    "  border: none; border-radius: 0; background-image: none; box-shadow: none; "
+    "  background-color: transparent; color: @theme_fg_color; "
+    "  caret-color: @theme_fg_color; }"
+    ".mc-path button { margin: 0; padding: 0 4px; min-height: 22px; "
+    "  min-width: 8px; border: none; border-radius: 4px; box-shadow: none; "
+    "  text-shadow: none; -gtk-icon-shadow: none; background-image: none; "
+    "  background-color: transparent; color: inherit; font-weight: 600; }"
+    ".mc-path button:hover { background-color: alpha(currentColor, 0.20); }"
+    ".mc-path button:active { background-color: alpha(currentColor, 0.32); }"
+    ".mc-path > button { border-radius: 0; padding: 0 6px; }"
+    ".mc-path-separator { opacity: 0.55; }"
+    ".mc-places list, .mc-places scrolledwindow { background-color: transparent; }"
+    ".mc-places row { padding: 4px 8px; border-radius: 4px; }"
+    ".mc-places row:selected .dim-label { opacity: 0.85; }"
+    ".mc-places row:selected { color: @theme_selected_fg_color; "
+    "  background-image: none; "
+    "  background-color: @theme_selected_bg_color; }"
+    ".mc-place-title { padding: 8px 8px 3px; font-size: 0.85em; "
+    "  font-weight: 600; color: alpha(@theme_fg_color, 0.70); }"
     /* column titles: a thin ruled band */
     ".mc-panel treeview header button { background-image: none; "
     "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.11); "
@@ -556,6 +574,8 @@ setup_menubar (GtkApplication *app)
     { "_Up", "win.go-up" },
     { "_Home Folder", "win.go-home" },
     { "_Location…", "win.focus-path" },
+    { "_Recent Folders…", "win.recent-folders" },
+    { "_Clear Recent Folders", "win.clear-recent-folders" },
     { "_Wastebasket", "win.go-trash" },
     { NULL },
     { "_Swap Panels", "win.swap" },
@@ -623,6 +643,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.add-bookmark", { "<Primary>d" } },
     { "win.refresh", { "<Primary>r" } },
     { "win.focus-path", { "<Primary>l" } },
+    { "win.recent-folders", { "<Alt>Down" } },
     { "win.swap", { "<Primary>u" } },
     { "win.same-folder", { "<Alt>i" } },
     { "win.go-up", { "<Alt>Up" } },

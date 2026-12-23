@@ -13,6 +13,7 @@
 
 #include "app.h"
 #include "panel.h"
+#include "pathhints.h"
 #include "plugin.h"
 #include "preview.h"
 #include "settings.h"
@@ -2320,6 +2321,199 @@ test_folder_tools (void)
   g_free (uri);
 }
 
+/* ---- the strip with the path --------------------------------------------- */
+
+static GtkWidget *
+strip_of (gint side, GType type)
+{
+  return find_widget (mc_panel_get_widget (panel (side)), is_type,
+                      GSIZE_TO_POINTER (type));
+}
+
+/* The button of the path of `side` with this text, NULL if not in sight. */
+static GtkWidget *
+crumb_of (gint side, const gchar *text)
+{
+  GtkWidget *label = find_widget (mc_panel_get_widget (panel (side)),
+                                  is_label_containing, (gpointer) text);
+  GtkWidget *button = label != NULL
+                          ? gtk_widget_get_ancestor (label, GTK_TYPE_BUTTON)
+                          : NULL;
+
+  return button != NULL && gtk_widget_get_mapped (button) ? button : NULL;
+}
+
+static void
+press_in (GtkWidget *widget, guint keyval)
+{
+  GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
+  gboolean  handled = FALSE;
+
+  event->key.window = g_object_ref (gtk_widget_get_window (widget));
+  event->key.send_event = TRUE;
+  event->key.keyval = keyval;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (
+      gdk_display_get_default_seat (gdk_display_get_default ())));
+  g_signal_emit_by_name (widget, "key-press-event", event, &handled);
+  gdk_event_free (event);
+}
+
+static gboolean
+panel_is_in (gint side, const gchar *relative)
+{
+  gchar   *uri = uri_of (relative);
+  gboolean in = g_strcmp0 (mc_panel_get_location (panel (side)), uri) == 0;
+
+  g_free (uri);
+  return in;
+}
+
+static void
+check_path_strip (void)
+{
+  static const gchar *const folders[] = {
+    "crumbs", "crumbs/Primavera", "crumbs/Primavera/dentro", "crumbs/Primo",
+    "crumbs/Altro", "crumbs/Primavera/dentro/una cartella dal nome lungo",
+    "crumbs/Primavera/dentro/una cartella dal nome lungo/"
+    "e una seconda ancora piu lunga della prima"
+  };
+  GtkWidget       *entry, *popover, *search;
+  GtkTreeModel    *hints;
+  gchar           *uri, *path;
+  const GPtrArray *recent;
+  gsize            i;
+
+  for (i = 0; i < G_N_ELEMENTS (folders); i++)
+    {
+      path = path_of (folders[i]);
+      g_mkdir (path, 0755);
+      g_free (path);
+    }
+  uri = uri_of ("crumbs/Altro");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  uri = uri_of ("crumbs/Primavera/dentro");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  mc_panel_grab_focus (panel (0));
+  wait_ms (300);
+
+  /* A folder of the path is a button, and the cursor lands on the way
+   * back down. */
+  CHECK (crumb_of (0, "Primavera") != NULL);
+  take_snapshot ("26-path-buttons.png");
+  if (crumb_of (0, "crumbs") != NULL)
+    gtk_button_clicked (GTK_BUTTON (crumb_of (0, "crumbs")));
+  wait_ms (200);
+  CHECK (panel_is_in (0, "crumbs"));
+  CHECK (cursor_is_on (panel (0), "Primavera"));
+  CHECK (crumb_of (0, "dentro") == NULL);
+
+  /* No room: the first folders give way to "…", the last one stays. */
+  uri = uri_of (folders[6]);
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  wait_ms (300);
+  CHECK (crumb_of (0, "…") != NULL);
+  CHECK (crumb_of (0, "e una seconda") != NULL);
+  CHECK (crumb_of (0, "crumbs") == NULL);
+  take_snapshot ("27-path-long.png");
+
+  /* Typing: hints of the folder and of the recent ones, Tab, Escape. */
+  uri = uri_of ("crumbs");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "focus-path",
+                                  NULL);
+  entry = strip_of (0, GTK_TYPE_ENTRY);
+  CHECK (entry != NULL && gtk_widget_get_mapped (entry)
+         && gtk_widget_has_focus (entry));
+  hints = gtk_entry_completion_get_model (
+      gtk_entry_get_completion (GTK_ENTRY (entry)));
+  path = path_of ("crumbs/pri");
+  gtk_entry_set_text (GTK_ENTRY (entry), path);
+  wait_ms (600);
+  /* The two folders that start so, then the recent ones. */
+  CHECK (gtk_tree_model_iter_n_children (hints, NULL) >= 2);
+  for (i = 0; i < 2; i++)
+    {
+      GtkTreeIter iter;
+      gchar      *found = NULL;
+      gchar      *expected = uri_of (i == 0 ? "crumbs/Primavera"
+                                            : "crumbs/Primo");
+
+      if (gtk_tree_model_iter_nth_child (hints, &iter, NULL, (gint) i))
+        gtk_tree_model_get (hints, &iter, 1, &found, -1);
+      CHECK (g_strcmp0 (found, expected) == 0);
+      g_free (found);
+      g_free (expected);
+    }
+  take_snapshot ("28-path-hints.png");
+  press_in (entry, GDK_KEY_Tab);
+  g_free (path);
+  path = path_of ("crumbs/Prim");
+  CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), path) == 0);
+  g_free (path);
+  path = path_of ("crumbs/primo");
+  gtk_entry_set_text (GTK_ENTRY (entry), path);
+  g_free (path);
+  press_in (entry, GDK_KEY_Tab);
+  path = path_of ("crumbs/Primo" G_DIR_SEPARATOR_S);
+  CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), path) == 0);
+  g_free (path);
+  gtk_entry_set_text (GTK_ENTRY (entry), "primavera/dentro");
+  CHECK (gtk_tree_model_iter_n_children (hints, NULL) >= 1);
+  gtk_entry_set_text (GTK_ENTRY (entry), "no such folder");
+  CHECK (gtk_tree_model_iter_n_children (hints, NULL) == 0);
+  press_in (entry, GDK_KEY_Escape);
+  wait_ms (200);
+  CHECK (panel_is_in (0, "crumbs"));
+  CHECK (gtk_widget_has_focus (list_of (0)));
+  CHECK (crumb_of (0, "crumbs") != NULL);
+
+  /* The list of the arrow: the latest first, not the folder shown, not one
+   * that is gone; letters choose. */
+  path = path_of ("crumbs/Primo");
+  uri = uri_of ("crumbs/Primo");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  uri = uri_of ("crumbs");
+  mc_panel_set_location (panel (0), uri);
+  g_free (uri);
+  recent = mc_recent_list ();
+  uri = uri_of ("crumbs/Primo");
+  CHECK (g_strcmp0 (g_ptr_array_index (recent, 1), uri) == 0);
+  g_free (uri);
+  g_rmdir (path);
+  g_free (path);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                  "recent-folders", NULL);
+  wait_ms (400);
+  /* A popover is not among the children of its window: the keyboard is in
+   * its search field. */
+  search = gtk_window_get_focus (GTK_WINDOW (window ()));
+  if (!GTK_IS_SEARCH_ENTRY (search))
+    search = NULL;
+  CHECK (search != NULL);
+  if (search == NULL)
+    return;
+  popover = gtk_widget_get_ancestor (search, GTK_TYPE_POPOVER);
+  CHECK (find_widget (popover, is_label_containing, "crumbs/Altro") != NULL);
+  CHECK (find_widget (popover, is_label_containing, "crumbs/Primo") == NULL);
+  CHECK (find_widget (popover, is_label_containing, "Home") != NULL);
+  take_snapshot ("29-recent-folders.png");
+  gtk_entry_set_text (GTK_ENTRY (search), "altro");
+  wait_ms (200);
+  press_in (search, GDK_KEY_Return);
+  wait_ms (400);
+  CHECK (panel_is_in (0, "crumbs/Altro"));
+  CHECK (gtk_widget_has_focus (list_of (0)));
+
+  g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                  "clear-recent-folders", NULL);
+  CHECK (mc_recent_list ()->len == 0);
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -3134,6 +3328,7 @@ next_step (gpointer user_data)
       test_auto_refresh ();
       test_drag_and_drop ();
       test_copy_progress ();
+      check_path_strip ();
       break;
 
     case 27:    /* Quit while compressing: the work stops, nothing is left

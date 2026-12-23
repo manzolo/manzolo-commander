@@ -51,6 +51,8 @@ core = static_library('commander-core',
   'src/filemanager1.c',
   'src/operations.c',
   'src/panel.c',
+  'src/pathbar.c',
+  'src/pathhints.c',
   'src/plugin.c',
   'src/preview.c',
   'src/properties.c',
@@ -117,7 +119,7 @@ test_env.set('MC_TEST_BROKEN_DIR', meson.current_build_dir() / 'tests' / 'plugin
 # and the latter are not even built.
 unix_tests = ['vfs', 'dirsize']
 suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
-foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'activity',
+foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhints', 'activity',
              'dirsize', 'properties', 'preview',
              'checksums', 'filemanager1', 'drives']
   if on_windows and name in unix_tests
