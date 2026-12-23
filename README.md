@@ -547,7 +547,15 @@ plugins.
   Bin (F8 moves there; restoring is done from Windows), no SSH Places, no
   thumbnails of the system, no player for songs and videos, no Compress;
   the Permissions column says little, as Windows has other rules. The zip
-  is not signed, so SmartScreen may ask once before the first start.
+  is not signed, so SmartScreen may ask once before the first start; that
+  first start is slow while Windows checks the new files (33 s on the
+  Windows 11 it was tried on, 4 s from the second on).
+- On Windows it was tried on one Windows 11, in a virtual machine: the
+  window, F5 on a file (same checksum on the other side), F8 into the
+  Recycle Bin, the preview of a text, a PDF and a zip, Enter that opens a
+  file in its program, a second start that hands its folder to the first.
+  Not tried there: Windows 10, a network share, a USB stick plugged in
+  while it runs, drag and drop.
 
 ## License
 
