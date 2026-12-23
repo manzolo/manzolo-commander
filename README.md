@@ -6,7 +6,7 @@ written in C with GTK3. Light, with few dependencies, and extensible with
 plugins. The interface is in English, GTK's own words included, whatever
 the language of the system; the programs it starts get that language back.
 
-This is version 0.13.1: the two panels, the file operations and the plugin
+This is version 0.14.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
