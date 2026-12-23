@@ -428,13 +428,132 @@ test_multi_rename (void)
                                              "undo-delete"));
 }
 
+/* ---- two folders ---------------------------------------------------------------------- */
+
+static gchar *
+content_of (const gchar *relative)
+{
+  gchar *path = path_of (relative);
+  gchar *content = NULL;
+
+  g_file_get_contents (path, &content, NULL, NULL);
+  g_free (path);
+  return content != NULL ? content : g_strdup ("(not there)");
+}
+
+static gboolean
+holds (const gchar *relative, const gchar *expected)
+{
+  gchar   *content = content_of (relative);
+  gboolean same = g_str_equal (content, expected);
+
+  if (!same)
+    g_printerr ("%s: %s\n", relative, content);
+  g_free (content);
+  return same;
+}
+
+/* An hour ago, or two. */
+static void
+make_old (const gchar *relative, gint hours)
+{
+  gchar  *path = path_of (relative);
+  GFile  *file = g_file_new_for_path (path);
+
+  g_file_set_attribute_uint64 (
+      file, G_FILE_ATTRIBUTE_TIME_MODIFIED,
+      g_get_real_time () / G_USEC_PER_SEC - hours * 3600,
+      G_FILE_QUERY_INFO_NONE, NULL, NULL);
+  g_object_unref (file);
+  g_free (path);
+}
+
+static GtkTreeModel *
+rows_of (GtkWidget *dialog)
+{
+  return gtk_tree_view_get_model (GTK_TREE_VIEW (
+      find_child (dialog, GTK_TYPE_TREE_VIEW, NULL)));
+}
+
+static gint
+n_rows (GtkWidget *dialog)
+{
+  GtkTreeModel *model = rows_of (dialog);
+
+  return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
+}
+
+static void
+choose_copies (GtkWidget *dialog)
+{
+  GtkWidget   *view = find_child (dialog, GTK_TYPE_TREE_VIEW, NULL);
+  GtkTreePath *path;
+
+  WAIT_FOR (n_rows (dialog) == 5);
+  CHECK (can_answer_ok (dialog));
+  take_picture (dialog, "tools-compare.png");
+  /* "apart.txt" stays as it is: → becomes ←, and then nothing */
+  path = gtk_tree_path_new_first ();
+  gtk_tree_view_set_cursor (GTK_TREE_VIEW (view), path, NULL, FALSE);
+  gtk_tree_path_free (path);
+  CHECK (press (view, GDK_KEY_space, 0));
+  /* and this one comes to the left while the window is open */
+  write_file ("sync/a/right.txt", "just made");
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+}
+
+static void
+only_look (GtkWidget *dialog)
+{
+  WAIT_FOR (n_rows (dialog) == 2);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+}
+
+static void
+test_compare (void)
+{
+  write_file ("sync/a/apart.txt", "only here");
+  write_file ("sync/a/both.txt", "same");
+  write_file ("sync/b/both.txt", "same");
+  write_file ("sync/a/deep/down/left.txt", "from a");
+  write_file ("sync/b/deep/other.txt", "from b");
+  write_file ("sync/a/newer.txt", "the good one");
+  write_file ("sync/b/newer.txt", "an old one");
+  make_old ("sync/b/newer.txt", 2);
+  write_file ("sync/b/right.txt", "from b");
+  show (0, "sync/a");
+  show (1, "sync/a");
+  mc_panel_grab_focus (panel (0));
+  CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (window ()),
+                                             "compare"));
+  show (1, "sync/b");
+  CHECK (g_action_group_get_action_enabled (G_ACTION_GROUP (window ()),
+                                            "compare"));
+
+  g_timeout_add (50, when_open, choose_copies);
+  win_action ("compare");
+  WAIT_FOR (!mc_window_is_busy (window ()));
+  CHECK (holds ("sync/b/deep/down/left.txt", "from a"));
+  CHECK (holds ("sync/a/deep/other.txt", "from b"));
+  CHECK (holds ("sync/b/newer.txt", "the good one"));
+  CHECK (holds ("sync/a/newer.txt", "the good one"));
+  CHECK (holds ("sync/a/right.txt", "just made"));      /* not covered */
+  CHECK (holds ("sync/b/right.txt", "from b"));
+  CHECK (!exists ("sync/b/apart.txt"));
+
+  /* What was copied is equal now, dates included. */
+  g_timeout_add (50, when_open, only_look);
+  win_action ("compare");
+  CHECK (!mc_window_is_busy (window ()));
+}
+
 /* ---- running it --------------------------------------------------------------------- */
 
 static gboolean
 run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
-    test_find, test_filter, test_multi_rename,
+    test_find, test_filter, test_multi_rename, test_compare,
   };
   guint i;
 

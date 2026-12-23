@@ -43,23 +43,9 @@ block_has_text (const Search *s, const gchar *block, gsize length)
                                      NULL));
 }
 
-/* Opening a pipe or a device may wait for ever: only what is a file. */
-static gboolean
-is_regular (const McEntry *entry)
-{
-  GFile    *file;
-  GFileType type;
-
-  if (mc_vfs_for_uri (entry->uri) != mc_vfs_gio ())
-    return TRUE;
-  file = g_file_new_for_uri (entry->uri);
-  type = g_file_query_file_type (file, G_FILE_QUERY_INFO_NONE, NULL);
-  g_object_unref (file);
-  return type == G_FILE_TYPE_REGULAR;
-}
-
-/* FALSE too if it cannot be read (counted). A file of no bytes has no text;
- * so are those of /proc, some of which never end. */
+/* FALSE too if it cannot be read (counted). A file of no bytes has no text,
+ * and is not opened: such are pipes and devices, where reading may wait for
+ * ever, and the files of /proc, some of which never end. */
 static gboolean
 file_has_text (Search *s, const McEntry *entry)
 {
@@ -69,7 +55,7 @@ file_has_text (Search *s, const McEntry *entry)
   gboolean      has = FALSE;
   gssize        n;
 
-  if (entry->size == 0 || !is_regular (entry))
+  if (entry->size == 0)
     return FALSE;
   in = mc_vfs_for_uri (entry->uri)->open_read (entry->uri, s->cancellable,
                                                NULL);

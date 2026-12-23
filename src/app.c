@@ -623,6 +623,7 @@ setup_menubar (GtkApplication *app)
   static const MenuItem tools_items[] = {
     { "_Find Files…", "win.find" },
     { "_Rename Many Files…", "win.multi-rename" },
+    { "_Compare Folders…", "win.compare" },
   };
   static const MenuItem help_items[] = {
     { "Loaded _Plugins", "app.plugins" },

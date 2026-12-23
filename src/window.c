@@ -22,6 +22,7 @@
 #include "renamedialog.h"
 #include "searchdialog.h"
 #include "settings.h"
+#include "syncdialog.h"
 #include "untrash.h"
 #include "vfs.h"
 
@@ -497,12 +498,15 @@ ask_choice (McWindow *w, const gchar *question, const gchar *detail, ...)
 
 /* ---- jobs: copy, move and delete in a worker thread ---------------------- */
 
-typedef enum { JOB_COPY, JOB_MOVE, JOB_DELETE, JOB_TRASH, JOB_EMPTY_TRASH } JobKind;
+typedef enum {
+  JOB_COPY, JOB_MOVE, JOB_DELETE, JOB_TRASH, JOB_EMPTY_TRASH, JOB_SYNC
+} JobKind;
 
 typedef struct {
   McWindow   *w;
   JobKind     kind;
   GPtrArray  *items;          /* McEntry*, what to work on */
+  GPtrArray  *copies;         /* McSyncCopy*, one for each: the comparison's */
   gchar      *dst_dir;        /* copy and move: the folder to put them in */
   gchar      *new_name;       /* a single item under another name, or NULL */
   McOpContext context;
@@ -531,6 +535,7 @@ job_title (JobKind kind)
   switch (kind)
     {
     case JOB_COPY:
+    case JOB_SYNC:
       return "Copying";
     case JOB_MOVE:
       return "Moving";
@@ -565,7 +570,8 @@ job_thread (gpointer user_data)
     mc_op_empty_trash (&job->context, &job->error);
   /* A copy, or a move that may become one: how much there is to write,
    * for a bar that says how far it is. */
-  if (job->kind == JOB_COPY || job->kind == JOB_MOVE)
+  if (job->kind == JOB_COPY || job->kind == JOB_MOVE ||
+      job->kind == JOB_SYNC)
     {
       guint64 total = 0;
 
@@ -604,6 +610,10 @@ job_thread (gpointer user_data)
         case JOB_TRASH:
           mc_op_trash (item->uri, &job->context, &job->error);
           break;
+        case JOB_SYNC:
+          mc_sync_copy_run (g_ptr_array_index (job->copies, i), &job->context,
+                            &job->error);
+          break;
         case JOB_EMPTY_TRASH:
           break;
         }
@@ -619,6 +629,7 @@ static void
 job_free (Job *job)
 {
   g_ptr_array_unref (job->items);
+  g_clear_pointer (&job->copies, g_ptr_array_unref);
   g_object_unref (job->context.cancellable);
   g_clear_error (&job->error);
   g_mutex_clear (&job->lock);
@@ -644,6 +655,24 @@ log_job_result (Job *job)
         log_activity (job->w, "Emptied the wastebasket: %u %s deleted for good",
                       job->context.files_done,
                       job->context.files_done == 1 ? "item" : "items");
+      return;
+    }
+  if (job->kind == JOB_SYNC)
+    {
+      if (job->error != NULL)
+        log_activity (job->w, "Error — Making the folders equal stopped: %s "
+                      "(%u copied)", job->error->message,
+                      job->context.files_done);
+      else if (job->context.files_skipped > 0)
+        log_activity (job->w, "Made the two folders equal: %u %s copied, %u "
+                      "left alone, changed since the comparison",
+                      job->context.files_done,
+                      job->context.files_done == 1 ? "file" : "files",
+                      job->context.files_skipped);
+      else
+        log_activity (job->w, "Made the two folders equal: %u %s copied",
+                      job->context.files_done,
+                      job->context.files_done == 1 ? "file" : "files");
       return;
     }
   if (job->kind == JOB_TRASH && job->error == NULL)
@@ -697,6 +726,8 @@ log_job_result_general (Job *job)
   g_free (uri);
 }
 
+static Job *job_new   (McWindow *w, JobKind kind, GPtrArray *items);
+static void job_begin (Job *job);
 static void job_start (McWindow *w, JobKind kind, GPtrArray *items,
                        const gchar *dst_dir, const gchar *new_name,
                        gboolean overwrite);
@@ -908,9 +939,8 @@ on_job_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
 }
 
 /* Takes ownership of `items`. */
-static void
-job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
-           const gchar *new_name, gboolean overwrite)
+static Job *
+job_new (McWindow *w, JobKind kind, GPtrArray *items)
 {
   Job       *job = g_new0 (Job, 1);
   GtkWidget *content;
@@ -919,10 +949,7 @@ job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
   job->kind = kind;
   job->since = g_get_real_time () / G_USEC_PER_SEC;
   job->items = items;
-  job->dst_dir = g_strdup (dst_dir);
-  job->new_name = g_strdup (new_name);
   job->context.cancellable = g_cancellable_new ();
-  job->context.overwrite = overwrite;
   job->context.progress = job_progress;
   job->context.user_data = job;
   g_mutex_init (&job->lock);
@@ -947,11 +974,31 @@ job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
                     job);
   g_signal_connect (job->dialog, "delete-event",
                     G_CALLBACK (on_job_delete_event), job);
+  return job;
+}
+
+static void
+job_begin (Job *job)
+{
+  McWindow *w = job->w;
 
   w->busy = TRUE;
   update_commands (w);
   job->thread = g_thread_new ("mc-job", job_thread, job);
   g_timeout_add (100, job_tick, job);
+}
+
+/* Takes ownership of `items`. */
+static void
+job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
+           const gchar *new_name, gboolean overwrite)
+{
+  Job *job = job_new (w, kind, items);
+
+  job->dst_dir = g_strdup (dst_dir);
+  job->new_name = g_strdup (new_name);
+  job->context.overwrite = overwrite;
+  job_begin (job);
 }
 
 /* ---- copy and move ------------------------------------------------------ */
@@ -1637,6 +1684,36 @@ on_multi_rename (GSimpleAction *action, GVariant *parameter,
     }
   g_free (folder);
   g_ptr_array_unref (items);
+}
+
+/* What differs between the two panels, and the copies chosen there. */
+static void
+on_compare (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow    *w = user_data;
+  const gchar *left = mc_panel_get_location (w->panels[0]);
+  const gchar *right = mc_panel_get_location (w->panels[1]);
+  GPtrArray   *copies;
+
+  if (w->busy || left == NULL || right == NULL)
+    return;
+  copies = mc_sync_dialog_run (GTK_WINDOW (w->window), left, right,
+                               settings_get ()->show_hidden);
+  if (copies != NULL && copies->len > 0)
+    {
+      GPtrArray *items = g_ptr_array_new_with_free_func (
+          (GDestroyNotify) mc_entry_free);
+      Job       *job;
+      guint      i;
+
+      for (i = 0; i < copies->len; i++)
+        g_ptr_array_add (items, mc_entry_copy (
+            ((McSyncCopy *) g_ptr_array_index (copies, i))->item));
+      job = job_new (w, JOB_SYNC, items);
+      job->copies = g_steal_pointer (&copies);
+      job_begin (job);
+    }
+  g_clear_pointer (&copies, g_ptr_array_unref);
 }
 
 /* Alt+F7: find files under the active panel's folder. */
@@ -3002,6 +3079,7 @@ static const GActionEntry window_actions[] = {
   { "multi-rename", on_multi_rename },
   { "undo-delete", on_undo_delete },
   { "find", on_find },
+  { "compare", on_compare },
   { "filter", on_filter },
   { "empty-trash", on_empty_trash },
   { "go-trash", on_go_trash },
@@ -3145,6 +3223,11 @@ update_commands (McWindow *w)
                : g_queue_is_empty (&w->undos)
                    ? "Nothing to undo: no file was moved to the wastebasket, "
                      "nor many renamed at once, from this window"
+                   : NULL);
+  set_command (w, "compare",
+               w->busy ? busy
+               : same_folder (w)
+                   ? "Both panels show the same folder: nothing to compare"
                    : NULL);
   set_command (w, "empty-trash", w->busy ? busy : trash_why ());
   set_command (w, "go-trash", trash_why ());
