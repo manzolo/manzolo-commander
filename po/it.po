@@ -27,7 +27,7 @@ msgstr "_Sposta…"
 msgid "_Rename…"
 msgstr "_Rinomina…"
 
-msgid "P_roperties"
+msgid "_Properties"
 msgstr "_Proprietà"
 
 msgid "_Quit"
@@ -141,7 +141,7 @@ msgstr "Chiu_di la scheda"
 msgid "_Swap Panels"
 msgstr "Scam_bia i pannelli"
 
-msgid "_Bookmark This Folder…"
+msgid "Boo_kmark This Folder…"
 msgstr "Aggiungi ai se_gnalibri…"
 
 msgid "Same Folder in the Other Pa_nel"
@@ -1038,8 +1038,8 @@ msgstr "Impossibile avviare l'editor"
 msgid "No terminal was found"
 msgstr "Nessun terminale trovato"
 
-msgid "Name one in the settings file, as “terminal” under “tools”."
-msgstr "Indicane uno nel file delle impostazioni, alla voce “terminal” sotto “tools”."
+msgid "Name one in Edit › Preferences…, under Programs."
+msgstr "Scrivine uno in Modifica › Preferenze…, alla voce Programmi."
 
 msgid "Cannot start the terminal"
 msgstr "Impossibile avviare il terminale"
@@ -2093,3 +2093,57 @@ msgstr "Terminale qui"
 
 msgid "Terminal in “%s”"
 msgstr "Terminale in “%s”"
+
+msgid "Pr_eferences…"
+msgstr "Pr_eferenze…"
+
+msgid "Preferences"
+msgstr "Preferenze"
+
+msgid "_Panels"
+msgstr "_Pannelli"
+
+msgid "_Appearance"
+msgstr "_Aspetto"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Language"
+msgstr "Lingua"
+
+msgid "Instead of the desktop's, when they are installed."
+msgstr "Al posto di quelle del desktop, quando sono installate."
+
+msgid "Files"
+msgstr "File"
+
+msgid "Columns"
+msgstr "Colonne"
+
+msgid "Around the panels"
+msgstr "Attorno ai pannelli"
+
+msgid "What was copied, moved and deleted, in a strip at the bottom."
+msgstr "Cosa è stato copiato, spostato ed eliminato, in una striscia in basso."
+
+msgid "P_rograms"
+msgstr "P_rogrammi"
+
+msgid "Started from here"
+msgstr "Avviati da qui"
+
+msgid "_Editor (F4)"
+msgstr "_Editor (F4)"
+
+msgid "The name of a program. If it is not installed, F4 opens the file with its usual program."
+msgstr "Il nome di un programma. Se non è installato, F4 apre il file con il suo programma abituale."
+
+msgid "The desktop's"
+msgstr "Quello del desktop"
+
+msgid "_Terminal (F12)"
+msgstr "_Terminale (F12)"
+
+msgid "The command that starts it. Empty: the desktop's terminal."
+msgstr "Il comando che lo avvia. Vuoto: il terminale del desktop."

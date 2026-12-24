@@ -9,6 +9,7 @@
 #include "localcopy.h"
 #include "preview.h"
 #include "remote.h"
+#include "preferences.h"
 #include "settings.h"
 #include "panel.h"
 #include "vfs.h"
@@ -588,19 +589,34 @@ change_language (gpointer user_data)
                                                        "language");
   const gchar    *language = g_object_get_data (G_OBJECT (action), "wanted");
   GtkWidget      *window = main_window (app);
+  gboolean        preferences = mc_preferences_are_open ();
 
-  if (g_str_equal (language, mc_language_get ()) ||
-      (window != NULL && !mc_window_can_replace (window)))
+  if (g_str_equal (language, mc_language_get ()))
     return G_SOURCE_REMOVE;
+  if (window != NULL && !mc_window_can_replace (window))
+    {
+      mc_preferences_refresh ();    /* not now: the choice goes back */
+      return G_SOURCE_REMOVE;
+    }
   mc_language_set (language);
   setup_menubar (app);
   if (window != NULL)
-    mc_window_replace (window);
+    window = mc_window_replace (window);
   g_free (settings_get ()->language);
   settings_get ()->language = g_strdup (language);
   g_simple_action_set_state (G_SIMPLE_ACTION (action),
                              g_variant_new_string (language));
+  /* The Preferences went with the window: here they are in the new words. */
+  if (preferences && window != NULL)
+    mc_preferences_show (app, GTK_WINDOW (window));
   return G_SOURCE_REMOVE;
+}
+
+static void
+on_preferences (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  mc_preferences_show (user_data, GTK_WINDOW (main_window (user_data)));
 }
 
 /* A moment later: the menu it was chosen from goes with the window. */
@@ -620,6 +636,7 @@ on_language_changed (GSimpleAction *action, GVariant *state,
 
 static const GActionEntry app_actions[] = {
   { "quit", on_quit },
+  { "preferences", on_preferences },
   { "plugins", on_plugins },
   { "about", on_about },
   { "language", NULL, "s", "'en'", on_language_changed },
@@ -646,35 +663,6 @@ typedef struct {
   const gchar *accel;     /* a key the panels take themselves, only shown */
   GMenuModel *(*submenu) (void);
 } MenuItem;
-
-/* Each in its own words, whatever the one of now. */
-static GMenuModel *
-languages_menu (void)
-{
-  GMenu *menu = g_menu_new ();
-
-  g_menu_append (menu, "English", "app.language::en");
-  g_menu_append (menu, "Italiano", "app.language::it");
-  return G_MENU_MODEL (menu);
-}
-
-static GMenuModel *
-colours_menu (void)
-{
-  GMenu *menu = g_menu_new ();
-  guint  i;
-
-  for (i = 0; i < mc_n_accents; i++)
-    {
-      GMenuItem *item = g_menu_item_new (_(mc_accents[i].label), NULL);
-
-      g_menu_item_set_action_and_target (item, "app.colours", "s",
-                                         mc_accents[i].id);
-      g_menu_append_item (menu, item);
-      g_object_unref (item);
-    }
-  return G_MENU_MODEL (menu);
-}
 
 /* The one row whose words change. */
 static struct {
@@ -760,6 +748,9 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
           g_menu_append_item (extra, item);
           g_object_unref (item);
         }
+      /* Next to what connects to a server. */
+      g_menu_append (extra, _("Disconnect from the Ser_ver"),
+                     "win.disconnect");
       g_menu_append_section (menu, NULL, G_MENU_MODEL (extra));
       g_object_unref (extra);
     }
@@ -774,45 +765,62 @@ setup_menubar (GtkApplication *app)
     { N_ ("_Open"), "win.view" },
     { N_ ("_Edit"), "win.edit" },
     { NULL },
+    { N_ ("New _Folder…"), "win.make-directory" },
+    { N_ ("New F_ile…"), "win.new-file" },
+    { NULL },
     { N_ ("_Copy…"), "win.copy" },
     { N_ ("_Move…"), "win.move" },
     { N_ ("_Rename…"), "win.rename" },
+    { NULL },
     { N_ ("Move to _Wastebasket"), "win.delete" },
     { N_ ("Delete for _Good…"), "win.delete-for-good" },
     { N_ ("Res_tore from Wastebasket"), "win.restore" },
     { N_ ("Empt_y Wastebasket…"), "win.empty-trash" },
-    { N_ ("_Undo Delete or Rename"), "win.undo-delete", "<Primary>z" },
-    { NULL },
-    { N_ ("New _Folder…"), "win.make-directory" },
-    { N_ ("New F_ile…"), "win.new-file" },
     { NULL },
     { N_ ("Folder _Size"), "win.folder-size" },
-    { N_ ("P_roperties"), "win.properties" },
+    { N_ ("_Properties"), "win.properties" },
     { NULL },
     { N_ ("_Quit"), "app.quit" },
   };
+  static const MenuItem edit_items[] = {
+    { N_ ("_Undo Delete or Rename"), "win.undo-delete", "<Primary>z" },
+    { NULL },
+    { N_ ("Select _All"), "win.select-all" },
+    { N_ ("F_ilter…"), "win.filter" },
+    { NULL },
+    { N_ ("Pr_eferences…"), "app.preferences" },
+  };
+  /* The plugins' own (SSH Places…) come after these. */
   static const MenuItem go_items[] = {
     { N_ ("_Back"), "win.go-back" },
     { N_ ("_Forward"), "win.go-forward" },
     { N_ ("_Up"), "win.go-up" },
+    { NULL },
     { N_ ("_Home Folder"), "win.go-home" },
+    { N_ ("_Wastebasket"), "win.go-trash" },
     { N_ ("_Location…"), "win.focus-path" },
     { N_ ("B_rowse…"), "win.browse" },
+    { NULL },
+    { N_ ("Boo_kmark This Folder…"), "win.add-bookmark" },
     { N_ ("Recent Fol_ders…"), "win.recent-folders" },
     { N_ ("_Clear Recent Folders"), "win.clear-recent-folders" },
-    { N_ ("_Wastebasket"), "win.go-trash" },
-    { N_ ("Disconnect from the Ser_ver"), "win.disconnect" },
-    { NULL },
+  };
+  static const MenuItem panels_items[] = {
     { N_ ("New _Tab"), "win.new-tab" },
     { N_ ("Cl_ose Tab"), "win.close-tab" },
     { NULL },
     { N_ ("_Swap Panels"), "win.swap" },
-    { NULL },
-    { N_ ("_Bookmark This Folder…"), "win.add-bookmark" },
     { N_ ("Same Folder in the Other Pa_nel"), "win.same-folder" },
+    { NULL },
+    { N_ ("_Refresh"), "win.refresh" },
   };
+  /* What one changes often. The colours, the theme and the language are in
+   * the Preferences. */
   static const MenuItem view_items[] = {
     { N_ ("_Hidden Files"), "app.show-hidden" },
+    /* as the panels' headers have it */
+    { N_ ("_Columns"), NULL, NULL, mc_panel_columns_menu },
+    { NULL },
     { N_ ("_Preview in the Other Panel"), "app.preview" },
     { N_ ("Preview _Below the Panels"), "app.preview-box" },
     { N_ ("Preview on the _Whole Screen"), "win.full-preview" },
@@ -820,17 +828,6 @@ setup_menubar (GtkApplication *app)
     { N_ ("Book_marks Bar"), "app.bookmark-bar" },
     { N_ ("Dis_ks Bar"), "app.drive-bar" },
     { N_ ("Activity _Log"), "app.activity-log" },
-    /* as the panels' headers have it */
-    { N_ ("_Columns"), NULL, NULL, mc_panel_columns_menu },
-    { NULL },
-    { N_ ("_Dark Theme"), "app.dark-theme" },
-    { N_ ("_Manzolo Icons"), "app.manzolo-icons" },
-    { N_ ("C_olours"), NULL, NULL, colours_menu },
-    { N_ ("_Language"), NULL, NULL, languages_menu },
-    { NULL },
-    { N_ ("Select _All"), "win.select-all" },
-    { N_ ("F_ilter…"), "win.filter" },
-    { N_ ("_Refresh"), "win.refresh" },
     { NULL },
     { N_ ("F_ull Screen"), "win.fullscreen" },
   };
@@ -848,7 +845,10 @@ setup_menubar (GtkApplication *app)
   GMenu *bar = g_menu_new ();
 
   append_submenu (bar, N_ ("_File"), file_items, G_N_ELEMENTS (file_items));
+  append_submenu (bar, N_ ("_Edit"), edit_items, G_N_ELEMENTS (edit_items));
   append_submenu (bar, N_ ("_Go"), go_items, G_N_ELEMENTS (go_items));
+  append_submenu (bar, N_ ("_Panels"), panels_items,
+                  G_N_ELEMENTS (panels_items));
   append_submenu (bar, N_ ("_View"), view_items, G_N_ELEMENTS (view_items));
   append_submenu (bar, N_ ("_Tools"), tools_items, G_N_ELEMENTS (tools_items));
   append_submenu (bar, N_ ("_Help"), help_items, G_N_ELEMENTS (help_items));
@@ -882,6 +882,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.find", { "<Alt>F7", "<Primary><Shift>f" } },
     { "win.delete-for-good", { "<Shift>F8" } },
     { "app.quit", { "F10", "<Primary>q" } },
+    { "app.preferences", { "<Primary>comma" } },
     { "app.show-hidden", { "<Primary>h" } },
     { "app.preview", { "F9" } },
     { "app.preview-box", { "<Shift>F9" } },

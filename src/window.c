@@ -3293,7 +3293,7 @@ open_terminal (McWindow *w, const gchar *here)
     argv = mc_terminal_command (settings_get ()->terminal, dir);
   if (argv == NULL)
     show_error (w, _("No terminal was found"),
-                _("Name one in the settings file, as “terminal” under “tools”."));
+                _("Name one in Edit › Preferences…, under Programs."));
   else if (!(launch_hooks.spawn != NULL
                  ? launch_hooks.spawn (argv, dir, &error)
                  : real_spawn (argv, dir, &error)))

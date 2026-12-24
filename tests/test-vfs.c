@@ -361,7 +361,17 @@ test_content_types_and_icons (void)
 
   e.name = (gchar *) "setup.sh";
   e.is_symlink = TRUE;
-  assert_icon (&e, "application-x-shellscript", TRUE);
+  /* application/x-shellscript, or text/x-shellscript where the list of the
+   * kinds of files is newer. */
+  {
+    gchar *icon, *kind = g_content_type_guess ("setup.sh", NULL, 0, NULL);
+
+    g_assert_true (g_str_has_suffix (kind, "/x-shellscript"));
+    icon = g_strdelimit (g_strdup (kind), "/", '-');
+    assert_icon (&e, icon, TRUE);
+    g_free (icon);
+    g_free (kind);
+  }
   e.is_symlink = FALSE;
 
   /* Folders: the plain one, home, and Downloads as the user named it. */

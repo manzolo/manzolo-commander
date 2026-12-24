@@ -866,18 +866,18 @@ change_ones_mind (GtkWidget *dialog)
   gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
 }
 
-/* What the File menu offers to take back. */
+/* What the Edit menu offers to take back. */
 static gboolean
 undo_says (const gchar *expected)
 {
   GMenuModel *bar = gtk_application_get_menubar (app);
-  GMenuModel *file = g_menu_model_get_item_link (bar, 0, G_MENU_LINK_SUBMENU);
+  GMenuModel *edit = g_menu_model_get_item_link (bar, 1, G_MENU_LINK_SUBMENU);
   gchar      *label = NULL;
   gint        i, j;
 
-  for (i = 0; i < g_menu_model_get_n_items (file); i++)
+  for (i = 0; i < g_menu_model_get_n_items (edit); i++)
     {
-      GMenuModel *section = g_menu_model_get_item_link (file, i,
+      GMenuModel *section = g_menu_model_get_item_link (edit, i,
                                                         G_MENU_LINK_SECTION);
 
       for (j = 0; section != NULL && j < g_menu_model_get_n_items (section); j++)
@@ -894,7 +894,7 @@ undo_says (const gchar *expected)
         }
       g_clear_object (&section);
     }
-  g_object_unref (file);
+  g_object_unref (edit);
   if (g_strcmp0 (label, expected) != 0)
     g_printerr ("undo says: %s\n", label);
   i = g_strcmp0 (label, expected);
@@ -2185,7 +2185,7 @@ test_language (void)
   {
     gchar *view = NULL;
 
-    g_menu_model_get_item_attribute (gtk_application_get_menubar (app), 2,
+    g_menu_model_get_item_attribute (gtk_application_get_menubar (app), 4,
                                      G_MENU_ATTRIBUTE_LABEL, "s", &view);
     CHECK (g_strcmp0 (view, "Vi_sta") == 0);
     g_free (view);

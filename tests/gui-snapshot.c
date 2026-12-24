@@ -17,6 +17,7 @@
 #include "pathhints.h"
 #include "plugin.h"
 #include "preview.h"
+#include "i18n.h"
 #include "settings.h"
 #include "sheet.h"
 #include "window.h"
@@ -4028,6 +4029,248 @@ fake_drives (void)
   return mc_drives_collect (fake_volumes, NULL);
 }
 
+/* ---- the menu bar and the Preferences ------------------------------------ */
+
+/* The keys (Alt+letter) of one menu are all different, and every row does
+ * something the program has, found in one place only: `seen` holds the
+ * actions met so far. Sections are walked with their menu. */
+static void
+check_menu (GMenuModel *menu, const gchar *title, GString *keys,
+            GHashTable *seen)
+{
+  gint i;
+
+  for (i = 0; i < g_menu_model_get_n_items (menu); i++)
+    {
+      GMenuModel *section = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SECTION);
+      GMenuModel *submenu = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SUBMENU);
+      gchar      *label = NULL, *action = NULL;
+      const gchar *key;
+
+      g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_LABEL, "s", &label);
+      g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_ACTION, "s", &action);
+      key = label != NULL ? strchr (label, '_') : NULL;
+      if (key != NULL)
+        {
+          gunichar c = g_unichar_tolower (g_utf8_get_char (key + 1));
+
+          if (g_utf8_strchr (keys->str, -1, c) != NULL)
+            {
+              g_printerr ("FAILED: the key of “%s” is taken, in %s\n", label, title);
+              failures++;
+            }
+          g_string_append_unichar (keys, c);
+        }
+      if (action != NULL && !g_str_equal (action, "win.plugin-action"))
+        {
+          GActionMap *map = g_str_has_prefix (action, "app.")
+                                ? G_ACTION_MAP (app) : G_ACTION_MAP (window ());
+
+          if (g_action_map_lookup_action (map, action + 4) == NULL)
+            {
+              g_printerr ("FAILED: “%s” does nothing (%s)\n", label, action);
+              failures++;
+            }
+          if (!g_hash_table_add (seen, g_strdup (action)))
+            {
+              g_printerr ("FAILED: %s is in the menus twice\n", action);
+              failures++;
+            }
+        }
+      if (section != NULL)
+        check_menu (section, title, keys, seen);
+      if (submenu != NULL)
+        {
+          GString *inside = g_string_new (NULL);
+
+          check_menu (submenu, label, inside, seen);
+          g_string_free (inside, TRUE);
+        }
+      g_clear_object (&section);
+      g_clear_object (&submenu);
+      g_free (label);
+      g_free (action);
+    }
+}
+
+static void
+test_menus (void)
+{
+  /* What a person must be able to find in the menus. */
+  static const gchar *const wanted[] = {
+    "win.view", "win.edit", "win.copy", "win.move", "win.rename",
+    "win.delete", "win.delete-for-good", "win.restore", "win.empty-trash",
+    "win.undo-delete", "win.make-directory", "win.new-file",
+    "win.folder-size", "win.properties", "app.quit", "win.go-back",
+    "win.go-forward", "win.go-up", "win.go-home", "win.focus-path",
+    "win.browse", "win.recent-folders", "win.clear-recent-folders",
+    "win.go-trash", "win.disconnect", "win.new-tab", "win.close-tab",
+    "win.swap", "win.add-bookmark", "win.same-folder", "app.show-hidden",
+    "app.preview", "app.preview-box", "win.full-preview", "app.bookmark-bar",
+    "app.drive-bar", "app.activity-log", "app.column-ext", "app.column-size",
+    "app.column-modified", "app.column-permissions", "win.select-all",
+    "win.filter", "win.refresh", "win.fullscreen", "win.find",
+    "win.multi-rename", "win.compare", "win.terminal", "app.plugins",
+    "app.about", "app.preferences",
+  };
+  GHashTable *seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  GString    *keys = g_string_new (NULL);
+  gsize       i;
+
+  check_menu (gtk_application_get_menubar (app), "the bar", keys, seen);
+  for (i = 0; i < G_N_ELEMENTS (wanted); i++)
+    if (!g_hash_table_contains (seen, wanted[i]))
+      {
+        g_printerr ("FAILED: %s is in no menu\n", wanted[i]);
+        failures++;
+      }
+  CHECK (g_hash_table_size (seen) == G_N_ELEMENTS (wanted));
+  g_string_free (keys, TRUE);
+  g_hash_table_unref (seen);
+}
+
+static GtkWidget *
+preferences (void)
+{
+  GList     *all = gtk_window_list_toplevels (), *l;
+  GtkWidget *found = NULL;
+
+  for (l = all; l != NULL; l = l->next)
+    if (is_named (l->data, "preferences"))
+      {
+        CHECK (found == NULL);
+        found = l->data;
+      }
+  g_list_free (all);
+  return found;
+}
+
+static GtkWidget *
+preference (const gchar *name)
+{
+  return find_widget (preferences (), is_named, name);
+}
+
+static gboolean
+is_check_for (GtkWidget *widget, gconstpointer action)
+{
+  return GTK_IS_CHECK_BUTTON (widget) &&
+         g_strcmp0 (gtk_actionable_get_action_name (GTK_ACTIONABLE (widget)),
+                    action) == 0;
+}
+
+static void
+picture_of_preferences (const gchar *name, gint page)
+{
+  GtkWidget       *pages = find_descendant (preferences (), GTK_TYPE_NOTEBOOK);
+  GtkWidget       *inside;
+  GtkAllocation    room;
+  cairo_surface_t *surface;
+  cairo_t         *cr;
+  gchar           *path = g_build_filename (out_dir, name, NULL);
+
+  gtk_notebook_set_current_page (GTK_NOTEBOOK (pages), page);
+  wait_ms (150);
+  inside = preferences ();
+  gtk_widget_get_allocation (inside, &room);
+  surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, room.width, room.height);
+  cr = cairo_create (surface);
+  gtk_widget_draw (inside, cr);
+  CHECK (cairo_surface_write_to_png (surface, path) == CAIRO_STATUS_SUCCESS);
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  g_free (path);
+}
+
+static void
+choose_language (const gchar *language)
+{
+  gtk_combo_box_set_active_id (GTK_COMBO_BOX (preference ("language")), language);
+  wait_ms (400);
+}
+
+static void
+test_preferences (void)
+{
+  Settings  *s = settings_get ();
+  gboolean   dark = s->dark_theme;
+  gchar     *editor = g_strdup (s->editor), *terminal = g_strdup (s->terminal);
+  GtkWidget *check, *first;
+
+  CHECK (has_accel ("app.preferences", "<Primary>comma"));
+  CHECK (preferences () == NULL);
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preferences", NULL);
+  wait_ms (200);
+  first = preferences ();
+  CHECK (first != NULL);
+  if (first == NULL)
+    return;
+  /* asked for again: the same one */
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preferences", NULL);
+  wait_ms (100);
+  CHECK (preferences () == first);
+  CHECK (window () != first);
+
+  /* the colours, both ways */
+  gtk_combo_box_set_active_id (GTK_COMBO_BOX (preference ("colours")), "ocean");
+  wait_ms (200);
+  CHECK (g_str_equal (s->colours, "ocean"));
+  CHECK (points_of (0x2f7592) > 1000);
+  g_action_group_activate_action (G_ACTION_GROUP (app), "colours",
+                                  g_variant_new_string ("indigo"));
+  CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (preference ("colours"))), "indigo") == 0);
+
+  /* a check box is the action, sensitive and with its state */
+  check = find_widget (first, is_check_for, "app.dark-theme");
+  CHECK (check != NULL && gtk_widget_is_sensitive (check));
+  CHECK (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (check)) == dark);
+  gtk_button_clicked (GTK_BUTTON (check));
+  wait_ms (100);
+  CHECK (s->dark_theme == !dark);
+  gtk_button_clicked (GTK_BUTTON (check));
+  wait_ms (100);
+  CHECK (s->dark_theme == dark);
+
+  /* the programs: what is typed, and what an empty box means */
+  gtk_entry_set_text (GTK_ENTRY (preference ("editor")), " nano ");
+  CHECK (g_strcmp0 (s->editor, "nano") == 0);
+  gtk_entry_set_text (GTK_ENTRY (preference ("editor")), "");
+  CHECK (g_strcmp0 (s->editor, SETTINGS_DEFAULT_EDITOR) == 0);
+  gtk_entry_set_text (GTK_ENTRY (preference ("terminal")), "xterm -fa Mono");
+  CHECK (g_strcmp0 (s->terminal, "xterm -fa Mono") == 0);
+  gtk_entry_set_text (GTK_ENTRY (preference ("terminal")), "");
+  CHECK (s->terminal == NULL);
+
+  picture_of_preferences ("23-preferences-appearance.png", 0);
+  picture_of_preferences ("23-preferences-panels.png", 1);
+  picture_of_preferences ("23-preferences-programs.png", 2);
+
+  /* While something runs the language stays, and the box says so. */
+  g_object_set_data (G_OBJECT (window ()), MC_WINDOW_JOBS_KEY, GINT_TO_POINTER (1));
+  choose_language ("it");
+  CHECK (g_str_equal (mc_language_get (), "en"));
+  CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (preference ("language"))), "en") == 0);
+  g_object_set_data (G_OBJECT (window ()), MC_WINDOW_JOBS_KEY, NULL);
+
+  /* Otherwise it changes, and the Preferences come back in it. */
+  choose_language ("it");
+  CHECK (g_str_equal (mc_language_get (), "it"));
+  CHECK (preferences () != NULL &&
+         g_strcmp0 (gtk_window_get_title (GTK_WINDOW (preferences ())), "Preferenze") == 0);
+  test_menus ();
+  picture_of_preferences ("23-preferenze.png", 0);
+  choose_language ("en");
+  CHECK (g_str_equal (mc_language_get (), "en"));
+
+  gtk_dialog_response (GTK_DIALOG (preferences ()), GTK_RESPONSE_CLOSE);
+  wait_ms (100);
+  CHECK (preferences () == NULL);
+  g_free (s->editor);
+  s->editor = editor;
+  g_free (s->terminal);
+  s->terminal = terminal;
+}
+
 /* View > Bookmarks Bar and Disks Bar, and a bar that does not fit
  * scrolling sideways with the wheel. */
 static gboolean
@@ -4453,6 +4696,8 @@ test_drives (void)
     gtk_button_clicked (GTK_BUTTON (stick));
   CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), uri) == 0);
 
+  test_menus ();
+  test_preferences ();
   test_bars ();
 
   /* Eject, from the stick's menu: a panel inside it goes home first */

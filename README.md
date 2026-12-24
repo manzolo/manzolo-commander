@@ -3,7 +3,7 @@
 A two-panel file manager for Linux and Windows, after Midnight Commander
 but graphical,
 written in C with GTK3. Light, with few dependencies, and extensible with
-plugins. The interface is in English or in Italian (*View › Language*), GTK's
+plugins. The interface is in English or in Italian (*Edit › Preferences…*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
@@ -37,8 +37,8 @@ itself.
 
 ![The dark theme with the Manzolo icons and the activity log](docs/screenshots/dark-activity-log.png)
 
-**Dark theme, Manzolo icons, Activity Log.** View › Dark Theme (the icons
-of the bar follow it), View › Manzolo Icons (when the [icon theme](https://github.com/manzolo/manzolo-icons)
+**Dark theme, Manzolo icons, Activity Log.** In *Edit › Preferences…*, Dark
+Theme (the icons of the bar follow it) and Manzolo Icons (when the [icon theme](https://github.com/manzolo/manzolo-icons)
 is installed) and View › Activity Log, which lists what was copied, moved,
 deleted, renamed or compressed, and what failed.
 
@@ -57,7 +57,7 @@ deleted, renamed or compressed, and what failed.
   wasted around them, thin ruled column titles, close rows, bookmarks and
   disks as flat entries of a strip, and the function keys as one bar as wide
   as the window. One colour in several strengths tells the sections apart,
-  and is full only on the side where the keyboard is: *View › Colours* has
+  and is full only on the side where the keyboard is: *Edit › Preferences…* has
   seven quiet ones (indigo, ocean, sage, honey, terracotta, rose, slate) and
   the accent of the desktop's theme. All of it is GTK
   3 CSS, in light and dark, with desktop or Manzolo icons
@@ -220,7 +220,7 @@ deleted, renamed or compressed, and what failed.
   of a folder it is *Terminal in “name”*, and opens in that one. On an SSH server it is a shell of the
   server, already in that folder, opened by `ssh` with the key chosen in SSH
   Places. The desktop's, or
-  the one named by `terminal` under `[tools]` in the settings file
+  the one named in *Edit › Preferences…*
 - Properties (Alt+Enter, *File › Properties*, the right button): name,
   kind, location, exact size, when it was modified, last read, created
   (where the file system records it) and when its details changed,
@@ -259,7 +259,10 @@ deleted, renamed or compressed, and what failed.
 - Hidden files on request, dark theme, the folders of last time. The theme
   is the program's own choice: with the dark theme off it is light even on
   a dark desktop (the light twin of the desktop's theme, or Adwaita)
-- *View › Language*: English, or Italian. It changes at once, plugins
+- *Edit › Preferences…* (Ctrl+,): colours, dark theme, icons and language;
+  what the panels show, and what is around them; the programs of F4 and F12.
+  Each choice takes effect at once
+- The language, in the Preferences: English, or Italian. It changes at once, plugins
   included, and is kept (`view/language` in `settings.ini`); English until
   one chooses. Folders, tabs and what Ctrl+Z can take back stay; the activity
   log starts again. Not while a copy is running. The translations are part of
@@ -403,6 +406,14 @@ every [release](https://github.com/manzolo/manzolo-commander/releases/latest):
 
 ```sh
 sudo apt install ./manzolo-commander_*_amd64.deb
+```
+
+Fedora and Arch (and what is made from it: Manjaro, EndeavourOS) have their
+own packages in the same release:
+
+```sh
+sudo dnf install ./manzolo-commander-*.x86_64.rpm
+sudo pacman -U manzolo-commander-*-x86_64.pkg.tar.zst
 ```
 
 For Windows 10 and 11 (64 bit) the same release has
@@ -697,7 +708,8 @@ src/filemanager1.c    org.freedesktop.FileManager1 on the session bus
 src/vfs.c             the registry of providers, sorting, formatting
 src/vfs-gio.c         the built-in provider, over GIO
 src/plugin.c          loading plugins
-src/settings.c        the preferences, in ~/.config/manzolo-commander/
+src/preferences.c     the Preferences window
+src/settings.c        what it sets and more, kept in ~/.config/manzolo-commander/
 src/i18n.c            the language of the interface, changed while it runs
 po/it.po, po/po.py    the Italian, and the script that builds and checks it
 plugins/seven-zip.c, plugins/job-dialog.c   the program 7z, and a job with its
@@ -709,7 +721,7 @@ tests/                the tests, and three libraries that must be refused
 ```
 
 Another language is a `po/xx.po` like the Italian one, its name in
-`meson.build` and a line in `languages_menu()` of `src/app.c`.
+`meson.build` and a line in `mc_preferences_show()` of `src/preferences.c`.
 
 The core never touches a file directly: panels and operations go through
 the provider of each location. That is the line between the core and the

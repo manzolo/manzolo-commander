@@ -1,6 +1,6 @@
 # Tests every change, on Linux and on Windows; a version tag (v1.2.3) also
-# builds the Debian package and the Windows zip and puts them in a GitHub
-# release.
+# builds the Debian package and puts it in a GitHub release with those of
+# Fedora and Arch and the Windows zip.
 #
 # A release made before this file existed, or to be made again: Actions >
 # "Test and release" > Run workflow, with its tag.
@@ -78,8 +78,29 @@ jobs:
           name: windows
           path: dist/*.zip
 
+  linux:
+    # The packages of the other Linuxes, each made and tried in a clean
+    # container of its own.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [fedora, arch]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Built, installed and started
+        run: packaging/check-linux.sh "$(packaging/build-linux.sh ${{ matrix.system }})"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.system }}
+          path: |
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+
   release:
-    needs: [test, windows]
+    needs: [test, windows, linux]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     runs-on: ubuntu-24.04
     env:
@@ -91,10 +112,11 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
       - name: The package, built in a clean Debian 13
         run: packaging/build-deb.sh
-      - name: The Windows package, from the job above
+      - name: The other packages, from the jobs above
         uses: actions/download-artifact@v4
         with:
-          name: windows
+          pattern: '{windows,fedora,arch}'
+          merge-multiple: true
           path: dist
       - name: Installed and started on Debian 13 and Ubuntu 26.04
         run: |
@@ -104,16 +126,18 @@ jobs:
       - name: The release, with the package
         run: |
           deb=$(ls dist/*.deb)
+          rpm=$(ls dist/*.rpm)
+          arch=$(ls dist/*.pkg.tar.zst)
           zip=$(ls dist/*-windows-x64.zip)
-          notes="Debian package for Debian 13, Ubuntu 26.04 and newer (amd64).
-
-          Install it with: \`sudo apt install ./$(basename "$deb")\`
-
-          Windows 10 and 11 (64 bit): \`$(basename "$zip")\`, a folder that runs
-          wherever it is unzipped; start \`bin\\manzolo-commander.exe\`."
+          notes="| System | File | How |
+          |---|---|---|
+          | Debian 13, Ubuntu 26.04 and newer | \`$(basename "$deb")\` | \`sudo apt install ./$(basename "$deb")\` |
+          | Fedora ($(basename "$rpm" | grep -o 'fc[0-9]*')) | \`$(basename "$rpm")\` | \`sudo dnf install ./$(basename "$rpm")\` |
+          | Arch, Manjaro, EndeavourOS | \`$(basename "$arch")\` | \`sudo pacman -U $(basename "$arch")\` |
+          | Windows 10 and 11 (64 bit) | \`$(basename "$zip")\` | unzip it anywhere, start \`bin\\manzolo-commander.exe\` |"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$deb" "$zip" --clobber
+            gh release upload "$TAG" "$deb" "$rpm" "$arch" "$zip" --clobber
           else
-            gh release create "$TAG" "$deb" "$zip" --verify-tag \
+            gh release create "$TAG" "$deb" "$rpm" "$arch" "$zip" --verify-tag \
               --title "Manzolo Commander ${TAG#v}" --notes "$notes"
           fi
