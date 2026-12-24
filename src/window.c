@@ -34,6 +34,7 @@
 #ifdef G_OS_WIN32
 #include <windows.h>
 #include <shellapi.h>
+#include "winshell.h"
 #endif
 
 #define WINDOW_DATA_KEY "mc-window"
@@ -1496,6 +1497,15 @@ name_of_top (const gchar *uri)
   return name;
 }
 
+/* "me@server" */
+static gchar *
+server_name (const gchar *uri)
+{
+  const gchar *start = strstr (uri, "://") + 3;
+
+  return g_strndup (start, strcspn (start, "/"));
+}
+
 gboolean
 mc_window_unlock (GtkWidget *window, const gchar *uri, gboolean contents)
 {
@@ -1511,10 +1521,13 @@ mc_window_unlock (GtkWidget *window, const gchar *uri, gboolean contents)
   if (w == NULL || gtk_widget_in_destruction (window) || is_asking (w))
     return FALSE;
   names = u.lock->state (uri) == MC_LOCK_CONTENTS;
-  name = name_of_top (uri);
+  name = g_str_has_prefix (uri, "sftp://") ? server_name (uri)
+                                           : name_of_top (uri);
   title = g_strdup_printf (_("“%s” asks for a password"), name);
   sheet = sheet_new (w, "lock", title,
-                     names ? _("without it only the names of the files can be seen")
+                     g_str_has_prefix (uri, "sftp://")
+                         ? _("the keys of this computer are not enough to get in")
+                     : names ? _("without it only the names of the files can be seen")
                            : _("the names of the files are hidden too"));
   u.entry = mc_sheet_password_new (sheet, &box);
   gtk_widget_set_name (u.entry, "sheet-password");
@@ -2463,9 +2476,52 @@ on_go_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   McWindow *w = user_data;
 
+#ifdef G_OS_WIN32
+  GError *error = NULL;
+
+  if (!mc_shell_open_recycle_bin (&error))
+    show_error (w, _("Recycle Bin"), error->message);
+  g_clear_error (&error);
+#else
   if (mc_op_trash_browsable ())
     mc_panel_set_location (active_panel (w), "trash:///");
+#endif
 }
+
+#ifdef G_OS_WIN32
+/* The window that Windows has for it: sharing, security, versions. */
+static void
+on_windows_properties (GSimpleAction *action, GVariant *parameter,
+                       gpointer user_data)
+{
+  McWindow    *w = user_data;
+  McPanel     *panel = active_panel (w);
+  GPtrArray   *items = mc_panel_get_selection (panel);
+  GPtrArray   *paths = g_ptr_array_new_with_free_func (g_free);
+  const gchar *here = mc_panel_get_location (panel);
+  GError      *error = NULL;
+  guint        i;
+
+  for (i = 0; i < MAX (items->len, 1); i++)
+    {
+      const gchar *uri = items->len > 0
+                             ? ((McEntry *) items->pdata[i])->uri : here;
+      gchar       *path = uri != NULL
+                             ? g_filename_from_uri (uri, NULL, NULL) : NULL;
+
+      if (path != NULL)
+        g_ptr_array_add (paths, path);
+    }
+  if (paths->len == 0)
+    show_error (w, _("No properties to show"),
+                _("Windows knows only the files of its disks"));
+  else if (!mc_shell_properties (paths, &error))
+    show_error (w, _("No properties to show"), error->message);
+  g_clear_error (&error);
+  g_ptr_array_unref (paths);
+  g_ptr_array_unref (items);
+}
+#endif
 
 /* Ctrl+M: new names for the marked files, all at once. */
 static void
@@ -2928,8 +2984,12 @@ say_it_is_a_copy (McWindow *w, const McEntry *entry)
 {
   gchar *name = g_filename_display_name (entry->name);
 
-  notify (w, GTK_MESSAGE_INFO, _("A copy of “%s” is open, only to be read: to "
-          "change it, copy it out of the archive"), name);
+  notify (w, GTK_MESSAGE_INFO,
+          g_str_has_prefix (entry->uri, "sftp://")
+              ? _("A copy of “%s” is open, only to be read: to change it, copy "
+                  "it to this computer")
+              : _("A copy of “%s” is open, only to be read: to "
+                  "change it, copy it out of the archive"), name);
   g_free (name);
 }
 
@@ -4186,6 +4246,9 @@ static const GActionEntry window_actions[] = {
   { "same-folder", on_same_folder },
   { "select-all", on_select_all },
   { "properties", on_properties },
+#ifdef G_OS_WIN32
+  { "windows-properties", on_windows_properties },
+#endif
   { "folder-size", on_folder_size },
   { "plugin-action", on_plugin_action, "s" },
 };
@@ -4208,16 +4271,15 @@ why_not_edit (McWindow *w)
 }
 
 /* Why the wastebasket cannot be shown, where it cannot: NULL where it can.
- * On Windows there is nothing to install: the Recycle Bin is Windows' own
- * to show, and this program only moves files there. */
+ * On Windows it is shown, and emptied, by Windows. */
 static const gchar *
 trash_why (void)
 {
   if (mc_op_trash_browsable ())
     return NULL;
 #ifdef G_OS_WIN32
-  return _("The Recycle Bin is opened from Windows: F8 moves files there, but "
-         "this program cannot show what it holds");
+  return _("The Recycle Bin is emptied from its own window: Go › "
+           "Wastebasket opens it");
 #else
   return _("The wastebasket cannot be opened here (GVfs is not installed)");
 #endif
@@ -4365,7 +4427,9 @@ update_commands (McWindow *w)
                    ? _("Both panels show the same folder: nothing to compare")
                    : NULL);
   set_command (w, "empty-trash", w->busy ? busy : trash_why ());
+#ifndef G_OS_WIN32
   set_command (w, "go-trash", trash_why ());
+#endif
   set_command (w, "edit", edit_why);
   set_command (w, "close-tab",
                mc_panel_get_n_tabs (panel) > 1
@@ -4629,6 +4693,9 @@ context_model (McWindow *w, McPanel *panel)
   section = g_menu_new ();
   g_menu_append (section, _("Folder Size"), "win.folder-size");
   g_menu_append (section, _("Properties"), "win.properties");
+#ifdef G_OS_WIN32
+  g_menu_append (section, _("Windows Properties"), "win.windows-properties");
+#endif
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -6022,38 +6089,48 @@ mc_window_is_busy (GtkWidget *window)
   return w != NULL && w->busy;
 }
 
+/* Is `uri` the folder `root`, or in it? GIO cannot tell of the places of the
+ * plugins. */
+static gboolean
+is_in_location (const gchar *uri, const gchar *root)
+{
+  GFile   *file, *top;
+  gboolean in;
+  gsize    n = strlen (root);
+
+  if (mc_vfs_for_uri (uri) != mc_vfs_gio ())
+    {
+      while (n > 0 && root[n - 1] == '/')
+        n--;
+      return strncmp (uri, root, n) == 0 &&
+             (uri[n] == '\0' || uri[n] == '/');
+    }
+  file = g_file_new_for_uri (uri);
+  top = g_file_new_for_uri (root);
+  in = g_file_equal (file, top) || g_file_has_prefix (file, top);
+  g_object_unref (top);
+  g_object_unref (file);
+  return in;
+}
+
 /* Plugins unmount only after panels have left the location. */
 gboolean
 mc_window_leave_location (GtkWidget *window, const gchar *uri)
 {
   McWindow *w = get_data (window);
-  GFile *root;
-  guint i;
+  guint     i;
 
   if (w == NULL || w->busy || uri == NULL)
     return FALSE;
-  root = g_file_new_for_uri (uri);
   for (i = 0; i < 2; i++)
-    {
-      GFile *file = g_file_new_for_uri (mc_panel_get_location (w->panels[i]));
+    if (is_in_location (mc_panel_get_location (w->panels[i]), uri))
+      {
+        gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
 
-      if (g_file_equal (file, root) || g_file_has_prefix (file, root))
-        {
-          gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
-
-          mc_panel_set_location (w->panels[i], home);
-          g_free (home);
-          g_object_unref (file);
-          file = g_file_new_for_uri (mc_panel_get_location (w->panels[i]));
-          if (g_file_equal (file, root) || g_file_has_prefix (file, root))
-            {
-              g_object_unref (file);
-              g_object_unref (root);
-              return FALSE;
-            }
-        }
-      g_object_unref (file);
-    }
-  g_object_unref (root);
+        mc_panel_set_location (w->panels[i], home);
+        g_free (home);
+        if (is_in_location (mc_panel_get_location (w->panels[i]), uri))
+          return FALSE;
+      }
   return TRUE;
 }

@@ -1,6 +1,12 @@
-/* ssh-places.c - Go > SSH Places, using GIO or a local sshfs mount. */
+/* ssh-places.c - Go > SSH Places, using GIO or a local sshfs mount; or, built
+ * with SSH_BUILTIN as on Windows, the SFTP of the plugin itself. */
 #include <mc-plugin.h>
 #include "ssh-places-core.h"
+#ifdef SSH_BUILTIN
+#include "../sftp/sftp-core.h"
+#endif
+
+#include <string.h>
 
 #include "../plugin-i18n.h"
 
@@ -19,7 +25,11 @@ typedef struct {
   SshPlace *pending;
   gchar *uri;
   gboolean busy, closed, unmounting, held;
-  guint timer;          /* the clock of a GVfs connection */
+#ifdef SSH_BUILTIN
+  SftpAnswer answer;
+  gchar *fingerprint;
+#endif
+  guint timer;          /* the clock of a connection */
   gboolean timed_out;
 } PlacesDialog;
 
@@ -60,6 +70,17 @@ clock_stop (PlacesDialog *d)
   d->timer = 0;
 }
 
+#ifdef SSH_BUILTIN
+static gboolean
+place_connected (const SshPlace *p)
+{
+  gchar   *uri = ssh_place_uri (p);
+  gboolean there = sftp_is_connected (uri);
+
+  g_free (uri);
+  return there;
+}
+#else
 /* The GVfs connection already there for this place, if any: its host,
  * user and port the same. Read from the volume monitor, without asking
  * the server anything. */
@@ -104,6 +125,7 @@ place_connected (const SshPlace *p)
   g_clear_object (&mount);
   return found;
 }
+#endif
 
 static void
 free_dialog (gpointer data)
@@ -114,6 +136,9 @@ free_dialog (gpointer data)
   g_ptr_array_unref (d->places);
   g_free (d->path);
   g_free (d->uri);
+#ifdef SSH_BUILTIN
+  g_free (d->fingerprint);
+#endif
   ssh_place_free (d->pending);
   g_clear_object (&d->cancel);
   g_object_unref (d->parent);
@@ -286,6 +311,140 @@ finished (PlacesDialog *d, GError *error)
     gtk_widget_destroy (d->dialog);
 }
 
+#ifdef SSH_BUILTIN
+static void
+sftp_work (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+{
+  PlacesDialog *d = data;
+  GError       *error = NULL;
+
+  if (d->unmounting)
+    {
+      sftp_disconnect (d->uri);
+      d->answer = SFTP_CONNECTED;
+    }
+  else
+    d->answer = sftp_connect (d->uri, NULL, &d->fingerprint, cancel, &error);
+  if (error != NULL)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+/* The one question there is no way around: is it the right computer? */
+static gboolean
+ask_trust (PlacesDialog *d)
+{
+  GtkWidget *ask = gtk_message_dialog_new (
+      GTK_WINDOW (d->dialog), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+      _("“%s” is a server never seen before"), d->pending->host);
+  gint       answer;
+
+  gtk_message_dialog_format_secondary_text (
+      GTK_MESSAGE_DIALOG (ask),
+      _("Its key is\n%s\n\nIf who keeps the server gave you a key, it must be "
+        "this one. It will be remembered: if one day it is another, there "
+        "will be no connection."), d->fingerprint);
+  gtk_widget_set_name (ask, "ssh-trust");
+  gtk_dialog_add_buttons (GTK_DIALOG (ask), _("_Cancel"), GTK_RESPONSE_CANCEL,
+                          _("_Trust It"), GTK_RESPONSE_YES, NULL);
+  gtk_dialog_set_default_response (GTK_DIALOG (ask), GTK_RESPONSE_CANCEL);
+  answer = gtk_dialog_run (GTK_DIALOG (ask));
+  if (answer != GTK_RESPONSE_NONE)
+    gtk_widget_destroy (ask);
+  return answer == GTK_RESPONSE_YES;
+}
+
+static void start_sftp (PlacesDialog *d);
+
+static void
+sftp_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  PlacesDialog *d = data;
+  GError       *error = NULL;
+
+  clock_stop (d);
+  g_task_propagate_boolean (G_TASK (result), &error);
+  if (d->answer == SFTP_NEW_SERVER && !d->closed)
+    {
+      g_clear_error (&error);
+      if (!ask_trust (d) || d->closed)
+        g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_CANCELLED,
+                             _("Not connected."));
+      else if (sftp_trust (d->uri, d->fingerprint, &error))
+        {
+          start_sftp (d);
+          return;
+        }
+    }
+  /* The panel asks for the password, when it goes there. */
+  else if (d->answer == SFTP_ASKS_PASSWORD)
+    g_clear_error (&error);
+  finished (d, error);
+}
+
+static void
+start_sftp (PlacesDialog *d)
+{
+  GTask *task = g_task_new (d->dialog, d->cancel, sftp_done, d);
+
+  g_clear_pointer (&d->fingerprint, g_free);
+  d->answer = SFTP_FAILED;
+  d->timed_out = FALSE;
+  clock_start (d);
+  g_task_set_check_cancellable (task, FALSE);
+  g_task_set_task_data (task, d, NULL);
+  g_task_run_in_thread (task, sftp_work);
+  g_object_unref (task);
+}
+
+static void
+connect_place (PlacesDialog *d, gboolean unmounting)
+{
+  GError   *error = NULL;
+  SshPlace *p = read_fields (d);
+
+  if (ssh_place_validate (p, &error) && unmounting)
+    {
+      SshPlace top = *p;
+      gchar   *uri, *plain;
+
+      top.folder = (gchar *) "/";
+      uri = ssh_place_uri (&top);
+      /* The same server, written without its usual port. */
+      plain = g_str_has_suffix (uri, ":22/")
+                  ? g_strndup (uri, strlen (uri) - 4) : g_strdup (uri);
+      if (!host->leave_location (d->parent, uri) ||
+          !host->leave_location (d->parent, plain))
+        g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_BUSY,
+                             _("The panels could not leave this location, or a file operation is still running."));
+      g_free (plain);
+      g_free (uri);
+    }
+  if (error != NULL)
+    {
+      gtk_label_set_text (GTK_LABEL (d->problem), error->message);
+      g_clear_error (&error);
+      ssh_place_free (p);
+      return;
+    }
+  g_free (d->uri);
+  d->uri = ssh_place_uri (p);
+  d->pending = p;
+  d->unmounting = unmounting;
+  d->cancel = g_cancellable_new ();
+  set_busy (d, TRUE);
+  gtk_label_set_text (GTK_LABEL (d->problem),
+                      unmounting ? _("Disconnecting…") : _("Connecting…"));
+  if (g_application_get_default () != NULL)
+    {
+      g_application_hold (g_application_get_default ());
+      d->held = TRUE;
+    }
+  start_sftp (d);
+}
+#else
 static void
 sshfs_work (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
 {
@@ -524,6 +683,7 @@ failed:
   g_clear_error (&error);
   ssh_place_free (p);
 }
+#endif
 
 static void
 response (GtkDialog *dialog, gint id, gpointer data)
@@ -601,7 +761,11 @@ activate (const McSelection *selection, gpointer data)
   gtk_widget_set_name (d->port, "ssh-port");
   gtk_grid_attach (GTK_GRID (d->grid), gtk_label_new (_("Port:")), 0, 5, 1, 1);
   gtk_grid_attach (GTK_GRID (d->grid), d->port, 1, 5, 1, 1);
+#ifdef SSH_BUILTIN
+  label = gtk_label_new (_("Keys and the SSH agent are tried first. A password is asked for in the window, and forgotten when the connection is closed. Save keeps a connection for next time."));
+#else
   label = gtk_label_new (_("Keys and the SSH agent are tried first. Passwords are requested by GVfs or an SSH prompt helper and are never saved. Save keeps a connection for next time."));
+#endif
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   gtk_label_set_max_width_chars (GTK_LABEL (label), 65);
   gtk_container_add (GTK_CONTAINER (area), label);
@@ -624,10 +788,19 @@ static const McAction action = {
   .activate = activate,
 };
 
+#ifdef SSH_BUILTIN
+MC_PLUGIN_DEFINE ("ssh-places", N_ ("Files of a server, over SSH"), "2.0")
+#else
 MC_PLUGIN_DEFINE ("ssh-places", N_ ("Saved SSH folders through GVfs or sshfs"), "1.0")
+#endif
 {
   plugin_translate = host_api->translate;
   host = host_api;
+#ifdef SSH_BUILTIN
+  host->register_vfs (sftp_vfs ());
+  host->register_vfs_lock (sftp_vfs (), sftp_lock ());
+  host->register_vfs_batch (sftp_vfs (), sftp_batch ());
+#endif
   host->register_menu_action (&action);
   return TRUE;
 }

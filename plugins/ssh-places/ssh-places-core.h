@@ -16,6 +16,8 @@ typedef enum { SSH_BACKEND_NONE, SSH_BACKEND_GVFS, SSH_BACKEND_SSHFS } SshBacken
 
 void       ssh_place_free (SshPlace *place);
 gboolean   ssh_place_validate (const SshPlace *place, GError **error);
+/* With brackets around an IPv6 address. */
+gchar     *ssh_place_remote_host (const SshPlace *place);
 gchar     *ssh_place_uri (const SshPlace *place);
 gchar     *ssh_places_path (void);
 GPtrArray *ssh_places_load (const gchar *path, GError **error);

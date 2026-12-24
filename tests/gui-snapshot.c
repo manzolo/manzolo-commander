@@ -2134,7 +2134,7 @@ test_checksums (void)
   /* On a tab of their own; nothing read until asked. */
   CHECK (!gtk_widget_get_mapped (calculate));
   gtk_notebook_set_current_page (
-      GTK_NOTEBOOK (named (dialog, "properties-pages")), 1);
+      GTK_NOTEBOOK (named (dialog, "properties-pages")), -1);
   CHECK (gtk_widget_get_mapped (calculate));
   CHECK (g_strcmp0 (label_of (dialog, "checksum-sha-256"), "") == 0);
   CHECK (!gtk_widget_get_sensitive (named (dialog, "copy-sha-256")));

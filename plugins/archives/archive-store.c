@@ -475,7 +475,7 @@ add_listed (Store *store, GHashTable *fields)
       piece.crc = (guint32) g_ascii_strtoull (crc, NULL, 16);
       piece.has_crc = TRUE;
     }
-  archive_entry_set_pathname_utf8 (entry, path);
+  set_entry_name (entry, path);
   archive_entry_set_filetype (entry, folder ? AE_IFDIR
                                             : link ? AE_IFLNK : AE_IFREG);
   archive_entry_set_perm (entry, folder ? 0755 : 0644);
@@ -1180,7 +1180,7 @@ copy_kept (Store *store, Writing *w)
           gchar *named = node->children != NULL
               ? g_strconcat (path, "/", NULL) : g_strdup (path);
 
-          archive_entry_set_pathname_utf8 (entry, named);
+          set_entry_name (entry, named);
           g_free (named);
           g_free (path);
         }
@@ -1271,7 +1271,7 @@ write_new (Node *folder, Writing *w)
           gchar                *named = node->children != NULL
               ? g_strconcat (path, "/", NULL) : g_strdup (path);
 
-          archive_entry_set_pathname_utf8 (entry, named);
+          set_entry_name (entry, named);
           archive_entry_set_filetype (entry, node->children != NULL ? AE_IFDIR
                                                                     : AE_IFREG);
           archive_entry_set_perm (entry, node->mode);

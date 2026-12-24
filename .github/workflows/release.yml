@@ -62,6 +62,7 @@ jobs:
             mingw-w64-ucrt-x86_64-poppler
             mingw-w64-ucrt-x86_64-poppler-data
             mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-libssh2
             mingw-w64-ucrt-x86_64-librsvg
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
       - name: Build

@@ -1870,6 +1870,136 @@ test_locked (void)
   g_free (seven);
 }
 
+/* A link in the other panel: made, seen there, and never over something. */
+static void
+press_ok_named (gpointer name)
+{
+  gtk_entry_set_text (GTK_ENTRY (in_sheet ("link-name")), name);
+  mc_sheet_accept (open_sheet ());
+}
+
+static void
+link_twice (void)
+{
+  GtkWidget *name = in_sheet ("link-name");
+
+  CHECK (name != NULL);
+  take_picture (window (), "tools-link.png");
+  /* The name is taken: it stays, and says so. */
+  gtk_entry_set_text (GTK_ENTRY (name), "taken");
+  mc_sheet_accept (open_sheet ());
+  CHECK (open_sheet () != NULL);
+  CHECK (g_strcmp0 (mc_sheet_get_problem (open_sheet ()),
+                    "“taken” is there already") == 0);
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (in_sheet ("link-relative")),
+                                TRUE);
+  press_ok_named ((gpointer) "way");
+}
+
+static void
+test_link (void)
+{
+  gchar *path = path_of ("link/there/way"), *target;
+
+  write_file ("link/here/report.txt", "contents");
+  write_file ("link/there/taken", "precious");
+  show (0, "link/here");
+  show (1, "link/there");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "report.txt");
+  plugin_action ("links.create", link_twice);
+  target = g_file_read_link (path, NULL);
+  CHECK (g_strcmp0 (target, "../here/report.txt") == 0);
+  CHECK (file_is ("link/there/way", "contents"));
+  CHECK (file_is ("link/there/taken", "precious"));
+  WAIT_FOR (mc_panel_get_n_entries (panel (1)) == 2);
+  g_free (target);
+  g_free (path);
+}
+
+/* The second page of Properties: by its boxes, by its number, applied. */
+static void
+change_permissions (GtkWidget *dialog)
+{
+  GtkWidget *number = named (dialog, "permissions-number");
+  GtkWidget *apply = named (dialog, "permissions-apply");
+  GtkWidget *run = named (dialog, "permission-2");
+  GtkWidget *others = named (dialog, "permission-6");
+  gchar     *path = path_of ("rights/script.sh");
+  GStatBuf   st;
+
+  CHECK (number != NULL && apply != NULL && run != NULL && others != NULL);
+  gtk_notebook_set_current_page (
+      GTK_NOTEBOOK (named (dialog, "properties-pages")), 1);
+  CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (number)), "644") == 0);
+  CHECK (!gtk_widget_get_sensitive (apply));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (run), TRUE);
+  CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (number)), "744") == 0);
+  gtk_entry_set_text (GTK_ENTRY (number), "798");
+  CHECK (!gtk_widget_get_sensitive (apply));
+  gtk_entry_set_text (GTK_ENTRY (number), "4750");
+  CHECK (!gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (others)));
+  /* Nothing yet */
+  CHECK (g_stat (path, &st) == 0 && (st.st_mode & 07777) == 0644);
+  take_picture (dialog, "tools-permissions.png");
+  gtk_button_clicked (GTK_BUTTON (apply));
+  CHECK (g_stat (path, &st) == 0 && (st.st_mode & 07777) == 04750);
+  CHECK (g_strcmp0 (gtk_label_get_text (GTK_LABEL (
+                        named (dialog, "permissions-status"))),
+                    "Permissions changed.") == 0);
+  CHECK (g_strcmp0 (gtk_label_get_text (GTK_LABEL (
+                        named (dialog, "property-permissions"))),
+                    "rwxr-x--- (4750)") == 0);
+  /* The boxes leave alone what has no box. */
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (run), FALSE);
+  gtk_button_clicked (GTK_BUTTON (apply));
+  CHECK (g_stat (path, &st) == 0 && (st.st_mode & 07777) == 04650);
+  /* Another file in its place: not that one. */
+  {
+    gchar *other = path_of ("rights/other");
+
+    write_file ("rights/other", "x");
+    g_chmod (other, 0600);
+    CHECK (g_rename (other, path) == 0);
+    gtk_entry_set_text (GTK_ENTRY (number), "777");
+    gtk_button_clicked (GTK_BUTTON (apply));
+    CHECK (g_stat (path, &st) == 0 && (st.st_mode & 07777) == 0600);
+    g_free (other);
+  }
+  g_free (path);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+}
+
+/* A link has no rights of its own: no page for it. */
+static void
+no_permissions (GtkWidget *dialog)
+{
+  CHECK (named (dialog, "permissions-page") == NULL);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+}
+
+static void
+test_permissions (void)
+{
+  gchar *path;
+
+  write_file ("rights/script.sh", "#!/bin/sh\n");
+  path = path_of ("rights/script.sh");
+  g_chmod (path, 0644);
+  show (0, "rights");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "script.sh");
+  g_timeout_add (50, when_open, change_permissions);
+  win_action ("properties");
+  WAIT_FOR (open_dialog () == NULL);
+  g_free (path);
+  show (0, "link/there");
+  mc_panel_select_name (panel (0), "way");
+  g_timeout_add (50, when_open, no_permissions);
+  win_action ("properties");
+  WAIT_FOR (open_dialog () == NULL);
+}
+
 /* The first menu of the bar, as it is written. */
 static gboolean
 first_menu_is (const gchar *text)
@@ -2085,7 +2215,8 @@ run_all (gpointer unused)
   static void (*const tests[]) (void) = {
     test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
     test_compare,
-    test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_terminal,
+    test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_link,
+    test_permissions, test_terminal,
     test_language,
   };
   guint i;

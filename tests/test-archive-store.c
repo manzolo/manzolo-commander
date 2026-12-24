@@ -286,7 +286,7 @@ test_change (gconstpointer data)
   g_stat (path, &before);
   store = open_store (name);
   g_assert_cmpstr (store_read_only (store), ==, NULL);
-  put (store, "dir/new è.txt", "omega", FALSE);
+  put (store, "dir/new è 日本.txt", "omega", FALSE);
   put (store, "a.txt", "alpha two", TRUE);
   g_assert_true (store_make_folder (store, "made", &error));
   g_assert_true (store_make_folder (store, "made/in", &error));
@@ -301,7 +301,7 @@ test_change (gconstpointer data)
   g_assert_no_error (error);
   store_free (store);
   HAS (name, "a.txt=alpha two (new) dir/= dir/moved/c.txt=delta "
-             "dir/new è.txt=omega (new) dir/perché.txt=gamma "
+             "dir/new è 日本.txt=omega (new) dir/perché.txt=gamma "
              "implied/= (new) link=-> dir/b.txt made/= (new) "
              "made/in/= (new) made/in/x= (new)");
   g_stat (path, &after);
@@ -309,7 +309,7 @@ test_change (gconstpointer data)
   /* and once more, on what was written here */
   store = open_store (name);
   g_assert_cmpstr (store_read_only (store), ==, NULL);
-  CONTAINS (store, "dir/new è.txt", "omega", NULL);
+  CONTAINS (store, "dir/new è 日本.txt", "omega", NULL);
   CONTAINS (store, "dir/perché.txt", "gamma", NULL);
   store_free (store);
   no_leftovers ();

@@ -22,14 +22,15 @@ if poppler.found()
   )
 endif
 
-# Compress…: zip and tar.gz through libarchive, where it is there. Not on
-# Windows yet: it walks the folders with openat() and its family, which
-# Windows does not have.
+# Compress…: zip, 7z and tar through libarchive, where it is there. The
+# folders are walked in a way of each system.
 libarchive = dependency('libarchive', required: false)
-have_compress = libarchive.found() and not on_windows
+have_compress = libarchive.found()
 if have_compress
   compress_core = static_library('compress-core',
-    'compress/compress-core.c', 'seven-zip.c', 'plugin-i18n.c',
+    'compress/compress-core.c',
+    on_windows ? 'compress/compress-windows.c' : 'compress/compress-unix.c',
+    'seven-zip.c', 'plugin-i18n.c',
     dependencies: [gtk, libarchive],
     pic: true,
   )
@@ -44,7 +45,8 @@ if have_compress
   )
   # The archives it makes, read back: no display needed.
   test('compress',
-    executable('test-compress', '..' / 'tests' / 'test-compress.c',
+    executable('test-compress',
+      '..' / 'tests' / (on_windows ? 'test-compress-windows.c' : 'test-compress.c'),
       include_directories: include_directories('.'),
       link_with: compress_core,
       dependencies: [gtk, libarchive],
@@ -177,10 +179,68 @@ if gstreamer.found()
   )
 endif
 
+# The files of a server with no help from the system: part of SSH Places
+# on Windows. Elsewhere GVfs or sshfs do it, and this is only tried.
+libssh2 = dependency('libssh2', version: '>= 1.11', required: on_windows)
+if libssh2.found()
+  sftp_core = static_library('sftp-core',
+    'sftp/sftp-core.c', 'sftp/known-hosts.c', 'plugin-i18n.c',
+    include_directories: public_inc,
+    dependencies: [gtk, libssh2],
+    pic: true,
+  )
+  test_sftp = executable('test-sftp', '..' / 'tests' / 'test-sftp.c',
+    include_directories: include_directories('sftp'),
+    link_with: sftp_core,
+    dependencies: [core_dep, libssh2],
+  )
+  ssh_builtin_sources = files('ssh-places/ssh-places.c',
+                              'ssh-places/ssh-places-core.c')
+  if on_windows
+    ssh_builtin_plugin = shared_module('ssh-places', ssh_builtin_sources,
+      include_directories: public_inc,
+      c_args: '-DSSH_BUILTIN',
+      link_with: sftp_core,
+      dependencies: [gtk, libssh2],
+      name_prefix: '',
+      install: true,
+      install_dir: plugin_dir,
+    )
+    test('sftp', test_sftp)
+  else
+    test('sftp', find_program('..' / 'tests' / 'sftp.sh'), args: test_sftp)
+  endif
+endif
+
 if not on_windows
+# Symbolic links to the selected items, in the other panel.
+links_core = static_library('links-core',
+  'links/links-core.c', 'plugin-i18n.c',
+  dependencies: gtk,
+  pic: true,
+)
+links_plugin = shared_module('links',
+  'links/links.c',
+  include_directories: public_inc,
+  link_with: links_core,
+  dependencies: gtk,
+  name_prefix: '',
+  install: true,
+  install_dir: plugin_dir,
+)
+test('links',
+  executable('test-links', '..' / 'tests' / 'test-links.c',
+    include_directories: include_directories('links'),
+    link_with: links_core,
+    dependencies: gtk,
+  ),
+)
+unix_plugins += links_plugin
+
 # Saved SSH folders, with sshfs where the GIO SFTP backend is missing.
 ssh_places_core = static_library('ssh-places-core',
-  'ssh-places/ssh-places-core.c', 'plugin-i18n.c',
+  'ssh-places/ssh-places-core.c', 'ssh-places/ssh-places-sshfs.c',
+  'plugin-i18n.c',
   dependencies: gtk,
   pic: true,
 )

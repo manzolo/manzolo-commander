@@ -3,6 +3,7 @@
 #ifndef UTF8_NAMES_H
 #define UTF8_NAMES_H
 
+#include <archive_entry.h>
 #include <glib.h>
 #ifdef G_OS_UNIX
 #include <langinfo.h>
@@ -44,5 +45,40 @@ utf8_end (locale_t before)
 #else
 #define WITH_UTF8(result, call) result = call
 #endif
+
+/* The name in an entry to be written. On Windows as wide letters, the only
+ * ones that every kind of archive gets there from: from UTF-8 a 7z would go
+ * through the language of the system, and lose what that cannot write. */
+static inline void
+set_entry_name (struct archive_entry *entry, const gchar *name)
+{
+#ifdef G_OS_WIN32
+  gunichar2 *wide = g_utf8_to_utf16 (name, -1, NULL, NULL, NULL);
+
+  if (wide != NULL)
+    archive_entry_copy_pathname_w (entry, (const wchar_t *) wide);
+  else
+    archive_entry_set_pathname_utf8 (entry, name);
+  g_free (wide);
+#else
+  archive_entry_set_pathname_utf8 (entry, name);
+#endif
+}
+
+static inline void
+set_entry_symlink (struct archive_entry *entry, const gchar *target)
+{
+#ifdef G_OS_WIN32
+  gunichar2 *wide = g_utf8_to_utf16 (target, -1, NULL, NULL, NULL);
+
+  if (wide != NULL)
+    archive_entry_copy_symlink_w (entry, (const wchar_t *) wide);
+  else
+    archive_entry_set_symlink_utf8 (entry, target);
+  g_free (wide);
+#else
+  archive_entry_set_symlink_utf8 (entry, target);
+#endif
+}
 
 #endif

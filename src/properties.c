@@ -3,6 +3,8 @@
 
 #include "checksums.h"
 #include "i18n.h"
+#include "permissions.h"
+#include "window.h"
 
 static void
 row_free (gpointer data)
@@ -494,6 +496,21 @@ query (const McEntry *entry)
   return info;
 }
 
+/* The new permissions, on the first page and in the panels. */
+static void
+on_permissions (guint32 mode, gpointer user_data)
+{
+  GtkLabel  *value = user_data;
+  gchar     *text = format_mode (mode);
+  GtkWindow *dialog = GTK_WINDOW (gtk_widget_get_toplevel (GTK_WIDGET (value)));
+  GtkWindow *parent = gtk_window_get_transient_for (dialog);
+
+  gtk_label_set_text (value, text);
+  g_free (text);
+  if (parent != NULL)
+    mc_window_refresh (GTK_WIDGET (parent));
+}
+
 GtkWidget *
 mc_properties_show (GtkWindow *parent, const McEntry *entry,
                     const McDirSize *size)
@@ -503,6 +520,7 @@ mc_properties_show (GtkWindow *parent, const McEntry *entry,
   gchar     *name = g_filename_display_name (entry->name);
   gchar     *title = g_strdup_printf (_("Properties of “%s”"), name);
   GtkWidget *dialog, *grid, *icon, *size_label = NULL;
+  GtkWidget *mode_label = NULL, *sums = NULL, *permissions = NULL;
   GIcon     *gicon = mc_entry_get_icon (entry);
   guint      i;
 
@@ -551,22 +569,36 @@ mc_properties_show (GtkWindow *parent, const McEntry *entry,
       gtk_grid_attach (GTK_GRID (grid), value, 1, (gint) i + 1, 1, 1);
       if (g_str_equal (row->key, "size"))
         size_label = value;
+      if (g_str_equal (row->key, "permissions"))
+        mode_label = value;
       g_free (widget_name);
     }
 
   /* A file, or a link to one (what is read is what it points to): its
    * checksums on a tab of their own, or the window would not fit. */
   if (!entry->is_dir && mc_vfs_for_uri (entry->uri)->open_read != NULL)
+    sums = checksums_part (dialog, entry);
+  if (mode_label != NULL)
+    permissions = mc_permissions_page (entry, info, on_permissions,
+                                       mode_label);
+  if (sums != NULL || permissions != NULL)
     {
       GtkWidget *pages = gtk_notebook_new ();
-      GtkWidget *sums = checksums_part (dialog, entry);
 
       gtk_widget_set_name (pages, "properties-pages");
-      g_object_set (sums, "margin-top", 18, NULL);
       gtk_notebook_append_page (GTK_NOTEBOOK (pages), grid,
                                 gtk_label_new_with_mnemonic (_("_General")));
-      gtk_notebook_append_page (GTK_NOTEBOOK (pages), sums,
-                                gtk_label_new_with_mnemonic (_("C_hecksums")));
+      if (permissions != NULL)
+        gtk_notebook_append_page (
+            GTK_NOTEBOOK (pages), permissions,
+            gtk_label_new_with_mnemonic (_("_Permissions")));
+      if (sums != NULL)
+        {
+          g_object_set (sums, "margin-top", 18, NULL);
+          gtk_notebook_append_page (
+              GTK_NOTEBOOK (pages), sums,
+              gtk_label_new_with_mnemonic (_("C_hecksums")));
+        }
       g_object_set (pages, "margin", 8, NULL);
       gtk_container_add (
           GTK_CONTAINER (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),

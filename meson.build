@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.19.1',
+  version: '0.20.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -17,6 +17,13 @@ on_windows = host_machine.system() == 'windows'
 # GTK3 brings GLib and GIO; GModule (part of GLib) loads the plugins.
 gtk = dependency('gtk+-3.0', version: '>= 3.22')
 gmodule = dependency('gmodule-2.0')
+# The windows of Windows itself: the Recycle Bin, Properties.
+shell_libs = []
+if on_windows
+  foreach name : ['shell32', 'ole32', 'uuid']
+    shell_libs += meson.get_compiler('c').find_library(name)
+  endforeach
+endif
 
 plugin_dir = get_option('prefix') / get_option('libdir') / 'manzolo-commander' / 'plugins'
 
@@ -68,6 +75,7 @@ core = static_library('commander-core',
   'src/panel.c',
   'src/pathbar.c',
   'src/pathhints.c',
+  'src/permissions.c',
   'src/plugin.c',
   'src/preview.c',
   'src/properties.c',
@@ -82,13 +90,14 @@ core = static_library('commander-core',
   'src/vfs.c',
   'src/vfs-gio.c',
   'src/window.c',
+  (on_windows ? ['src/winshell.c'] : []),
   include_directories: [public_inc, include_directories('src')],
-  dependencies: [gtk, gmodule],
+  dependencies: [gtk, gmodule] + shell_libs,
 )
 core_dep = declare_dependency(
   link_with: core,
   include_directories: [public_inc, include_directories('src')],
-  dependencies: [gtk, gmodule],
+  dependencies: [gtk, gmodule] + shell_libs,
 )
 
 # On Windows: the icon inside the .exe, and no console window behind it.
@@ -120,6 +129,25 @@ legacy_plugin = shared_module('legacy-v3', 'tests/plugins/legacy-v3.c',
   dependencies: gtk,
   name_prefix: '',
 )
+
+# SSH Places as it is on Windows: only tried here, and not beside the other
+# one, which would be loaded with it.
+if libssh2.found() and not on_windows
+  ssh_builtin_plugin = shared_module('ssh-places-builtin', ssh_builtin_sources,
+    include_directories: public_inc,
+    c_args: '-DSSH_BUILTIN',
+    link_with: sftp_core,
+    dependencies: [gtk, libssh2],
+    name_prefix: '',
+  )
+  test('sftp-dialog', find_program('tests' / 'sftp.sh'),
+    args: [executable('test-sftp-dialog', 'tests' / 'test-sftp-dialog.c',
+             dependencies: core_dep), ssh_builtin_plugin],
+    env: ['MC_TEST_SFTP_PORT=22023'],
+    timeout: 60,
+    suite: 'window',
+  )
+endif
 
 # Every plugin built here: "meson test" builds only what the tests depend
 # on, and the tests count and use them all.
@@ -235,6 +263,7 @@ install_data(
   'data' / 'toolbar' / 'forward.svg',
   'data' / 'toolbar' / 'hidden.svg',
   'data' / 'toolbar' / 'home.svg',
+  'data' / 'toolbar' / 'link.svg',
   'data' / 'toolbar' / 'lock.svg',
   'data' / 'toolbar' / 'move.svg',
   'data' / 'toolbar' / 'new-folder.svg',

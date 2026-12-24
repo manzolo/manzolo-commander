@@ -60,6 +60,7 @@ gboolean compress_run (const gchar *archive_path, const CompressOptions *options
                        CompressProgress progress, gpointer user_data,
                        GCancellable *cancellable, GError **error);
 
+#ifdef G_OS_UNIX
 /* For the tests: the function that makes the hard link (linkat()). One
  * that fails with EPERM is a disk without hard links, as FAT. */
 extern gint (*compress_link_at) (gint olddirfd, const char *oldpath,
@@ -68,5 +69,6 @@ extern gint (*compress_link_at) (gint olddirfd, const char *oldpath,
 /* For the tests: called with a file's path after it was looked at and
  * before it is opened, the moment a swap would go unseen. NULL: nothing. */
 extern void (*compress_before_open) (const gchar *path);
+#endif
 
 #endif

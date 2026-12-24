@@ -1053,9 +1053,6 @@ msgstr "Niente da modificare qui: il cursore è su “..”"
 msgid "F4 edits files: “%s” is a folder"
 msgstr "F4 modifica i file: “%s” è una cartella"
 
-msgid "The Recycle Bin is opened from Windows: F8 moves files there, but this program cannot show what it holds"
-msgstr "Il Cestino si apre da Windows: F8 ci sposta i file, ma questo programma non può mostrarne il contenuto"
-
 msgid "The wastebasket cannot be opened here (GVfs is not installed)"
 msgstr "Qui il cestino non si può aprire (GVfs non è installato)"
 
@@ -1808,3 +1805,201 @@ msgstr "Qui non si possono creare archivi di questo tipo"
 
 msgid "The archive changed meanwhile: try again"
 msgstr "Intanto l’archivio è cambiato: riprova"
+
+msgid "%s is a link that cannot be put into an archive"
+msgstr "%s è un collegamento che non si può mettere in un archivio"
+
+msgid "%s holds a name that is not valid text"
+msgstr "%s contiene un nome che non è un testo valido"
+
+msgid "Link to %s"
+msgstr "Collegamento a %s"
+
+msgid "“%s” is there already"
+msgstr "“%s” c'è già"
+
+msgid "The disk of that folder cannot hold links"
+msgstr "Il disco di quella cartella non può contenere collegamenti"
+
+msgid "No link can be made there"
+msgstr "Lì non si possono creare collegamenti"
+
+msgid "The other panel does not show a folder of this computer: links are made where it is."
+msgstr "L'altro pannello non mostra una cartella di questo computer, ed è lì che si crea il collegamento."
+
+msgid "Link to “%s”"
+msgstr "Collegamento a “%s”"
+
+msgid "Links to %u items"
+msgstr "Collegamenti a %u elementi"
+
+msgid "In"
+msgstr "In"
+
+msgid "_Relative path: still good if both folders are moved together"
+msgstr "Percorso _relativo: vale ancora se le due cartelle si spostano insieme"
+
+msgid "Create Link"
+msgstr "Crea collegamento"
+
+msgid "Link made in %s"
+msgstr "Collegamento creato in %s"
+
+msgid "%u links made in %s"
+msgstr "%u collegamenti creati in %s"
+
+msgid "Create Link in the Other Panel…"
+msgstr "Crea collegamento nell'altro pannello…"
+
+msgid "Symbolic links to the selected items"
+msgstr "Collegamenti simbolici agli elementi selezionati"
+
+msgid "The connection was lost"
+msgstr "La connessione è caduta"
+
+msgid "The server does not answer"
+msgstr "Il server non risponde"
+
+msgid "The server does not let in"
+msgstr "Il server non fa entrare"
+
+msgid "The server takes only a key, and none of those here is good: one that has a password must be in the SSH agent"
+msgstr "Il server accetta solo una chiave, e nessuna di quelle di questo computer va bene: una chiave con la password deve essere nell'agente SSH"
+
+msgid "The server asks for a password"
+msgstr "Il server chiede una password"
+
+msgid "The server does not take passwords"
+msgstr "Il server non accetta password"
+
+msgid "%s is a server never seen before: connect to it from Go › SSH Places"
+msgstr "%s è un server mai visto prima: collegati da Vai › Posizioni SSH"
+
+msgid "The key of %s is NOT the one known: another computer may be in its place. Not connected. (Its key now: %s. If it was changed for good, take its line out of %s)"
+msgstr "La chiave di %s NON è quella conosciuta: al suo posto può esserci un altro computer. Non connesso. (La sua chiave ora: %s. Se è stata cambiata davvero, togli la sua riga da %s)"
+
+msgid "The list of the known servers cannot be read: %s"
+msgstr "L'elenco dei server conosciuti non si può leggere: %s"
+
+msgid "The server lets in, but gives no files"
+msgstr "Il server fa entrare, ma non dà i file"
+
+msgid "Not the address of a server: %s"
+msgstr "Non è l'indirizzo di un server: %s"
+
+msgid "The server has shown another key: try again"
+msgstr "Il server ha mostrato un'altra chiave: riprova"
+
+msgid "the server refused"
+msgstr "il server ha rifiutato"
+
+msgid "there is no such file or folder"
+msgstr "il file o la cartella non c'è"
+
+msgid "permission denied"
+msgstr "permesso negato"
+
+msgid "it is there already"
+msgstr "c'è già"
+
+msgid "the server cannot do it"
+msgstr "il server non sa farlo"
+
+msgid "there is no more room"
+msgstr "non c'è più spazio"
+
+msgid "the folder is not empty"
+msgstr "la cartella non è vuota"
+
+msgid "Files of a server, over SSH"
+msgstr "File di un server, attraverso SSH"
+
+msgid "“%s” is a server never seen before"
+msgstr "“%s” è un server mai visto prima"
+
+msgid "Its key is\n%s\n\nIf who keeps the server gave you a key, it must be this one. It will be remembered: if one day it is another, there will be no connection."
+msgstr "La sua chiave è\n%s\n\nSe chi gestisce il server te ne ha data una, deve essere questa. Verrà ricordata: se un giorno sarà un'altra, non ci si collegherà."
+
+msgid "_Trust It"
+msgstr "_Fidati"
+
+msgid "Not connected."
+msgstr "Non connesso."
+
+msgid "Keys and the SSH agent are tried first. A password is asked for in the window, and forgotten when the connection is closed. Save keeps a connection for next time."
+msgstr "Si provano prima le chiavi e l'agente SSH. La password si chiede nella finestra e si dimentica quando la connessione si chiude. Salva conserva una connessione per la prossima volta."
+
+msgid "Another file has taken its place meanwhile"
+msgstr "Intanto un altro file ha preso il suo posto"
+
+msgid "Permissions changed."
+msgstr "Permessi cambiati."
+
+msgid "This disk did not take them all."
+msgstr "Questo disco non li ha accettati tutti."
+
+msgid "See the names"
+msgstr "Vedere i nomi"
+
+msgid "Read"
+msgstr "Leggere"
+
+msgid "Add and remove"
+msgstr "Aggiungere e togliere"
+
+msgid "Write"
+msgstr "Scrivere"
+
+msgid "Go in"
+msgstr "Entrare"
+
+msgid "Run as a program"
+msgstr "Eseguire"
+
+msgid "Owner (%s)"
+msgstr "Proprietario (%s)"
+
+msgid "Group (%s)"
+msgstr "Gruppo (%s)"
+
+msgid "Everyone else"
+msgstr "Tutti gli altri"
+
+msgid "As a _number"
+msgstr "Come _numero"
+
+msgid "_Apply"
+msgstr "_Applica"
+
+msgid "Only the owner can change them."
+msgstr "Li può cambiare solo il proprietario."
+
+msgid "Not on this system"
+msgstr "Non su questo sistema"
+
+msgid "the keys of this computer are not enough to get in"
+msgstr "le chiavi di questo computer non bastano per entrare"
+
+msgid "Recycle Bin"
+msgstr "Cestino"
+
+msgid "Windows knows only the files of its disks"
+msgstr "Windows conosce solo i file dei suoi dischi"
+
+msgid "A copy of “%s” is open, only to be read: to change it, copy it to this computer"
+msgstr "È aperta una copia di “%s”, solo da leggere: per modificarlo, copialo su questo computer"
+
+msgid "The Recycle Bin is emptied from its own window: Go › Wastebasket opens it"
+msgstr "Il Cestino si svuota dalla sua finestra: la apre Vai › Cestino"
+
+msgid "Windows Properties"
+msgstr "Proprietà di Windows"
+
+msgid "Windows did not open the Recycle Bin"
+msgstr "Windows non ha aperto il Cestino"
+
+msgid "Windows did not open its Properties: %s"
+msgstr "Windows non ha aperto le sue Proprietà: %s"
+
+msgid "%s closes the door at once: after some wrong passwords a server may do so for a while. Try again in a minute"
+msgstr "%s chiude subito la porta: dopo qualche password sbagliata un server può farlo per un po'. Riprova fra un minuto"

@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*View › Language*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.19.1: the two panels, the file operations and the plugin
+This is version 0.20.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -227,7 +227,14 @@ deleted, renamed or compressed, and what failed.
   background with a progress bar (closing the window stops it); each can be
   selected or copied with its button, and a checksum pasted in *Compare
   with* (in capitals too, or a whole line as `sha256sum` writes it) says
-  whether it matches and which one
+  whether it matches and which one. On Linux the *Permissions* tab changes
+  them, with nine boxes or the number, for what is yours: that file or folder
+  only, not what a folder holds
+- *Create Link in the Other Panel…* in the context menu (the `links` plugin,
+  on Linux): symbolic links to what is selected, with the whole path or a
+  relative one. A name that is taken is never written over
+- On Windows, *Go › Wastebasket* opens the Recycle Bin, and *Windows
+  Properties* in the context menu the window that Explorer shows
 - Back to the window, the local folders shown are read again: what other
   programs added, changed or removed appears, with the cursor, the marks
   and the scroll where they were. Nothing moves if nothing changed.
@@ -267,7 +274,13 @@ deleted, renamed or compressed, and what failed.
   use Disconnect to unmount them. Removing a saved connection does not unmount it.
   A server seen for the first time asks to accept its key (GVfs's dialog);
   with sshfs and no askpass helper the message says to do it once from a
-  terminal, and a key that changed is told apart from a wrong login
+  terminal, and a key that changed is told apart from a wrong login.
+  On Windows the program speaks SFTP itself (libssh2), with nothing to
+  install: a new server shows its key and asks if it is trusted, the known ones
+  are in `.ssh\known_hosts`, the same list as `ssh`; one whose key
+  has changed is refused. The agent of Windows and the keys in `.ssh` without a
+  password are tried first, then the password is asked for in the window and
+  kept in memory until Disconnect
 - Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
   is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
   or `dav://host/` in the path bar. The password, if one is needed, is asked
@@ -400,7 +413,7 @@ You need a C compiler, Meson, Ninja and the GTK3 development files
 | Distribution | Packages |
 |---|---|
 | Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
-| optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress and the archives), `7zip` when it runs (7z with a password) |
+| optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress and the archives), `libssh2-1-dev` and `openssh-server` (only to test the SFTP of Windows), `7zip` when it runs (7z with a password) |
 | Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
 | Arch | `sudo pacman -S base-devel meson gtk3` |
 
@@ -424,7 +437,7 @@ Other network protocols still need their GVfs backends.
 In an [MSYS2](https://www.msys2.org) UCRT64 shell:
 
 ```sh
-pacman -S zip mingw-w64-ucrt-x86_64-{gcc,meson,ninja,pkgconf,gtk3,librsvg,adwaita-icon-theme,poppler,poppler-data,libarchive}
+pacman -S zip mingw-w64-ucrt-x86_64-{gcc,meson,ninja,pkgconf,gtk3,librsvg,adwaita-icon-theme,poppler,poppler-data,libarchive,libssh2}
 meson setup build
 meson compile -C build
 meson test -C build --no-suite window --no-suite unix
@@ -600,6 +613,12 @@ None of these needs a display (Compress and the archives need libarchive):
 - `ssh-places`: saved connections, the sshfs commands and their arguments,
   wrong logins, unknown and changed server keys, cancellation, a mount
   folder that is not safe to use; fake `sshfs` and `fusermount3`, no network
+- `sftp`: the SFTP that Windows uses, against an `sshd` of its own on this
+  computer: known and changed keys, copies compared byte by byte, a silent
+  server, a lost connection; `sftp-dialog` (on its own Broadway display): the
+  dialog, from the question about the key to the password. Skipped where
+  `sshd` is missing
+- `links`: links made in a known tree, all or none, never over something
 - `ssh-places-dialog` (on its own Broadway display): the real *Go › SSH
   Places…* dialog, save, connect, both panels out on Disconnect
 - `media-player` (on its own Broadway display): the player of
@@ -650,6 +669,8 @@ src/preview.c         the preview pane, and the previewers of images and text
 src/checksums.c       MD5, SHA-1, SHA-256 and SHA-512 of a file, in one reading
 src/dirsize.c         what a folder holds, counted without following links
 src/properties.c      the Properties window
+src/permissions.c     its Permissions tab
+src/winshell.c        the Recycle Bin and the Properties of Windows
 src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move, delete and the wastebasket, on any pair of providers
@@ -668,6 +689,8 @@ src/i18n.c            the language of the interface, changed while it runs
 po/it.po, po/po.py    the Italian, and the script that builds and checks it
 plugins/seven-zip.c, plugins/job-dialog.c   the program 7z, and a job with its
                       progress, for the plugins that need them
+plugins/sftp/         files of a server over SSH, with libssh2 (Windows)
+plugins/links/        Create Link in the Other Panel
 plugins/example/      a plugin to start from
 tests/                the tests, and three libraries that must be refused
 ```
@@ -711,13 +734,13 @@ plugins.
 - Copies to a server that does not take dates do
   not keep them: Compare Folders then sees them as newer, unless by
   content.
-- Not tried against real SFTP, FTP or SMB servers: what was tried is a
+- Through GVfs, not tried against real SFTP, FTP or SMB servers: what was tried is a
   location that GVfs has to mount first (an archive).
-- On Windows: no network places (GVfs is Unix's: a share is reached as
-  `\\server\folder` or through a drive letter), no browsing of the Recycle
-  Bin (F8 moves there; restoring is done from Windows), no SSH Places, no
-  thumbnails of the system, no player for songs and videos, no Compress,
-  no 7z with a password;
+- On Windows: of the network places only SFTP (the others are GVfs's, that is
+  Unix's: a share is reached as `\\server\folder` or through a drive
+  letter), the Recycle Bin opens in its own window, no
+  thumbnails of the system, no player for songs and videos,
+  no 7z with a password, no links to create;
   the Permissions column says little, as Windows has other rules. The zip
   is not signed, so SmartScreen may ask once before the first start; that
   first start is slow while Windows checks the new files (33 s on the
