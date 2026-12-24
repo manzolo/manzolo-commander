@@ -418,14 +418,21 @@ new_writer (const CompressOptions *options, GError **error)
       break;
     default:
       archive_write_set_format_pax_restricted (out);
-      if (options->format == COMPRESS_TAR_ZST)
-        archive_write_add_filter_zstd (out);
-      else if (options->format == COMPRESS_TAR_XZ)
-        archive_write_add_filter_xz (out);
-      else if (options->format == COMPRESS_TAR_BZ2)
-        archive_write_add_filter_bzip2 (out);
-      else
-        archive_write_add_filter_gzip (out);
+      /* A library built without one would leave a plain tar. */
+      if ((options->format == COMPRESS_TAR_ZST
+               ? archive_write_add_filter_zstd (out)
+           : options->format == COMPRESS_TAR_XZ
+               ? archive_write_add_filter_xz (out)
+           : options->format == COMPRESS_TAR_BZ2
+               ? archive_write_add_filter_bzip2 (out)
+               : archive_write_add_filter_gzip (out)) < ARCHIVE_WARN)
+        {
+          g_free (threads);
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                       _("Archives of this kind cannot be made here"));
+          archive_write_free (out);
+          return NULL;
+        }
       archive_write_set_filter_option (out, NULL, "compression-level", level);
       /* Not every filter, nor every version of the library, has it. */
       if (options->format == COMPRESS_TAR_ZST ||
@@ -581,11 +588,15 @@ compress_run (const gchar *archive_path, const CompressOptions *options,
           if (fstatat (source, names[i], &st, AT_SYMLINK_NOFOLLOW) != 0)
             ok = failed_errno (error, errno, names[i]);
         }
-      work = g_strdup_printf ("%s/.%s.XXXXXX", folder_path, name);
-      if (ok && g_mkdtemp (work) == NULL)
+      if (ok)
         {
-          ok = failed_errno (error, errno, archive_path);
-          g_clear_pointer (&work, g_free);
+          /* Kept only if it is ours: it is emptied at the end. */
+          work = g_strdup_printf ("%s/.%s.XXXXXX", folder_path, name);
+          if (g_mkdtemp (work) == NULL)
+            {
+              ok = failed_errno (error, errno, archive_path);
+              g_clear_pointer (&work, g_free);
+            }
         }
       ok = ok && run_seven (work, options, dir, names, progress, user_data,
                             cancellable, error);

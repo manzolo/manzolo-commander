@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*View › Language*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.19.0: the two panels, the file operations and the plugin
+This is version 0.19.1: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -307,7 +307,7 @@ deleted, renamed or compressed, and what failed.
   tar.xz, tar.gz or tar.bz2 next to it, fast, normal or as small as it gets,
   in the background with a progress bar and Cancel. The name is
   proposed, and a file already there is never written over. A zip can have a
-  password (AES-256: the names can still be read), and so can a 7z where the
+  password (AES-256: the names, and where links lead, can still be read), and so can a 7z where the
   program `7z` is installed (names hidden too)
 - Plugins: shared libraries loaded at start, which can add kinds of location
   (protocols, archives) and entries of the context menu

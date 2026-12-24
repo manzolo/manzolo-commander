@@ -261,9 +261,32 @@ set_path (struct archive_entry *entry, const gchar *path)
 #endif
 }
 
+/* "Report" and "report" are two in an archive, and one on some disks: the
+ * second would take the place of the first. The same name again, as a tar
+ * can have, is another matter: the last one counts. */
+static gboolean
+is_new_or_same (GHashTable *written, const gchar *path, GError **error)
+{
+  GStatBuf s;
+  gchar   *name;
+
+  if (g_hash_table_contains (written, path) || g_lstat (path, &s) != 0)
+    {
+      g_hash_table_add (written, g_strdup (path));
+      return TRUE;
+    }
+  name = g_path_get_basename (path);
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
+               _("“%s”: for this disk it is the same name as another one of "
+                 "the archive"), name);
+  g_free (name);
+  return FALSE;
+}
+
 static gboolean
 extract_entry (struct archive *a, struct archive_entry *entry,
-               struct archive *out, const gchar *folder, guint64 size,
+               struct archive *out, const gchar *folder,
+               GHashTable *written, guint64 size,
                volatile gint *permille, GCancellable *cancellable,
                GError **error)
 {
@@ -291,6 +314,8 @@ extract_entry (struct archive *a, struct archive_entry *entry,
         archive_entry_copy_hardlink (entry, first);
       g_free (first);
     }
+  if (ok && archive_entry_filetype (entry) != AE_IFDIR)
+    ok = is_new_or_same (written, path, error);
   if (ok && archive_write_header (out, entry) < ARCHIVE_WARN)
     ok = fail_archive (error, out);
   if (ok && (!archive_entry_size_is_set (entry) ||
@@ -312,9 +337,11 @@ extract_with_libarchive (const Store *store, const gchar *folder,
   struct archive_entry *entry;
   gboolean              ok = TRUE;
   gint                  r = ARCHIVE_EOF;
+  GHashTable           *written;
 
   if (a == NULL)
     return FALSE;
+  written = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   out = archive_write_disk_new ();
   /* The dates; not the owners, nor rights beyond those a new file gets. */
   archive_write_disk_set_options (out, ARCHIVE_EXTRACT_TIME |
@@ -323,14 +350,15 @@ extract_with_libarchive (const Store *store, const gchar *folder,
   while (ok && ((r = archive_read_next_header (a, &entry)) == ARCHIVE_OK ||
                 r == ARCHIVE_WARN))
     ok = !g_cancellable_set_error_if_cancelled (cancellable, error) &&
-         extract_entry (a, entry, out, folder, size, permille, cancellable,
-                        error);
+         extract_entry (a, entry, out, folder, written, size, permille,
+                        cancellable, error);
   if (ok && r != ARCHIVE_EOF)
     ok = fail_archive (error, a);
   if (archive_write_close (out) < ARCHIVE_WARN && ok)
     ok = fail_archive (error, out);
   archive_write_free (out);
   archive_read_free (a);
+  g_hash_table_unref (written);
   return ok;
 }
 
@@ -384,8 +412,8 @@ extract_archive (const Store *store, const gchar *folder,
   else if (store_needs_seven (store))
     {
       gchar             *to = g_strconcat ("-o", aside, NULL);
-      const gchar *const args[] = { "x", "-y", "-bsp1", to, "--",
-                                    store_path (store), NULL };
+      const gchar *const args[] = { "x", "-y", "-aou", "-bsp1", "-spd", to,
+                                    "--", store_path (store), NULL };
 
       ok = run_seven (store, args, permille, cancellable, error);
       g_free (to);
@@ -486,8 +514,8 @@ verify_archive (const Store *store, guint64 *files, guint64 *bytes,
   *files = *bytes = 0;
   if (store_needs_seven (store))
     {
-      const gchar *const args[] = { "t", "-bsp1", "--", store_path (store),
-                                    NULL };
+      const gchar *const args[] = { "t", "-bsp1", "-spd", "--",
+                                    store_path (store), NULL };
 
       count (store_find ((Store *) store, ""), files, bytes);
       return run_seven (store, args, permille, cancellable, error);

@@ -1719,8 +1719,8 @@ msgstr "Per la password serve il programma 7zip, che qui non è installato."
 msgid "A tar cannot have a password: choose zip or 7z for that."
 msgstr "Un tar non può avere una password: per quella scegli zip o 7z."
 
-msgid "With a password (AES-256) 7-Zip opens it, the Explorer of Windows perhaps not. The names of the files can still be seen: 7z hides them. If you lose the password, the files are lost."
-msgstr "Con la password (AES-256) lo apre 7-Zip, Esplora file di Windows forse no. I nomi dei file si vedono comunque: il 7z li nasconde. Se perdi la password, i file non si recuperano."
+msgid "With a password (AES-256) 7-Zip opens it, the Explorer of Windows perhaps not. The names of the files, and where links lead, can still be seen: 7z hides them. If you lose the password, the files are lost."
+msgstr "Con la password (AES-256) lo apre 7-Zip, Esplora file di Windows forse no. I nomi dei file, e dove portano i collegamenti, si vedono comunque: il 7z li nasconde. Se perdi la password, i file non si recuperano."
 
 msgid "The names of the files are hidden too. If you lose the password, the files are lost."
 msgstr "Sono nascosti anche i nomi dei file. Se perdi la password, i file non si recuperano."
@@ -1799,3 +1799,12 @@ msgstr "Password"
 
 msgid "Names Only"
 msgstr "Solo i nomi"
+
+msgid "“%s”: for this disk it is the same name as another one of the archive"
+msgstr "«%s»: per questo disco è lo stesso nome di un altro file dell’archivio"
+
+msgid "Archives of this kind cannot be made here"
+msgstr "Qui non si possono creare archivi di questo tipo"
+
+msgid "The archive changed meanwhile: try again"
+msgstr "Intanto l’archivio è cambiato: riprova"

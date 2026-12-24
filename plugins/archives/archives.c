@@ -930,20 +930,28 @@ static gboolean
 unlock (const gchar *uri, const gchar *password, GCancellable *cancellable,
         GError **error)
 {
-  gchar  *path = parse (uri, NULL, error);
-  Secret *secret;
+  gchar   *path = parse (uri, NULL, error), *stamp;
+  Secret  *secret;
+  gboolean same;
 
   if (path == NULL)
     return FALSE;
+  stamp = store_stamp (path);
   if (password != NULL &&
       !store_try_password (path, password, cancellable, error))
     {
+      g_free (stamp);
       g_free (path);
       return FALSE;
     }
   g_mutex_lock (&secrets_lock);
   secret = secret_of (path, TRUE);
-  if (password != NULL)
+  /* The one that was tried, not one that took its place meanwhile. */
+  same = stamp != NULL && g_strcmp0 (secret->stamp, stamp) == 0;
+  if (!same)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                 _("The archive changed meanwhile: try again"));
+  else if (password != NULL)
     {
       g_free (secret->password);
       secret->password = g_strdup (password);
@@ -952,8 +960,9 @@ unlock (const gchar *uri, const gchar *password, GCancellable *cancellable,
     secret->names_only = TRUE;
   g_mutex_unlock (&secrets_lock);
   forget (path);                /* read without it */
+  g_free (stamp);
   g_free (path);
-  return TRUE;
+  return same;
 }
 
 static const McVfsLock vfs_lock = { lock_state, unlock };

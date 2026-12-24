@@ -31,6 +31,17 @@ job_free (gpointer user_data)
   g_free (job);
 }
 
+/* One more, or one less, of the jobs of the window. */
+static void
+count_job (Job *job, gint change)
+{
+  gint n = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (job->parent),
+                                               MC_WINDOW_JOBS_KEY));
+
+  g_object_set_data (G_OBJECT (job->parent), MC_WINDOW_JOBS_KEY,
+                     GINT_TO_POINTER (n + change));
+}
+
 static gboolean
 show_progress (gpointer user_data)
 {
@@ -60,6 +71,7 @@ on_done (GObject *source, GAsyncResult *result, gpointer user_data)
   Job    *job = g_task_get_task_data (G_TASK (result));
   GError *error = NULL;
 
+  count_job (job, -1);
   g_source_remove (job->timer);
   job->bar = NULL;
   gtk_widget_destroy (job->dialog);
@@ -116,6 +128,7 @@ job_start (const McHostApi *host, GtkWindow *parent, const gchar *title,
   job->data = data;
   job->free_data = free_data;
   job->parent = g_object_ref (parent);
+  count_job (job, 1);
   job->cancellable = g_cancellable_new ();
   /* Held until the work is over: nothing else destroys it under us. */
   job->dialog = g_object_ref_sink (gtk_dialog_new_with_buttons (

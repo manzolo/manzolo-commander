@@ -44,6 +44,12 @@ void mc_sheet_accept (McSheet *sheet);
 void mc_sheet_set_check (McSheet *sheet, McSheetCheck check,
                          gpointer user_data);
 
+/* How to stop a check that lasts. With it, Cancel (Esc, or closing the
+ * window) given meanwhile stops the check and then closes the sheet, unless
+ * the check ends well all the same; without it, it is not heard. */
+typedef void (*McSheetStop) (gpointer user_data);
+void mc_sheet_set_stop (McSheet *sheet, McSheetStop stop, gpointer user_data);
+
 /* Shows it and waits for the answer, the rest of the window out of reach.
  * `focus` gets the keyboard, NULL for the default answer. */
 gint mc_sheet_run (McSheet *sheet, GtkWidget *focus);

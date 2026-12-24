@@ -29,6 +29,11 @@ G_BEGIN_DECLS
  * version is refused unless its structs are still compatible. */
 #define MC_PLUGIN_API_VERSION 6
 
+/* A plugin that works in the background for a window counts its jobs here,
+ * in the data of the GtkWindow (GUINT_TO_POINTER): meanwhile the window is
+ * not made again, as for another language. */
+#define MC_WINDOW_JOBS_KEY "mc-plugin-jobs"
+
 /* ---- entries ------------------------------------------------------------ */
 
 /* One row of a panel. Allocate it with g_new0() and its strings with

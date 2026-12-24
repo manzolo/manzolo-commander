@@ -21,6 +21,9 @@ struct _McSheet {
   gboolean    checking;         /* what was given, not answered yet */
   McSheetCheck check;
   gpointer    check_data;
+  McSheetStop stop;             /* the check, if it can be */
+  gpointer    stop_data;
+  gboolean    given_up;         /* Cancel, while it was checking */
   gint        response;
 };
 
@@ -293,22 +296,38 @@ mc_sheet_set_check (McSheet *s, McSheetCheck check, gpointer user_data)
 }
 
 void
+mc_sheet_set_stop (McSheet *s, McSheetStop stop, gpointer user_data)
+{
+  s->stop = stop;
+  s->stop_data = user_data;
+}
+
+void
 mc_sheet_respond (McSheet *s, gint response)
 {
   gboolean good;
 
   /* The check may take its time with the window alive (an archive written
    * again): what is pressed meanwhile was not for it. */
+  if (s->loop != NULL && s->checking && s->stop != NULL &&
+      response == GTK_RESPONSE_CANCEL && !s->given_up)
+    {
+      s->given_up = TRUE;
+      s->stop (s->stop_data);
+    }
   if (s->loop == NULL || s->checking)
     return;
   if (response != GTK_RESPONSE_CANCEL && s->check != NULL)
     {
       s->checking = TRUE;
+      s->given_up = FALSE;
       s->response = response;
       good = s->check (s, s->check_data);
       s->checking = FALSE;
-      if (!good || s->answered)
+      if (s->answered || (!good && !s->given_up))
         return;
+      if (!good)
+        response = GTK_RESPONSE_CANCEL;
     }
   s->response = response;
   s->answered = TRUE;

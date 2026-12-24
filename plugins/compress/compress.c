@@ -135,9 +135,9 @@ update_warning (Ask *ask)
       gtk_style_context_add_class (style, "mc-sheet-warning");
       text = ask->shown == COMPRESS_ZIP
           ? _("With a password (AES-256) 7-Zip opens it, the Explorer of "
-              "Windows perhaps not. The names of the files can still be "
-              "seen: 7z hides them. If you lose the password, the files are "
-              "lost.")
+              "Windows perhaps not. The names of the files, and where "
+              "links lead, can still be seen: 7z hides them. If you lose the "
+              "password, the files are lost.")
           : _("The names of the files are hidden too. If you lose the "
               "password, the files are lost.");
     }

@@ -486,6 +486,27 @@ test_seven (void)
                                 NULL, &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
   g_clear_error (&error);
+  /* Of a folder that only has the name ours would be made from. */
+  {
+    gchar *folder = g_build_filename (dir, ".made.7z.XXXXXX", NULL);
+
+    g_assert_cmpint (g_mkdir (folder, 0700), ==, 0);
+    g_free (folder);
+  }
+  write_file (".made.7z.XXXXXX/theirs", "1");
+  g_assert_false (compress_run (path, &options, dir, missing, NULL, NULL,
+                                NULL, &error));
+  g_clear_error (&error);
+  {
+    gchar *theirs = g_build_filename (dir, ".made.7z.XXXXXX", "theirs", NULL);
+    gchar *folder = g_path_get_dirname (theirs);
+
+    g_assert_true (g_file_test (theirs, G_FILE_TEST_EXISTS));
+    g_unlink (theirs);
+    g_rmdir (folder);
+    g_free (folder);
+    g_free (theirs);
+  }
   g_cancellable_cancel (cancellable);
   g_assert_false (compress_run (path, &options, dir, all, NULL, NULL,
                                 cancellable, &error));

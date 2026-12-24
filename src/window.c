@@ -1427,7 +1427,6 @@ static gboolean
 check_password (McSheet *sheet, gpointer user_data)
 {
   Unlocking *u = user_data;
-  GtkWidget *cancel = mc_sheet_get_answer (sheet, GTK_RESPONSE_CANCEL);
   GtkWidget *paper = g_object_ref (mc_sheet_get_widget (sheet));
   GtkWidget *entry = g_object_ref (u->entry);
   GThread   *thread;
@@ -1436,17 +1435,16 @@ check_password (McSheet *sheet, gpointer user_data)
       ? g_strdup (gtk_entry_get_text (GTK_ENTRY (entry))) : NULL;
   u->cancellable = g_cancellable_new ();
   u->loop = g_main_loop_new (NULL, FALSE);
-  g_object_ref (cancel);
   mc_sheet_set_note (sheet, _("Trying it…"), FALSE);
   g_object_set (entry, "editable", FALSE, NULL);
-  g_signal_connect_swapped (cancel, "clicked",
-                            G_CALLBACK (g_cancellable_cancel), u->cancellable);
+  mc_sheet_set_stop (sheet, (McSheetStop) g_cancellable_cancel,
+                     u->cancellable);
   g_signal_connect_swapped (paper, "destroy",
                             G_CALLBACK (g_cancellable_cancel), u->cancellable);
   thread = g_thread_new ("mc-unlock", unlock_thread, u);
   g_main_loop_run (u->loop);
   g_thread_join (thread);
-  g_signal_handlers_disconnect_by_data (cancel, u->cancellable);
+  mc_sheet_set_stop (sheet, NULL, NULL);
   g_signal_handlers_disconnect_by_data (paper, u->cancellable);
   /* The window may have gone meanwhile, with all that was in it. */
   if (!gtk_widget_in_destruction (paper) &&
@@ -1461,7 +1459,6 @@ check_password (McSheet *sheet, gpointer user_data)
                              ? u->error->message : NULL, TRUE);
         }
     }
-  g_object_unref (cancel);
   g_object_unref (paper);
   g_object_unref (entry);
   g_clear_error (&u->error);
@@ -5972,7 +5969,8 @@ mc_window_can_replace (GtkWidget *window)
 {
   McWindow *w = get_data (window);
 
-  if (!w->busy && !is_asking (w))
+  if (!w->busy && !is_asking (w) &&
+      g_object_get_data (G_OBJECT (window), MC_WINDOW_JOBS_KEY) == NULL)
     return TRUE;
   notify (w, GTK_MESSAGE_INFO, "%s",
           _("Wait for the operation in progress to end"));

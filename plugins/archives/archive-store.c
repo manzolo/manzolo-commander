@@ -294,6 +294,31 @@ make_read_only (Store *store, const gchar *why)
     store->read_only = g_strdup (why);
 }
 
+/* Another one comes with the name of `node`. In most archives the last one
+ * counts. 7z tells some names otherwise than they are ("_" for the end of a
+ * line): there they are two files, and the first moves over. */
+static void
+same_name (Store *store, Node *node)
+{
+  Node  *folder = node->parent;
+  gchar *name = NULL;
+  guint  n = 1;
+
+  make_read_only (store, _("it has the same name more than once"));
+  if (store->pieces == NULL)
+    return;
+  do
+    {
+      g_free (name);
+      name = g_strdup_printf ("%s (%u)", node->name, ++n);
+    }
+  while (g_hash_table_contains (folder->children, name));
+  g_hash_table_steal (folder->children, node->name);
+  g_free (node->name);
+  node->name = name;
+  node_adopt (folder, node);
+}
+
 /* The folder of `path`, made if nothing said it was there. */
 static Node *
 folder_for (Store *store, const gchar *path, const gchar **name)
@@ -309,7 +334,7 @@ folder_for (Store *store, const gchar *path, const gchar **name)
       if (next == NULL || next->children == NULL)
         {
           if (next != NULL)
-            make_read_only (store, _("it has the same name more than once"));
+            same_name (store, next);
           next = node_new (parts[i], TRUE);
           next->implied = TRUE;
           node_adopt (at, next);
@@ -361,7 +386,7 @@ add_entry (Store *store, struct archive_entry *entry, gint64 index)
       /* Added again at the end of a tar: the last one counts, but those
        * before it are still in there, and writing it again would drop them. */
       if (old != NULL)
-        make_read_only (store, _("it has the same name more than once"));
+        same_name (store, old);
       node = node_new (name, type == AE_IFDIR);
       node_adopt (folder, node);
     }
@@ -420,6 +445,8 @@ check_format (Store *store, struct archive *a)
     make_read_only (store, _("archives of this kind are only read"));
   g_free (lower);
 }
+
+static guint32 crc32_of (guint32 crc, const guchar *data, gsize length);
 
 /* ---- through 7z -------------------------------------------------------------- */
 
@@ -486,12 +513,15 @@ add_listed (Store *store, GHashTable *fields)
   archive_entry_free (entry);
 }
 
-/* A link, for 7z, is a file that holds where it leads. All of them at once:
- * they come in the order of the list. */
-#define MOST_LINKS 200
+/* A link, for 7z, is a file that holds where it leads. Many are read at
+ * once: they come in the order of the list. As many as a command line takes,
+ * and none that is no path at all. */
+#define MOST_LINKS 1000
+#define MOST_NAMES (256 * 1024)
+#define LONGEST_LINK 4096
 
 static void
-collect_links (Node *folder, GPtrArray *links)
+collect_links (const Store *store, Node *folder, GPtrArray *links)
 {
   GHashTableIter iter;
   gpointer       child;
@@ -499,9 +529,13 @@ collect_links (Node *folder, GPtrArray *links)
   g_hash_table_iter_init (&iter, folder->children);
   while (g_hash_table_iter_next (&iter, NULL, &child))
     if (((Node *) child)->is_symlink)
-      g_ptr_array_add (links, child);
+      {
+        if (g_array_index (store->pieces, Piece,
+                           ((Node *) child)->index).size <= LONGEST_LINK)
+          g_ptr_array_add (links, child);
+      }
     else if (((Node *) child)->children != NULL)
-      collect_links (child, links);
+      collect_links (store, child, links);
 }
 
 static gint
@@ -512,60 +546,87 @@ by_place (gconstpointer a, gconstpointer b)
   return x < y ? -1 : x > y;
 }
 
+/* `n` of them, from the `first`. */
 static void
-read_links (Store *store, GCancellable *cancellable)
+read_some_links (Store *store, GPtrArray *links, guint first, guint n,
+                 GCancellable *cancellable)
 {
-  GPtrArray *links = g_ptr_array_new (), *args;
+  GPtrArray *args = g_ptr_array_new_with_free_func (g_free);
   GString   *all = g_string_new (NULL);
   Seven     *seven;
   gchar      buffer[4096];
-  gssize     n;
+  gssize     got;
   gsize      at = 0;
   guint      i;
 
-  collect_links (store->top, links);
-  if (links->len == 0 || links->len > MOST_LINKS ||
-      (store->lock != STORE_OPEN && store->password == NULL))
-    {
-      g_ptr_array_unref (links);
-      g_string_free (all, TRUE);
-      return;
-    }
-  g_ptr_array_sort (links, by_place);
-  args = g_ptr_array_new_with_free_func (g_free);
   for (const gchar *const *a = (const gchar *const[]) {
            "x", "-so", "-bd", "-spd", "--", store->path, NULL }; *a != NULL; a++)
     g_ptr_array_add (args, g_strdup (*a));
-  for (i = 0; i < links->len; i++)
+  for (i = first; i < first + n; i++)
     g_ptr_array_add (args, store_node_path (g_ptr_array_index (links, i)));
   g_ptr_array_add (args, NULL);
   seven = seven_start ((const gchar *const *) args->pdata, NULL,
                        store->password, NULL);
-  while (seven != NULL && all->len < MOST_LINKS * 4096 &&
-         (n = seven_read (seven, buffer, sizeof buffer, cancellable,
-                          NULL)) > 0)
-    g_string_append_len (all, buffer, n);
+  while (seven != NULL && all->len <= (gsize) n * LONGEST_LINK &&
+         (got = seven_read (seven, buffer, sizeof buffer, cancellable,
+                            NULL)) > 0)
+    g_string_append_len (all, buffer, got);
   seven_free (seven);
-  for (i = 0; i < links->len; i++)
+  for (i = first; i < first + n; i++)
     {
-      Node *link = g_ptr_array_index (links, i);
-      gsize size = g_array_index (store->pieces, Piece, link->index).size;
+      Node        *link = g_ptr_array_index (links, i);
+      const Piece *piece = &g_array_index (store->pieces, Piece, link->index);
 
-      if (size > all->len - at)
+      /* One that did not come, its name being told otherwise, would give its
+       * place to the next: what was read has to be its own. */
+      if (piece->size > all->len - at)
         break;
-      link->target = g_strndup (all->str + at, size);
-      at += size;
+      if (piece->has_crc &&
+          crc32_of (0, (const guchar *) all->str + at, piece->size)
+              != piece->crc)
+        break;
+      link->target = g_strndup (all->str + at, piece->size);
+      at += piece->size;
     }
   g_ptr_array_unref (args);
-  g_ptr_array_unref (links);
   g_string_free (all, TRUE);
+}
+
+static void
+read_links (Store *store, GCancellable *cancellable)
+{
+  GPtrArray *links;
+  guint      first, n;
+
+  if (store->lock != STORE_OPEN && store->password == NULL)
+    return;
+  links = g_ptr_array_new ();
+  collect_links (store, store->top, links);
+  g_ptr_array_sort (links, by_place);
+  for (first = 0; first < links->len &&
+                  !g_cancellable_is_cancelled (cancellable); first += n)
+    {
+      gsize names = 0;
+
+      for (n = 0; first + n < links->len && n < MOST_LINKS &&
+                  (n == 0 || names < MOST_NAMES); n++)
+        {
+          gchar *path = store_node_path (g_ptr_array_index (links, first + n));
+
+          names += strlen (path) + 1;
+          g_free (path);
+        }
+      read_some_links (store, links, first, n, cancellable);
+    }
+  g_ptr_array_unref (links);
 }
 
 /* `store` has nothing in it yet. */
 static gboolean
 list_with_seven (Store *store, GCancellable *cancellable, GError **error)
 {
-  const gchar *const args[] = { "l", "-slt", "-ba", "--", store->path, NULL };
+  const gchar *const args[] = { "l", "-slt", "-ba", "-spd", "--", store->path,
+                                NULL };
   Seven      *seven = seven_start (args, NULL, store->password, error);
   GString    *text = g_string_new (NULL);
   GHashTable *fields;
@@ -1548,8 +1609,8 @@ read_utf8 (Store *store, const Node *node, Reader **kept,
     reader = g_steal_pointer (kept);
   if (reader == NULL && store->pieces != NULL)
     {
-      const gchar *const args[] = { "x", "-so", "-bd", "--", store->path,
-                                    NULL };
+      const gchar *const args[] = { "x", "-so", "-bd", "-spd", "--",
+                                    store->path, NULL };
       Seven *seven = seven_start (args, NULL, store->password, error);
 
       if (seven == NULL)
@@ -1641,7 +1702,16 @@ store_read (Store *store, const Node *node, Reader **kept,
 /* ---- is it the right password? ------------------------------------------------------ */
 
 /* The one that is read soonest: in a zip the smallest, each being on its
- * own; in a 7z the first. */
+ * own; in a 7z the first. An empty one only if there is nothing else: it
+ * says less. */
+static gboolean
+better_witness (const Store *store, const Node *a, const Node *b)
+{
+  if ((a->size > 0) != (b->size > 0))
+    return a->size > 0;
+  return store->pieces != NULL ? a->index < b->index : a->size < b->size;
+}
+
 static void
 find_witness (Store *store, Node *folder, Node **best)
 {
@@ -1655,10 +1725,8 @@ find_witness (Store *store, Node *folder, Node **best)
 
       if (node->children != NULL)
         find_witness (store, node, best);
-      else if (node->encrypted && !node->is_symlink && node->size > 0 &&
-               (*best == NULL ||
-                (store->pieces != NULL ? node->index < (*best)->index
-                                       : node->size < (*best)->size)))
+      else if (node->encrypted && !node->is_symlink &&
+               (*best == NULL || better_witness (store, node, *best)))
         *best = node;
     }
 }

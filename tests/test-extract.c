@@ -526,7 +526,249 @@ test_zip_password (void)
   g_free (archive);
 }
 
+/* Only an empty file in there: a password is still told from another. (Made
+ * by 7z: libarchive does not encrypt what is empty.) */
+static void
+test_empty_password (void)
+{
+  static const gchar zip[] =
+    "UEsDBDMAAQBjAOdYmF0AAAAAHAAAAAAAAAAFAAsAdnVvdG8BmQcAAgBBRQMAAJ5wilU2"
+    "wJZBc9sBF048TfGnwewNl1Z4C4RCZuFQSwECPwMzAAEAYwDnWJhdAAAAABwAAAAAAAAA"
+    "BQAvAAAAAAAAACCAtIEAAAAAdnVvdG8KACAAAAAAAAEAGAA/D86LjpPdAQAAAAAAAAAA"
+    "AAAAAAAAAAABmQcAAgBBRQMAAFBLBQYAAAAAAQABAGIAAABKAAAAAAA=";
+  gchar  *archive = path_of ("empty.zip");
+  guchar *bytes;
+  gsize   n;
+  GError *error = NULL;
+
+  bytes = g_base64_decode (zip, &n);
+  g_assert_true (g_file_set_contents (archive, (gchar *) bytes, n, NULL));
+  g_free (bytes);
+  g_assert_true (store_try_password (archive, "giusta", NULL, &error));
+  g_assert_no_error (error);
+  g_assert_false (store_try_password (archive, "wrong", NULL, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+  g_clear_error (&error);
+  g_free (archive);
+}
+
+/* Two names that are one for some disks: both there, or refused, and never
+ * one of them lost in silence. */
+static void
+test_same_for_the_disk (void)
+{
+  static const Item two[] = {
+    { "d/Report.txt", "first" }, { "d/report.txt", "second" }, { NULL }
+  };
+  static const Item again[] = {
+    { "d/a", "old" }, { "d/a", "new" }, { NULL }
+  };
+  gchar   *folder = new_folder ("same"), *archive, *made;
+  gchar   *probe = path_of ("Probe"), *other = path_of ("pROBE");
+  gboolean one;
+  GError  *error = NULL;
+
+  g_assert_true (g_file_set_contents (probe, "x", 1, NULL));
+  one = g_file_test (other, G_FILE_TEST_EXISTS);
+  g_test_message ("case counts here: %d", !one);
+  archive = make ("two.zip", two, NULL);
+  made = out_of (archive, NULL, folder, &error);
+  if (one)
+    {
+      g_assert_null (made);
+      g_assert_error (error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+      TREE_IS ("same", "");
+    }
+  else
+    {
+      g_assert_no_error (error);
+      TREE_IS ("same", "d/ d/Report.txt=first d/report.txt=second");
+    }
+  g_clear_error (&error);
+  g_free (made);
+  g_free (archive);
+  remove_tree (folder);
+  g_free (folder);
+  /* The very same name: the last one, as ever. */
+  folder = new_folder ("same");
+  archive = make ("again.tar", again, NULL);
+  made = out_of (archive, NULL, folder, &error);
+  g_assert_no_error (error);
+  TREE_IS ("same", "d/ d/a=new");
+  g_free (made);
+  g_free (archive);
+  remove_tree (folder);
+  g_free (folder);
+  g_free (other);
+  g_free (probe);
+}
+
 #ifdef G_OS_UNIX
+/* The files of `from`, a folder of the test, into the 7z `name`. */
+static gchar *
+make_seven (const gchar *from, const gchar *name, const gchar *password,
+            const gchar *const *names)
+{
+  GPtrArray *args = g_ptr_array_new ();
+  gchar     *path = path_of (name), *dir = path_of (from);
+  GError    *error = NULL;
+  Seven     *seven;
+
+  for (const gchar *const *a = (const gchar *const[]) {
+           "a", "-snl", "-spd", "-p", "-mhe=on", "--", path, NULL };
+       *a != NULL; a++)
+    g_ptr_array_add (args, (gpointer) *a);
+  for (; *names != NULL; names++)
+    g_ptr_array_add (args, (gpointer) *names);
+  g_ptr_array_add (args, NULL);
+  seven = seven_start ((const gchar *const *) args->pdata, dir,
+                       password, &error);
+  g_assert_no_error (error);
+  g_assert_true (seven_follow (seven, NULL, NULL, &error) &&
+                 seven_finish (seven, &error));
+  seven_free (seven);
+  g_ptr_array_unref (args);
+  g_free (dir);
+  return path;
+}
+
+static void
+write_in (const gchar *folder, const gchar *name, const gchar *content)
+{
+  gchar *path = g_build_filename (folder, name, NULL);
+
+  g_assert_true (g_file_set_contents (path, content, -1, NULL));
+  g_free (path);
+}
+
+static gboolean
+no_seven (void)
+{
+  if (seven_available ())
+    return FALSE;
+  g_assert_null (g_getenv ("MC_EXPECT_SEVEN_ZIP"));
+  g_test_skip ("no 7z here");
+  return TRUE;
+}
+
+/* What 7z does with odd names: a "*" is no other archive (one with
+ * another password, that would come first), and two files that
+ * it tells by the same name are still two. */
+static void
+test_seven_names (void)
+{
+  static const gchar *const first[] = { "fa", NULL };
+  static const gchar *const second[] = { "fb", NULL };
+  static const gchar *const odd[] = { "a_b", "a\nb", NULL };
+  gchar   *from, *folder, *star, *one, *archive, *made, *all;
+  GError  *error = NULL;
+  Store   *store;
+  guint64  files, bytes;
+
+  if (no_seven ())
+    return;
+  from = new_folder ("odd");
+  folder = new_folder ("odd-out");
+  write_in (from, "fa", "A");
+  write_in (from, "fb", "B");
+  write_in (from, "a_b", "under");
+  write_in (from, "a\nb", "line");
+  star = make_seven ("odd", "part*.7z", "p", first);
+  one = make_seven ("odd", "part!.7z", "q", second);
+  /* and with the same, before and after */
+  g_free (make_seven ("odd", "part!!.7z", "p", second));
+  g_free (make_seven ("odd", "part~.7z", "p", second));
+  store = store_open_with (star, "p", NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (store_find (store, "fa"));
+  g_assert_null (store_find (store, "fb"));
+  CONTENT_IS (store, "fa", NULL, "A");
+  verify_archive (store, &files, &bytes, NULL, NULL, &error);
+  g_assert_no_error (error);
+  made = extract_archive (store, folder, NULL, NULL, &error);
+  g_assert_no_error (error);
+  TREE_IS ("odd-out", "fa=A");
+  g_free (made);
+  store_free (store);
+  remove_tree (folder);
+  g_free (folder);
+
+  archive = make_seven ("odd", "names.7z", "p", odd);
+  store = store_open_with (archive, "p", NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (g_hash_table_size (store_find (store, "")->children), ==,
+                    2);
+  {
+    gchar *x = content_of (store, "a_b", NULL, &error);
+    gchar *y = content_of (store, "a_b (2)", NULL, &error);
+
+    g_assert_no_error (error);
+    all = g_strcmp0 (x, y) < 0 ? g_strconcat (x, "+", y, NULL)
+                               : g_strconcat (y, "+", x, NULL);
+    g_assert_cmpstr (all, ==, "line+under");
+    g_free (all);
+    g_free (x);
+    g_free (y);
+  }
+  store_free (store);
+  folder = new_folder ("odd-out");
+  made = out_of (archive, "p", folder, &error);
+  g_assert_no_error (error);
+  TREE_IS ("odd-out", "names/ names/a\nb=line names/a_b=under");
+  g_free (made);
+  g_free (archive);
+  g_free (star);
+  g_free (one);
+  remove_tree (folder);
+  g_free (folder);
+  remove_tree (from);
+  g_free (from);
+}
+
+/* More links than are asked for at once. */
+static void
+test_seven_links (void)
+{
+  static const gchar *const all[] = { "many", NULL };
+  gchar  *from, *many, *archive;
+  GError *error = NULL;
+  Store  *store;
+  guint   i;
+
+  if (no_seven ())
+    return;
+  from = new_folder ("links");
+  many = new_folder ("links/many");
+  for (i = 0; i < 1100; i++)
+    {
+      gchar *name = g_strdup_printf ("%s/l%u", many, i);
+      gchar *file = g_strdup_printf ("f%u", i % 7);
+
+      if (i < 7)
+        write_in (many, file, file);
+      g_assert_cmpint (symlink (file, name), ==, 0);
+      g_free (file);
+      g_free (name);
+    }
+  archive = make_seven ("links", "links.7z", "p", all);
+  store = store_open_with (archive, "p", NULL, NULL, &error);
+  g_assert_no_error (error);
+  for (i = 0; i < 1100; i++)
+    {
+      gchar *path = g_strdup_printf ("many/l%u", i);
+      gchar *file = g_strdup_printf ("f%u", i % 7);
+
+      g_assert_cmpstr (store_find (store, path)->target, ==, file);
+      g_free (file);
+      g_free (path);
+    }
+  store_free (store);
+  g_free (archive);
+  remove_tree (from);
+  g_free (many);
+  g_free (from);
+}
+
 static void
 test_seven_password (gconstpointer hidden)
 {
@@ -591,7 +833,11 @@ main (int argc, char **argv)
   g_test_add_func ("/extract/escapes", test_escapes);
   g_test_add_func ("/extract/damaged", test_damaged);
   g_test_add_func ("/extract/zip-password", test_zip_password);
+  g_test_add_func ("/extract/empty-password", test_empty_password);
+  g_test_add_func ("/extract/same-for-the-disk", test_same_for_the_disk);
 #ifdef G_OS_UNIX
+  g_test_add_func ("/extract/7z-names", test_seven_names);
+  g_test_add_func ("/extract/7z-links", test_seven_links);
   g_test_add_data_func ("/extract/7z-password", NULL, test_seven_password);
   g_test_add_data_func ("/extract/7z-password-names", "yes",
                         test_seven_password);

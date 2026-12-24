@@ -644,6 +644,13 @@ press_ok (gpointer sheet)
   return checks < 2 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
 }
 
+static gboolean
+press_ok_once (gpointer sheet)
+{
+  mc_sheet_respond (sheet, GTK_RESPONSE_OK);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 test_slow_check (void)
 {
@@ -656,6 +663,53 @@ test_slow_check (void)
   g_timeout_add (50, press_ok, sheet);
   CHECK (mc_sheet_run (sheet, NULL) == GTK_RESPONSE_OK);
   CHECK (checks == 2);
+  mc_sheet_free (sheet);
+}
+
+static guint stops;
+
+static void
+stop_it (gpointer loop)
+{
+  stops++;
+  g_main_loop_quit (loop);
+}
+
+static gboolean
+press_escape (gpointer sheet)
+{
+  mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+  mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+  return G_SOURCE_REMOVE;
+}
+
+/* A check that lasts until it is stopped. */
+static gboolean
+endless_check (McSheet *sheet, gpointer data)
+{
+  GMainLoop *loop = g_main_loop_new (NULL, FALSE);
+
+  mc_sheet_set_stop (sheet, stop_it, loop);
+  g_timeout_add (50, press_escape, sheet);
+  g_main_loop_run (loop);
+  mc_sheet_set_stop (sheet, NULL, NULL);
+  g_main_loop_unref (loop);
+  return FALSE;
+}
+
+/* Cancel while it is checking: it stops, and the sheet goes, all at once. */
+static void
+test_stopped_check (void)
+{
+  GtkWidget *host = find_child (window (), GTK_TYPE_OVERLAY, NULL);
+  McSheet   *sheet = mc_sheet_new (GTK_OVERLAY (host), NULL, "Endless", NULL);
+
+  mc_sheet_add_answer (sheet, "Cancel", GTK_RESPONSE_CANCEL);
+  mc_sheet_add_answer (sheet, "Go", GTK_RESPONSE_OK);
+  mc_sheet_set_check (sheet, endless_check, NULL);
+  g_timeout_add (50, press_ok_once, sheet);
+  CHECK (mc_sheet_run (sheet, NULL) == GTK_RESPONSE_CANCEL);
+  CHECK (stops == 1);
   mc_sheet_free (sheet);
 }
 
@@ -720,6 +774,7 @@ test_sheets (void)
   ask ("delete", wastebasket);
   CHECK (file_is ("sheet/here/summary.txt", "a report"));
   test_slow_check ();
+  test_stopped_check ();
 }
 
 /* ---- many names at once --------------------------------------------------------------- */
@@ -1673,6 +1728,50 @@ compress_in_italian (void)
 }
 
 static void
+as_it_is (void)
+{
+  mc_sheet_accept (open_sheet ());
+}
+
+/* Another language while something is compressed: not now. The window of the
+ * job would go, and the job speaks to it when it ends. */
+static void
+test_job_and_language (void)
+{
+  gsize      size = 60 * 1024 * 1024, i;
+  gchar     *path = path_of ("job/noise"), *noise;
+  GtkWidget *before = window ();
+
+  if (!has_action ("compress.compress"))
+    {
+      g_free (path);
+      return;
+    }
+  noise = g_malloc (size);
+  for (i = 0; i < size; i += 4)
+    *(guint32 *) (noise + i) = g_random_int ();
+  write_file ("job/x", "");
+  CHECK (g_file_set_contents (path, noise, size, NULL));
+  g_free (noise);
+  show (0, "job");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "noise");
+  plugin_action ("compress.compress", as_it_is);
+  CHECK (!exists ("job/noise.zip"));             /* still at it */
+  speak ("it");
+  CHECK (window () == before);
+  CHECK (g_str_equal (mc_language_get (), "en"));
+  WAIT_FOR (exists ("job/noise.zip"));
+  wait_ms (500);
+  /* and then it can */
+  speak ("it");
+  CHECK (g_str_equal (mc_language_get (), "it"));
+  speak ("en");
+  give_keyboard ();
+  g_free (path);
+}
+
+static void
 test_locked (void)
 {
   gchar *seven = g_find_program_in_path ("7z");
@@ -1986,7 +2085,7 @@ run_all (gpointer unused)
   static void (*const tests[]) (void) = {
     test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
     test_compare,
-    test_tabs, test_git, test_archive, test_locked, test_terminal,
+    test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_terminal,
     test_language,
   };
   guint i;
