@@ -570,6 +570,8 @@ mounted (GObject *source, GAsyncResult *result, gpointer data)
               _("SSH folders need the GVfs SFTP backend (gvfs-backends) or sshfs. Neither is available."));
         }
     }
+  else
+    host->connection_opened (d->uri);
   finished (d, error);
   g_object_unref (d->dialog);
 }
@@ -870,6 +872,7 @@ MC_PLUGIN_DEFINE ("ssh-places", N_ ("Saved SSH folders through GVfs or sshfs"), 
   host->register_vfs (sftp_vfs ());
   host->register_vfs_lock (sftp_vfs (), sftp_lock ());
   host->register_vfs_batch (sftp_vfs (), sftp_batch ());
+  host->register_vfs_disconnect (sftp_vfs (), sftp_disconnect);
   {
     gchar     *path = ssh_places_path ();
     GPtrArray *places = ssh_places_load (path, NULL);

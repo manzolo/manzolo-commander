@@ -6,6 +6,7 @@
 #include "i18n.h"
 #include "pathbar.h"
 #include "pathhints.h"
+#include "remote.h"
 #include "vfs.h"
 
 #define RECENT_SHOWN 15
@@ -20,6 +21,7 @@ struct _McPathBar {
   GtkWidget *more;          /* "…", for the folders with no room */
   GtkWidget *entry;
   GtkWidget *browse;
+  GtkWidget          *unplug;           /* leaves the server */
   GtkFileChooserNative *chooser;    /* NULL when closed */
   GtkWidget *arrow;
   GtkWidget *popover;       /* NULL when closed */
@@ -832,7 +834,14 @@ mc_path_bar_set_location (McPathBar *bar, const gchar *uri)
   g_free (bar->uri);
   bar->uri = copy;
   if (moved)
-    fill_crumbs (bar);
+    {
+      gchar *server = bar->callbacks.disconnect != NULL ? mc_remote_root (uri)
+                                                        : NULL;
+
+      gtk_widget_set_visible (bar->unplug, server != NULL);
+      g_free (server);
+      fill_crumbs (bar);
+    }
   /* A folder read again, by itself, does not take away what is typed. */
   if (moved || !gtk_widget_has_focus (bar->entry))
     reset_entry (bar);
@@ -848,6 +857,13 @@ GtkWidget *
 mc_path_bar_get_widget (McPathBar *bar)
 {
   return bar->row;
+}
+
+static void
+on_unplug (McPathBar *bar)
+{
+  bar->callbacks.focused (bar->callbacks.user_data);
+  bar->callbacks.disconnect (bar->callbacks.user_data);
 }
 
 McPathBar *
@@ -882,6 +898,13 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
   gtk_widget_set_can_focus (bar->browse, FALSE);
   gtk_widget_set_tooltip_text (bar->browse, _("Browse for a folder"));
 
+  bar->unplug = gtk_button_new_from_icon_name ("network-disconnect-symbolic",
+                                               GTK_ICON_SIZE_MENU);
+  gtk_widget_set_name (bar->unplug, "path-disconnect");
+  gtk_widget_set_can_focus (bar->unplug, FALSE);
+  gtk_widget_set_no_show_all (bar->unplug, TRUE);
+  gtk_widget_set_tooltip_text (bar->unplug, _("Disconnect from the server"));
+
   bar->arrow = gtk_button_new_from_icon_name ("pan-down-symbolic",
                                               GTK_ICON_SIZE_MENU);
   gtk_widget_set_can_focus (bar->arrow, FALSE);
@@ -896,6 +919,7 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
                                                     GTK_ICON_SIZE_MENU),
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (bar->row), bar->stack, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (bar->row), bar->unplug, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (bar->row), bar->browse, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (bar->row), bar->arrow, FALSE, FALSE, 0);
   gtk_widget_show_all (bar->row);
@@ -907,6 +931,8 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
                     G_CALLBACK (on_scroller_allocated), bar);
   g_signal_connect_swapped (bar->browse, "clicked",
                             G_CALLBACK (mc_path_bar_browse), bar);
+  g_signal_connect_swapped (bar->unplug, "clicked",
+                            G_CALLBACK (on_unplug), bar);
   g_signal_connect_swapped (bar->arrow, "clicked",
                             G_CALLBACK (mc_path_bar_show_recent), bar);
   /* Before the completion's own handlers: Tab is ours, and the hints are
@@ -946,6 +972,7 @@ mc_path_bar_new (const McPathBarCallbacks *callbacks)
   g_object_ref (bar->scroller);
   g_object_ref (bar->entry);
   g_object_ref (bar->browse);
+  g_object_ref (bar->unplug);
   g_object_ref (bar->arrow);
   return bar;
 }
@@ -995,6 +1022,7 @@ mc_path_bar_free (McPathBar *bar)
   g_signal_handlers_disconnect_by_data (bar->scroller, bar);
   g_signal_handlers_disconnect_by_data (bar->entry, bar);
   g_signal_handlers_disconnect_by_data (bar->browse, bar);
+  g_signal_handlers_disconnect_by_data (bar->unplug, bar);
   g_signal_handlers_disconnect_by_data (bar->arrow, bar);
   if (bar->chooser != NULL)
     {
@@ -1010,6 +1038,7 @@ mc_path_bar_free (McPathBar *bar)
   g_object_unref (bar->scroller);
   g_object_unref (bar->entry);
   g_object_unref (bar->browse);
+  g_object_unref (bar->unplug);
   g_object_unref (bar->arrow);
   g_object_unref (bar->row);
   g_object_unref (bar->hints);

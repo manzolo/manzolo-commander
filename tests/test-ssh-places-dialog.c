@@ -2,6 +2,7 @@
 #include "app.h"
 #include "panel.h"
 #include "plugin.h"
+#include "remote.h"
 #include "window.h"
 #include <glib/gstdio.h>
 
@@ -119,6 +120,27 @@ menu_has (GMenuModel *menu, const gchar *label)
   return FALSE;
 }
 
+/* Is the button to leave the server there, in this panel? */
+static gboolean
+can_leave (McPanel *panel)
+{
+  return gtk_widget_get_visible (find (mc_panel_get_widget (panel),
+                                       "path-disconnect"));
+}
+
+static void
+connect_again (GtkWidget *window)
+{
+  GtkWidget *d;
+
+  g_action_group_activate_action (G_ACTION_GROUP (window), "plugin-action",
+                                  g_variant_new_string ("ssh-places.connect"));
+  d = dialog ();
+  g_assert_cmpstr (button_label (d, 3), ==, "_Connect");
+  gtk_dialog_response (GTK_DIALOG (d), 3);
+  wait_closed ();
+}
+
 int
 main (int argc, char **argv)
 {
@@ -186,13 +208,58 @@ main (int argc, char **argv)
   wait_closed ();
   g_assert_cmpstr (mc_panel_get_location (left), ==, uri);
 
+  /* The end of the program does not force what is in use. */
+  gchar *busy = g_build_filename (g_getenv ("XDG_RUNTIME_DIR"), "ssh-busy", NULL);
+  gchar *file = g_strconcat (uri, "/remote.txt", NULL);
+  gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+  g_assert_true (g_file_set_contents (busy, "", 0, NULL));
+  mc_remote_disconnect_all (5000);
+  g_assert_true (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_remove (busy);
+
+  /* The button is there on the server, and leaves it with both panels. */
+  g_assert_true (can_leave (left) && can_leave (right));
+  g_assert_true (g_action_group_get_action_enabled (G_ACTION_GROUP (window),
+                                                    "disconnect"));
+  gtk_button_clicked (GTK_BUTTON (find (mc_panel_get_widget (right),
+                                        "path-disconnect")));
+  for (gint i = 0; i < 500 && g_file_test (path, G_FILE_TEST_EXISTS); i++)
+    {
+      while (g_main_context_iteration (NULL, FALSE));
+      g_usleep (10000);
+    }
+  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_assert_cmpstr (mc_panel_get_location (left), ==, home);
+  g_assert_cmpstr (mc_panel_get_location (right), ==, home);
+  g_assert_false (can_leave (left) || can_leave (right));
+  g_assert_false (g_action_group_get_action_enabled (G_ACTION_GROUP (window),
+                                                     "disconnect"));
+
+  /* Changing folder leaves it connected; the end of the program does not. */
+  connect_again (window);
+  mc_panel_set_location (right, home);
+  mc_panel_set_location (left, home);
+  while (g_main_context_iteration (NULL, FALSE));
+  g_assert_true (g_file_test (path, G_FILE_TEST_EXISTS));
+  mc_remote_disconnect_all (5000);
+  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+
+  /* Unless a file of it went to another program. */
+  connect_again (window);
+  mc_remote_used (file);
+  mc_remote_disconnect_all (5000);
+  g_assert_true (g_file_test (path, G_FILE_TEST_EXISTS));
+  mc_panel_set_location (left, uri);
+  mc_panel_set_location (right, uri);
+  g_free (file);
+  g_free (busy);
+
   g_action_group_activate_action (G_ACTION_GROUP (window), "plugin-action",
                                   g_variant_new_string ("ssh-places.connect"));
   d = dialog ();
   gtk_dialog_response (GTK_DIALOG (d), 4); /* Disconnect both panels. */
   wait_status (d, "Disconnected.");
   g_assert_cmpstr (button_label (d, 3), ==, "_Connect");
-  gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
   g_assert_cmpstr (mc_panel_get_location (left), ==, home);
   g_assert_cmpstr (mc_panel_get_location (right), ==, home);
   g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));

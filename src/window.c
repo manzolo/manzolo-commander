@@ -22,6 +22,7 @@
 #define MC_TOOL_ICON_SIZE 24
 #define MC_PREVIEW_BOX_SHARE 0.4
 #include "properties.h"
+#include "remote.h"
 #include "renamedialog.h"
 #include "searchdialog.h"
 #include "settings.h"
@@ -2038,7 +2039,8 @@ transfer (McWindow *w, gboolean move)
   gboolean       beside = same_folder (w), go;
   gchar         *title, *folder, *from;
   McPathBarCallbacks callbacks = {
-    on_place_chosen, on_place_ignored, on_place_done, on_place_bookmarks, &d
+    on_place_chosen, on_place_ignored, on_place_done, on_place_bookmarks,
+    NULL, &d
   };
 
   if (is_asking (w))
@@ -3033,6 +3035,8 @@ open_with_default (McWindow *w, const McEntry *entry)
   ok = launch_hooks.open_with != NULL
            ? launch_hooks.open_with (app, entry->uri, &error)
            : real_open_with (app, entry->uri, &error);
+  if (ok)
+    mc_remote_used (entry->uri);
   if (ok && is_a_copy (w, entry))
     say_it_is_a_copy (w, entry);
   else if (ok)
@@ -3072,7 +3076,8 @@ open_entry_with (McWindow *w, const McEntry *entry, GAppInfo *app)
   ok = launch_hooks.open_with != NULL
                     ? launch_hooks.open_with (app, entry->uri, &error)
                     : real_open_with (app, entry->uri, &error);
-
+  if (ok)
+    mc_remote_used (entry->uri);
   if (ok && is_a_copy (w, entry))
     say_it_is_a_copy (w, entry);
   else if (ok)
@@ -3221,6 +3226,8 @@ edit_entry (McWindow *w, const McEntry *at, gpointer data)
                         ? launch_hooks.spawn (argv, NULL, &error)
                         : real_spawn (argv, NULL, &error);
 
+      if (ok)
+        mc_remote_used (entry->uri);
       if (ok && is_a_copy (w, entry))
         say_it_is_a_copy (w, entry);
       else if (ok)
@@ -3296,6 +3303,86 @@ open_terminal (McWindow *w, const gchar *here)
     }
   g_strfreev (argv);
   g_free (dir);
+}
+
+/* ---- leaving a server ---------------------------------------------------- */
+
+typedef struct {
+  GtkWidget *window;            /* NULL: closed meanwhile */
+  gchar     *name;
+} Leaving;
+
+static gboolean
+leave_server (const gchar *root, gpointer user_data)
+{
+  Leaving *l = user_data;
+
+  return l->window == NULL || mc_window_leave_location (l->window, root);
+}
+
+static void
+on_server_left (const GError *error, gpointer user_data)
+{
+  Leaving  *l = user_data;
+  McWindow *w = l->window != NULL ? get_data (l->window) : NULL;
+
+  if (w != NULL && error == NULL)
+    notify (w, GTK_MESSAGE_INFO, _("Disconnected from %s"), l->name);
+  else if (w != NULL && !g_error_matches (error, G_IO_ERROR,
+                                          G_IO_ERROR_FAILED_HANDLED))
+    show_error (w, _("The connection stays open"), error->message);
+  g_clear_weak_pointer (&l->window);
+  g_free (l->name);
+  g_free (l);
+}
+
+static void
+disconnect_panel (McWindow *w, McPanel *panel)
+{
+  const gchar     *here = mc_panel_get_location (panel);
+  gchar           *root = mc_remote_root (here);
+  GMountOperation *operation;
+  Leaving         *l;
+
+  if (root == NULL)
+    return;
+  if (w->busy)
+    {
+      notify (w, GTK_MESSAGE_WARNING, "%s",
+              _("Wait for the operation in progress to end"));
+      g_free (root);
+      return;
+    }
+  l = g_new0 (Leaving, 1);
+  g_set_weak_pointer (&l->window, w->window);
+  if (g_str_has_prefix (root, "file:"))
+    {
+      gchar *path = g_filename_from_uri (root, NULL, NULL);
+
+      l->name = g_filename_display_basename (path);
+      g_free (path);
+    }
+  else
+    {
+      l->name = g_strdup (strstr (root, "://") + 3);
+      l->name[strlen (l->name) - 1] = '\0';     /* the "/" at the end */
+    }
+  operation = gtk_mount_operation_new (GTK_WINDOW (w->window));
+  mc_remote_disconnect (here, operation, leave_server, on_server_left, l);
+  g_object_unref (operation);
+  g_free (root);
+}
+
+static void
+on_disconnect (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  disconnect_panel (user_data, active_panel (user_data));
+}
+
+static void
+on_panel_disconnect (McPanel *panel, gpointer user_data)
+{
+  disconnect_panel (user_data, panel);
 }
 
 /* F12: in the folder of the active panel. */
@@ -4294,6 +4381,7 @@ static const GActionEntry window_actions[] = {
   { "go-forward", on_go_forward },
   { "focus-path", on_focus_path },
   { "browse", on_browse },
+  { "disconnect", on_disconnect },
   { "recent-folders", on_recent_folders },
   { "clear-recent-folders", on_clear_recent_folders },
   { "swap", on_swap },
@@ -4491,6 +4579,14 @@ update_commands (McWindow *w)
 #ifndef G_OS_WIN32
   set_command (w, "go-trash", trash_why ());
 #endif
+  {
+    gchar *server = mc_remote_root (here);
+
+    set_command (w, "disconnect",
+                 w->busy ? busy
+                 : server == NULL ? _("This folder is not on a server") : NULL);
+    g_free (server);
+  }
   set_command (w, "edit", edit_why);
   set_command (w, "close-tab",
                mc_panel_get_n_tabs (panel) > 1
@@ -5857,7 +5953,7 @@ mc_window_new (GtkApplication *app)
   static const McPanelCallbacks callbacks_template = {
     on_file_activated, on_panel_focused, on_context_menu, on_panel_key,
     on_cursor_moved, on_marks_changed, on_dropped, on_panel_note,
-    on_panel_bookmarks, on_panel_locked, NULL
+    on_panel_bookmarks, on_panel_locked, on_panel_disconnect, NULL
   };
   McWindow        *w = g_new0 (McWindow, 1);
   Settings        *settings = settings_get ();

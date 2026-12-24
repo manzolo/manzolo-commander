@@ -28,6 +28,11 @@ void mc_vfs_register_lock (const McVfs *vfs, const McVfsLock *lock);
 /* The lock of a place that is locked, or NULL. */
 const McVfsLock *mc_vfs_get_lock (const gchar *uri);
 
+/* What closes the connections of a provider; NULL for one that has none. */
+void mc_vfs_register_disconnect (const McVfs *vfs,
+                                 void (*disconnect) (const gchar *uri));
+void (*mc_vfs_get_disconnect (const gchar *uri)) (const gchar *uri);
+
 /* For all of them, in the calling thread. The end tells whether every change
  * was written. */
 void     mc_vfs_batch_begin   (void);

@@ -11,6 +11,7 @@
 static GPtrArray *providers;    /* const McVfs*, the first asked last */
 static GPtrArray *batches;      /* const McVfsBatch*, or NULL, one for each */
 static GPtrArray *locks;        /* const McVfsLock*, or NULL, one for each */
+static GPtrArray *closers;      /* what closes their connections, or NULL */
 
 void
 mc_vfs_init (void)
@@ -23,6 +24,8 @@ mc_vfs_init (void)
   g_ptr_array_add (batches, NULL);
   locks = g_ptr_array_new ();
   g_ptr_array_add (locks, NULL);
+  closers = g_ptr_array_new ();
+  g_ptr_array_add (closers, NULL);
 }
 
 void
@@ -34,6 +37,7 @@ mc_vfs_register (const McVfs *vfs)
   g_ptr_array_add (providers, (gpointer) vfs);
   g_ptr_array_add (batches, NULL);
   g_ptr_array_add (locks, NULL);
+  g_ptr_array_add (closers, NULL);
 }
 
 void
@@ -88,6 +92,32 @@ mc_vfs_get_lock (const gchar *uri)
 }
 
 void
+mc_vfs_register_disconnect (const McVfs *vfs,
+                            void (*disconnect) (const gchar *uri))
+{
+  guint i;
+
+  g_return_if_fail (vfs != NULL && disconnect != NULL);
+  mc_vfs_init ();
+  for (i = 1; i < providers->len; i++)
+    if (g_ptr_array_index (providers, i) == vfs)
+      g_ptr_array_index (closers, i) = (gpointer) disconnect;
+}
+
+void (*
+mc_vfs_get_disconnect (const gchar *uri)) (const gchar *uri)
+{
+  const McVfs *vfs = mc_vfs_for_uri (uri);
+  gpointer     closer = NULL;
+  guint        i;
+
+  for (i = 0; i < providers->len; i++)
+    if (g_ptr_array_index (providers, i) == vfs)
+      closer = g_ptr_array_index (closers, i);
+  return (void (*) (const gchar *)) closer;
+}
+
+void
 mc_vfs_batch_begin (void)
 {
   guint i;
@@ -139,6 +169,7 @@ mc_vfs_forget_providers_after (guint n_providers)
       g_ptr_array_set_size (providers, n_providers);
       g_ptr_array_set_size (batches, n_providers);
       g_ptr_array_set_size (locks, n_providers);
+      g_ptr_array_set_size (closers, n_providers);
     }
 }
 

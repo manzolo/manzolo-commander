@@ -27,7 +27,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused unless its structs are still compatible. */
-#define MC_PLUGIN_API_VERSION 6
+#define MC_PLUGIN_API_VERSION 7
 
 /* A plugin that works in the background for a window counts its jobs here,
  * in the data of the GtkWindow (GUINT_TO_POINTER): meanwhile the window is
@@ -323,6 +323,14 @@ typedef struct {
   /* Waits for the answer: GTK_RESPONSE_CANCEL also if the window went. */
   gint (*sheet_run)  (McSheet *sheet, GtkWidget *focus);
   void (*sheet_free) (McSheet *sheet);
+
+  /* API 7. For a provider with connections: what closes the one that `uri`
+   * is on. Called in a worker thread, once the panels have left it. */
+  void (*register_vfs_disconnect) (const McVfs *vfs,
+                                   void (*disconnect) (const gchar *uri));
+  /* The plugin has just connected to where `uri` is: at its end the program
+   * takes the connection down, if nothing is in use there. Main thread. */
+  void (*connection_opened) (const gchar *uri);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

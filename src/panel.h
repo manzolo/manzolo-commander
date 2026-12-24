@@ -39,6 +39,8 @@ typedef struct {
   /* The place asks for a password: TRUE if it was given, and `uri` can be
    * listed now. The panel may be gone when it returns. */
   gboolean (*unlock) (McPanel *panel, const gchar *uri, gpointer user_data);
+  /* The button to leave the server the panel is on. */
+  void (*disconnect) (McPanel *panel, gpointer user_data);
   gpointer user_data;
 } McPanelCallbacks;
 

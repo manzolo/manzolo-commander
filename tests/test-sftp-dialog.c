@@ -272,6 +272,22 @@ main (int argc, char **argv)
     g_free (wanted);
   }
 
+  /* The button at the end of the path: both panels out, the connection
+   * closed and its password forgotten, so that it is asked for again. */
+  mc_panel_set_location (right, uri);
+  WAIT_FOR (g_strcmp0 (mc_panel_get_location (right), uri) == 0);
+  gtk_button_clicked (GTK_BUTTON (find (mc_panel_get_widget (left),
+                                        "path-disconnect")));
+  WAIT_FOR (g_strcmp0 (mc_panel_get_location (left), home) == 0);
+  WAIT_FOR (g_strcmp0 (mc_panel_get_location (right), home) == 0);
+  WAIT_FOR (mc_window_get_notice (window) != NULL &&
+            g_str_has_prefix (mc_window_get_notice (window),
+                              "Disconnected from "));
+  g_timeout_add (50, type_password, (gpointer) "made up");
+  mc_panel_set_location (left, uri);
+  WAIT_FOR (g_strcmp0 (mc_panel_get_location (left), uri) == 0);
+  g_assert_cmpuint (passwords_typed, ==, 2);
+
   if (locked != NULL)
     {
       d = open_places (locked, "/");

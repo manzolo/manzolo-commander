@@ -18,6 +18,8 @@ typedef struct {
   void (*leave) (gpointer user_data);
   /* McBookmark*, or NULL; stays of who answers. */
   const GPtrArray *(*bookmarks) (gpointer user_data);
+  /* The button to leave a server, there only on one; NULL in a question. */
+  void (*disconnect) (gpointer user_data);
   gpointer user_data;
 } McPathBarCallbacks;
 

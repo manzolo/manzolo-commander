@@ -30,6 +30,7 @@ SCRIPT
 cat >"$root/bin/fusermount3" <<'SCRIPT'
 #!/bin/sh
 for arg do last=$arg; done
+if [ -f "$XDG_RUNTIME_DIR/ssh-busy" ]; then echo "target is busy" >&2; exit 1; fi
 /bin/rm "$last/remote.txt"
 escaped=$(printf '%s' "$last" | /bin/sed 's/ /\\040/g')
 /bin/grep -vF " $escaped " "$MC_TEST_MOUNTS" > "$MC_TEST_MOUNTS.new" || true

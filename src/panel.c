@@ -11,6 +11,7 @@
 #include "panel.h"
 #include "plugin.h"
 #include "pathbar.h"
+#include "remote.h"
 #include "pathhints.h"
 
 #include <gdk/gdkkeysyms.h>
@@ -986,6 +987,10 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
 
   mc_recent_add (p->uri);
   mc_path_bar_set_location (p->path_bar, p->uri);
+  /* What is mounted with sshfs in the folder of the program is its own, even
+   * when it was there from another time. */
+  if (moved && g_str_has_prefix (p->uri, "file:"))
+    mc_remote_opened (p->uri);
 
   fill (p, select_uri, select_name);
   update_disk (p);
@@ -1160,6 +1165,8 @@ on_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
     {
       Wait *next = wait_new (w->panel, w->uri, w->select_uri, w->noted);
 
+      if (error == NULL)
+        mc_remote_opened (w->uri);
       next->mounted = TRUE;
       next->select_name = g_strdup (w->select_name);
       open_later (next);
@@ -3138,6 +3145,14 @@ make_sortable (McPanel *p, GtkTreeViewColumn *column, McSortColumn sort)
   g_signal_connect (column, "clicked", G_CALLBACK (on_column_clicked), p);
 }
 
+static void
+on_path_disconnect (gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  p->callbacks.disconnect (p, p->callbacks.user_data);
+}
+
 McPanel *
 mc_panel_new (const McPanelCallbacks *callbacks)
 {
@@ -3170,7 +3185,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
 
   {
     McPathBarCallbacks path_callbacks = {
-      on_path_go, on_path_focused, on_path_leave, on_path_bookmarks, p
+      on_path_go, on_path_focused, on_path_leave, on_path_bookmarks,
+      p->callbacks.disconnect != NULL ? on_path_disconnect : NULL, p
     };
 
     p->path_bar = mc_path_bar_new (&path_callbacks);

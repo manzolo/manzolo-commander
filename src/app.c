@@ -7,6 +7,7 @@
 #include "plugin.h"
 #include "localcopy.h"
 #include "preview.h"
+#include "remote.h"
 #include "settings.h"
 #include "panel.h"
 #include "vfs.h"
@@ -768,6 +769,7 @@ setup_menubar (GtkApplication *app)
     { N_ ("Recent Fol_ders…"), "win.recent-folders" },
     { N_ ("_Clear Recent Folders"), "win.clear-recent-folders" },
     { N_ ("_Wastebasket"), "win.go-trash" },
+    { N_ ("Disconnect from the Ser_ver"), "win.disconnect" },
     { NULL },
     { N_ ("New _Tab"), "win.new-tab" },
     { N_ ("Cl_ose Tab"), "win.close-tab" },
@@ -1029,6 +1031,7 @@ on_shutdown (GApplication *app, gpointer user_data)
 
   settings_save_to (settings_get (), path);
   g_free (path);
+  mc_remote_disconnect_all (3000);
   mc_filemanager1_unown (filemanager1);
   filemanager1 = 0;
   the_app = NULL;

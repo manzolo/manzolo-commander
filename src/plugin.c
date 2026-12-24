@@ -5,6 +5,7 @@
 #include <gmodule.h>
 #include <string.h>
 
+#include "remote.h"
 #include "sheet.h"
 #include "vfs.h"
 #include "window.h"
@@ -167,6 +168,13 @@ host_sheet_new (GtkWindow *window, const gchar *icon, const gchar *title)
   return mc_window_sheet_new (GTK_WIDGET (window), icon, title);
 }
 
+static void
+host_register_vfs_disconnect (const McVfs *vfs,
+                              void (*disconnect) (const gchar *uri))
+{
+  mc_vfs_register_disconnect (vfs, disconnect);
+}
+
 static const McHostApi host_api = {
   MC_PLUGIN_API_VERSION,
   host_register_vfs,
@@ -195,6 +203,8 @@ static const McHostApi host_api = {
   mc_sheet_set_check,
   mc_sheet_run,
   mc_sheet_free,
+  host_register_vfs_disconnect,
+  mc_remote_opened,
 };
 
 /* ---- loading ------------------------------------------------------------ */
@@ -272,7 +282,7 @@ mc_plugin_load (const gchar *path, GError **error)
   n_previewers = previewers->len;
   n_decorators = decorators->len;
   n_providers = mc_vfs_get_n_providers ();
-  /* Versions 4 to 6 only append host callbacks: a plugin made for one
+  /* Versions 4 to 7 only append host callbacks: a plugin made for one
    * before finds the part it knows, exactly as it was. */
   legacy_host[info->api_version] = host_api;
   legacy_host[info->api_version].api_version = info->api_version;

@@ -79,6 +79,7 @@ core = static_library('commander-core',
   'src/plugin.c',
   'src/preview.c',
   'src/properties.c',
+  'src/remote.c',
   'src/renamedialog.c',
   'src/search.c',
   'src/searchdialog.c',
@@ -171,7 +172,8 @@ unix_tests = ['vfs', 'dirsize']
 suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhints', 'activity',
              'dirsize', 'properties', 'preview',
-             'checksums', 'filemanager1', 'drives', 'search', 'multirename', 'foldersync', 'terminal']
+             'checksums', 'filemanager1', 'drives', 'search', 'multirename', 'foldersync', 'terminal',
+             'remote']
   if on_windows and name in unix_tests
     continue
   endif
@@ -196,6 +198,16 @@ test('trash-session', find_program('tests' / 'trash-session.sh'),
   depends: [example_plugin, broken_plugins],
   suite: 'window',
 )
+
+# The same, for a connection to a server.
+if not on_windows
+  test('remote-session', find_program('tests' / 'remote-session.sh'),
+    args: [executable('test-remote-session', 'tests' / 'test-remote.c',
+      dependencies: core_dep,
+    )],
+    suite: 'window',
+  )
+endif
 
 # Not a test: opens the real window on a display that nobody sees and saves
 # pictures of it. See tests/gui-snapshot.sh.
@@ -246,6 +258,7 @@ install_data(
   'data' / 'icons' / 'folder-code.svg',
   'data' / 'icons' / 'folder-games.svg',
   'data' / 'icons' / 'folder-root.svg',
+  'data' / 'icons' / 'network-disconnect-symbolic.svg',
   'data' / 'icons' / 'view-preview.svg',
   'data' / 'icons' / 'view-preview-box.svg',
   install_dir: icons_dir,

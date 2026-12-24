@@ -273,8 +273,7 @@ deleted, renamed or compressed, and what failed.
   Keys and the SSH agent are tried first; GVfs or an
   SSH askpass helper handles any password. For sshfs password prompts, install
   an askpass helper and set `SSH_ASKPASS` to its executable, or provide
-  `ssh-askpass` in `PATH`. Connections stay mounted when the dialog or app closes;
-  use Disconnect to unmount them. Removing a saved connection does not unmount it.
+  `ssh-askpass` in `PATH`. Removing a saved connection does not disconnect it.
   A server seen for the first time asks to accept its key (GVfs's dialog);
   with sshfs and no askpass helper the message says to do it once from a
   terminal, and a key that changed is told apart from a wrong login.
@@ -288,6 +287,12 @@ deleted, renamed or compressed, and what failed.
   connection, its password never. On Linux a connection with a chosen key goes
   through `sshfs`, as GVfs cannot be told which key; a key in
   `~/.ssh/config` works with both. Keys of PuTTY must be exported for OpenSSH
+- Leaving a server: the plug at the end of the path, there only on a server,
+  or *Go › Disconnect from the Server*; the panels on it go home. Changing
+  folder does not disconnect. Closing the program does, but only from what it
+  connected itself, and never by force: a connection stays if something is
+  using it, or if a file of it was opened in another program, which may still
+  want to save it
 - Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
   is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
   or `dav://host/` in the path bar. The password, if one is needed, is asked
@@ -560,8 +565,8 @@ through it by themselves.
 
 - What a plugin registers must stay valid until the program ends: use
   static data. A loaded plugin is never unloaded.
-- The current `MC_PLUGIN_API_VERSION` is 6. Versions 4 to 6 only append
-  host callbacks, so API 3 to 5 binaries still load, with the version they
+- The current `MC_PLUGIN_API_VERSION` is 7. Versions 4 to 7 only append
+  host callbacks, so API 3 to 6 binaries still load, with the version they
   were made for. Other API versions are refused before their code runs.
   Existing plugins also build unchanged against `include/mc-plugin.h`.
   A second plugin with the same name is refused. API 3's
