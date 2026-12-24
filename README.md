@@ -758,7 +758,8 @@ plugins.
   file in its program, a second start that hands its folder to the first.
   And, for 0.20.0: Compress (its zip opened by Windows), the Recycle Bin,
   Windows Properties, SFTP to a Debian with a password, copies both ways
-  (same checksums). Not with a key or the agent of Windows.
+  (same checksums). For 0.21.0: a chosen key with a password, Terminal Here
+  on the server and on a folder. Not with the SSH agent of Windows.
   Not tried there: Windows 10, a network share, a USB stick plugged in
   while it runs, drag and drop.
 
