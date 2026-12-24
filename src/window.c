@@ -3305,16 +3305,25 @@ on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   open_terminal (user_data, mc_panel_get_location (active_panel (user_data)));
 }
 
+/* The folder at the cursor, not ".."; or NULL. */
+static const McEntry *
+folder_at_cursor (McPanel *panel)
+{
+  const McEntry *entry = mc_panel_get_cursor_entry (panel);
+
+  return entry != NULL && entry->is_dir && !g_str_equal (entry->name, "..")
+             ? entry : NULL;
+}
+
 /* In the menu of a folder: in that one. */
 static void
 on_terminal_in (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   McPanel       *panel = active_panel (user_data);
-  const McEntry *entry = mc_panel_get_cursor_entry (panel);
+  const McEntry *entry = folder_at_cursor (panel);
 
-  open_terminal (user_data, entry != NULL && entry->is_dir &&
-                                !g_str_equal (entry->name, "..")
-                                ? entry->uri : mc_panel_get_location (panel));
+  open_terminal (user_data, entry != NULL ? entry->uri
+                                          : mc_panel_get_location (panel));
 }
 
 static void
@@ -4363,12 +4372,30 @@ set_command (McWindow *w, const gchar *name, const gchar *why)
   g_free (full);
 }
 
+/* A name as a menu shows it: not too long, and with "_" as itself, not as
+ * the letter to press. */
+static gchar *
+name_in_menu (const gchar *name)
+{
+  gchar  *start = g_utf8_strlen (name, -1) > 32 ? g_utf8_substring (name, 0, 31)
+                                                : NULL;
+  gchar  *all = start != NULL ? g_strconcat (start, "…", NULL)
+                              : g_strdup (name);
+  gchar **parts = g_strsplit (all, "_", -1);
+  gchar  *safe = g_strjoinv ("__", parts);
+
+  g_strfreev (parts);
+  g_free (all);
+  g_free (start);
+  return safe;
+}
+
 /* "_Undo: Put Back “a.txt”": what Ctrl+Z would do, for the menu. */
 static gchar *
 undo_label (McWindow *w)
 {
   const Undo *undo = g_queue_peek_head (&w->undos);
-  gchar      *path, *name, **parts, *safe, *label;
+  gchar      *path, *name, *safe, *label;
 
   if (undo == NULL)
     return NULL;
@@ -4383,20 +4410,9 @@ undo_label (McWindow *w)
   if (path == NULL)
     return NULL;
   name = g_filename_display_basename (path);
-  if (g_utf8_strlen (name, -1) > 32)
-    {
-      gchar *start = g_utf8_substring (name, 0, 31);
-
-      g_free (name);
-      name = g_strconcat (start, "…", NULL);
-      g_free (start);
-    }
-  /* In a menu one "_" is the letter to press. */
-  parts = g_strsplit (name, "_", -1);
-  safe = g_strjoinv ("__", parts);
+  safe = name_in_menu (name);
   label = g_strdup_printf (_("_Undo: Put Back “%s”"), safe);
   g_free (safe);
-  g_strfreev (parts);
   g_free (name);
   g_free (path);
   return label;
@@ -4736,7 +4752,24 @@ context_model (McWindow *w, McPanel *panel)
   g_object_unref (section);
 
   section = g_menu_new ();
-  g_menu_append (section, _("Terminal Here"), "win.terminal-in");
+  {
+    const McEntry *folder = folder_at_cursor (panel);
+
+    /* Two places, two names: only the first is that of F12, shown beside. */
+    if (folder == NULL)
+      g_menu_append (section, _("Terminal Here"), "win.terminal");
+    else
+      {
+        gchar *name = g_filename_display_name (folder->name);
+        gchar *shown = name_in_menu (name);
+        gchar *label = g_strdup_printf (_("Terminal in “%s”"), shown);
+
+        g_menu_append (section, label, "win.terminal-in");
+        g_free (label);
+        g_free (shown);
+        g_free (name);
+      }
+  }
   g_menu_append (section, _("Folder Size"), "win.folder-size");
   g_menu_append (section, _("Properties"), "win.properties");
 #ifdef G_OS_WIN32

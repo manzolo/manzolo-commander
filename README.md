@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*View › Language*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.21.0: the two panels, the file operations and the plugin
+This is version 0.22.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -215,8 +215,8 @@ deleted, renamed or compressed, and what failed.
   and Up) go round, Ctrl+W, the × or the middle button close. Each has its
   own Back and Forward, and they are there again next time. The strip shows
   only when there is more than one
-- Terminal Here (F12): in the folder of the active panel or, from the context
-  menu, in the folder under the cursor. On an SSH server it is a shell of the
+- Terminal Here (F12): in the folder of the active panel. In the context menu
+  of a folder it is *Terminal in “name”*, and opens in that one. On an SSH server it is a shell of the
   server, already in that folder, opened by `ssh` with the key chosen in SSH
   Places. The desktop's, or
   the one named by `terminal` under `[tools]` in the settings file

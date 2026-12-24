@@ -2045,3 +2045,6 @@ msgstr "Per un terminale su un server serve il programma ssh"
 
 msgid "Terminal Here"
 msgstr "Terminale qui"
+
+msgid "Terminal in “%s”"
+msgstr "Terminale in “%s”"

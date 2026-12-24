@@ -668,6 +668,7 @@ mc_app_set_undo_label (const gchar *label)
   g_object_unref (item);
 }
 
+/* `label` is not translated yet: it says which menu this is. */
 static void
 append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
                 gsize n_items)
@@ -812,11 +813,11 @@ setup_menubar (GtkApplication *app)
   };
   GMenu *bar = g_menu_new ();
 
-  append_submenu (bar, _("_File"), file_items, G_N_ELEMENTS (file_items));
-  append_submenu (bar, _("_Go"), go_items, G_N_ELEMENTS (go_items));
-  append_submenu (bar, _("_View"), view_items, G_N_ELEMENTS (view_items));
-  append_submenu (bar, _("_Tools"), tools_items, G_N_ELEMENTS (tools_items));
-  append_submenu (bar, _("_Help"), help_items, G_N_ELEMENTS (help_items));
+  append_submenu (bar, N_ ("_File"), file_items, G_N_ELEMENTS (file_items));
+  append_submenu (bar, N_ ("_Go"), go_items, G_N_ELEMENTS (go_items));
+  append_submenu (bar, N_ ("_View"), view_items, G_N_ELEMENTS (view_items));
+  append_submenu (bar, N_ ("_Tools"), tools_items, G_N_ELEMENTS (tools_items));
+  append_submenu (bar, N_ ("_Help"), help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
   g_object_unref (bar);

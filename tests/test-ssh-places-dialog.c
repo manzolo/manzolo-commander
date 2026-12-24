@@ -134,6 +134,17 @@ main (int argc, char **argv)
   g_assert_true (g_application_register (G_APPLICATION (app), NULL, &error));
   g_assert_no_error (error);
   g_assert_true (menu_has (gtk_application_get_menubar (app), "SSH Places…"));
+  /* In every language, not only in the one the menus are written in. */
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "language",
+                                      g_variant_new_string ("it"));
+  while (g_main_context_iteration (NULL, FALSE))
+    ;
+  g_assert_true (menu_has (gtk_application_get_menubar (app), "_Vai"));
+  g_assert_true (menu_has (gtk_application_get_menubar (app), "Posizioni SSH…"));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "language",
+                                      g_variant_new_string ("en"));
+  while (g_main_context_iteration (NULL, FALSE))
+    ;
   window = mc_window_new (app);
   gtk_widget_show_all (window);
   g_action_group_activate_action (G_ACTION_GROUP (window), "plugin-action",

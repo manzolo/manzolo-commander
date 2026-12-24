@@ -1364,6 +1364,69 @@ record_spawn (gchar **argv, const gchar *cwd, GError **error)
   return TRUE;
 }
 
+/* The label and the action of "Terminal…" in the menu of the right button. */
+static gchar *
+terminal_in_menu (void)
+{
+  GMenuModel *menu = mc_window_get_context_model (window ());
+  gchar      *found = NULL;
+  gint        i, j;
+
+  for (i = 0; i < g_menu_model_get_n_items (menu); i++)
+    {
+      GMenuModel *section = g_menu_model_get_item_link (menu, i,
+                                                        G_MENU_LINK_SECTION);
+
+      for (j = 0; section != NULL && j < g_menu_model_get_n_items (section); j++)
+        {
+          gchar *label = NULL, *action = NULL;
+
+          g_menu_model_get_item_attribute (section, j, "label", "s", &label);
+          g_menu_model_get_item_attribute (section, j, "action", "s", &action);
+          if (found == NULL && label != NULL &&
+              g_str_has_prefix (label, "Terminal"))
+            found = g_strdup_printf ("%s|%s", label, action);
+          g_free (label);
+          g_free (action);
+        }
+      g_clear_object (&section);
+    }
+  g_object_unref (menu);
+  return found;
+}
+
+/* The menu says where: here, as F12, or in the folder at the cursor. */
+static void
+test_terminal_menu (void)
+{
+  static const McLaunchHooks recorders = { record_open, record_spawn };
+  gchar *inside = path_of ("term/my_dir"), *here = path_of ("term"), *item;
+
+  write_file ("term/my_dir/x", "x");
+  write_file ("term/a.txt", "x");
+  mc_window_set_launch_hooks (&recorders);
+  settings_get ()->terminal = g_strdup ("sh");
+  show (0, "term");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "a.txt");
+  item = terminal_in_menu ();
+  CHECK (g_strcmp0 (item, "Terminal Here|win.terminal") == 0);
+  g_free (item);
+  mc_panel_select_name (panel (0), "my_dir");
+  item = terminal_in_menu ();
+  CHECK (g_strcmp0 (item, "Terminal in “my__dir”|win.terminal-in") == 0);
+  g_free (item);
+  win_action ("terminal-in");
+  CHECK (g_strcmp0 (started_in, inside) == 0);
+  win_action ("terminal");
+  CHECK (g_strcmp0 (started_in, here) == 0);
+  g_clear_pointer (&started, g_free);
+  g_clear_pointer (&started_in, g_free);
+  mc_window_set_launch_hooks (NULL);
+  g_free (inside);
+  g_free (here);
+}
+
 static void
 test_terminal (void)
 {
@@ -2216,7 +2279,7 @@ run_all (gpointer unused)
     test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
     test_compare,
     test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_link,
-    test_permissions, test_terminal,
+    test_permissions, test_terminal, test_terminal_menu,
     test_language,
   };
   guint i;
