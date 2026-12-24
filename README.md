@@ -749,6 +749,9 @@ plugins.
   window, F5 on a file (same checksum on the other side), F8 into the
   Recycle Bin, the preview of a text, a PDF and a zip, Enter that opens a
   file in its program, a second start that hands its folder to the first.
+  And, for 0.20.0: Compress (its zip opened by Windows), the Recycle Bin,
+  Windows Properties, SFTP to a Debian with a password, copies both ways
+  (same checksums). Not with a key or the agent of Windows.
   Not tried there: Windows 10, a network share, a USB stick plugged in
   while it runs, drag and drop.
 
