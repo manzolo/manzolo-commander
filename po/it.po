@@ -990,9 +990,6 @@ msgstr "Modifico “%s” con %s"
 msgid "Cannot start the editor"
 msgstr "Impossibile avviare l'editor"
 
-msgid "A terminal opens in the folders of the disks: this is not one"
-msgstr "Il terminale si apre nelle cartelle dei dischi: questa non lo è"
-
 msgid "No terminal was found"
 msgstr "Nessun terminale trovato"
 
@@ -1977,9 +1974,6 @@ msgstr "Li può cambiare solo il proprietario."
 msgid "Not on this system"
 msgstr "Non su questo sistema"
 
-msgid "the keys of this computer are not enough to get in"
-msgstr "le chiavi di questo computer non bastano per entrare"
-
 msgid "Recycle Bin"
 msgstr "Cestino"
 
@@ -2003,3 +1997,51 @@ msgstr "Windows non ha aperto le sue Proprietà: %s"
 
 msgid "%s closes the door at once: after some wrong passwords a server may do so for a while. Try again in a minute"
 msgstr "%s chiude subito la porta: dopo qualche password sbagliata un server può farlo per un po'. Riprova fra un minuto"
+
+msgid "“%s” is a key of PuTTY: PuTTYgen makes one for OpenSSH of it (Conversions › Export OpenSSH key)"
+msgstr "“%s” è una chiave di PuTTY: PuTTYgen la trasforma in una per OpenSSH (Conversions › Export OpenSSH key)"
+
+msgid "“%s” is the public half of a key: choose the other file, without .pub"
+msgstr "“%s” è la metà pubblica di una chiave: scegli l'altro file, senza .pub"
+
+msgid "“%s” is not a private key"
+msgstr "“%s” non è una chiave privata"
+
+msgid "The key “%s” asks for its password"
+msgstr "La chiave “%s” chiede la sua password"
+
+msgid "The server does not accept the key “%s”"
+msgstr "Il server non accetta la chiave “%s”"
+
+msgid "Choose the key with its whole path, or leave it empty."
+msgstr "Scegli la chiave col percorso intero, o lascia vuoto."
+
+msgid "sshfs does not take a key whose path has spaces, quotes or one of , \\ % $ #: move or rename it."
+msgstr "sshfs non accetta una chiave con spazi, virgolette o uno di , \\ % $ # nel percorso: spostala o rinominala."
+
+msgid "To use a chosen key sshfs must be installed. Or name the key in ~/.ssh/config, that GVfs reads too, and leave it empty here."
+msgstr "Per usare una chiave scelta serve sshfs installato. Oppure scrivi la chiave in ~/.ssh/config, che legge anche GVfs, e qui lascia vuoto."
+
+msgid "Choose a Private Key"
+msgstr "Scegli una chiave privata"
+
+msgid "Private key:"
+msgstr "Chiave privata:"
+
+msgid "Empty: the agent and the keys in .ssh"
+msgstr "Vuoto: l'agente e le chiavi in .ssh"
+
+msgid "C_hoose…"
+msgstr "Sc_egli…"
+
+msgid "of the server or, where a key was chosen, of the key"
+msgstr "del server o, dove è stata scelta una chiave, della chiave"
+
+msgid "A terminal opens in the folders of the disks and of the SSH servers: this is not one"
+msgstr "Il terminale si apre nelle cartelle dei dischi e dei server SSH: questa non lo è"
+
+msgid "A terminal on a server needs the program ssh"
+msgstr "Per un terminale su un server serve il programma ssh"
+
+msgid "Terminal Here"
+msgstr "Terminale qui"

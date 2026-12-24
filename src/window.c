@@ -1526,7 +1526,7 @@ mc_window_unlock (GtkWidget *window, const gchar *uri, gboolean contents)
   title = g_strdup_printf (_("“%s” asks for a password"), name);
   sheet = sheet_new (w, "lock", title,
                      g_str_has_prefix (uri, "sftp://")
-                         ? _("the keys of this computer are not enough to get in")
+                         ? _("of the server or, where a key was chosen, of the key")
                      : names ? _("without it only the names of the files can be seen")
                            : _("the names of the files are hidden too"));
   u.entry = mc_sheet_password_new (sheet, &box);
@@ -3238,27 +3238,52 @@ edit_entry (McWindow *w, const McEntry *at, gpointer data)
   mc_entry_free (entry);
 }
 
-/* F12: a terminal in the folder of the active panel. One in an archive, or
- * in a place no program can be started from, is told so. */
+/* A terminal in the folder `here`; on a server, a shell of the server. */
 static void
-on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+open_terminal (McWindow *w, const gchar *here)
 {
-  McWindow    *w = user_data;
-  const gchar *here = mc_panel_get_location (active_panel (w));
   GFile       *file = here != NULL && mc_vfs_for_uri (here) == mc_vfs_gio ()
       ? g_file_new_for_uri (here) : NULL;
-  gchar       *dir = file != NULL ? g_file_get_path (file) : NULL;
-  gchar      **argv;
+  gboolean     remote = here != NULL && g_str_has_prefix (here, "sftp://");
+  gchar       *dir = file != NULL && !remote ? g_file_get_path (file) : NULL;
+  gchar       *server = remote ? g_strdup (here)
+                        : dir != NULL ? mc_terminal_mounted_from (dir) : NULL;
+  gchar      **argv = NULL;
   GError      *error = NULL;
 
   g_clear_object (&file);
-  if (dir == NULL)
+  if (server != NULL)
+    {
+      gchar  *ini = g_build_filename (g_get_user_config_dir (),
+                                      "manzolo-commander", "ssh-places.ini",
+                                      NULL);
+      gchar  *key = mc_terminal_saved_key (ini, server);
+      gchar **ssh = mc_terminal_ssh (server, key);
+
+      g_free (key);
+      g_free (ini);
+      g_free (server);
+      if (ssh == NULL)
+        {
+          notify (w, GTK_MESSAGE_WARNING,
+                  _("A terminal on a server needs the program ssh"));
+          g_free (dir);
+          return;
+        }
+      argv = mc_terminal_command_running (settings_get ()->terminal,
+                                          (const gchar *const *) ssh);
+      g_strfreev (ssh);
+      g_free (dir);
+      dir = g_strdup (g_get_home_dir ());
+    }
+  else if (dir == NULL)
     {
       notify (w, GTK_MESSAGE_WARNING,
-              _("A terminal opens in the folders of the disks: this is not one"));
+              _("A terminal opens in the folders of the disks and of the SSH servers: this is not one"));
       return;
     }
-  argv = mc_terminal_command (settings_get ()->terminal, dir);
+  else
+    argv = mc_terminal_command (settings_get ()->terminal, dir);
   if (argv == NULL)
     show_error (w, _("No terminal was found"),
                 _("Name one in the settings file, as “terminal” under “tools”."));
@@ -3271,6 +3296,25 @@ on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
     }
   g_strfreev (argv);
   g_free (dir);
+}
+
+/* F12: in the folder of the active panel. */
+static void
+on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  open_terminal (user_data, mc_panel_get_location (active_panel (user_data)));
+}
+
+/* In the menu of a folder: in that one. */
+static void
+on_terminal_in (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McPanel       *panel = active_panel (user_data);
+  const McEntry *entry = mc_panel_get_cursor_entry (panel);
+
+  open_terminal (user_data, entry != NULL && entry->is_dir &&
+                                !g_str_equal (entry->name, "..")
+                                ? entry->uri : mc_panel_get_location (panel));
 }
 
 static void
@@ -4227,6 +4271,7 @@ static const GActionEntry window_actions[] = {
   { "undo-delete", on_undo_delete },
   { "find", on_find },
   { "terminal", on_terminal },
+  { "terminal-in", on_terminal_in },
   { "new-tab", on_new_tab },
   { "close-tab", on_close_tab },
   { "compare", on_compare },
@@ -4691,6 +4736,7 @@ context_model (McWindow *w, McPanel *panel)
   g_object_unref (section);
 
   section = g_menu_new ();
+  g_menu_append (section, _("Terminal Here"), "win.terminal-in");
   g_menu_append (section, _("Folder Size"), "win.folder-size");
   g_menu_append (section, _("Properties"), "win.properties");
 #ifdef G_OS_WIN32

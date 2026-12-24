@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*View › Language*), GTK's
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.20.0: the two panels, the file operations and the plugin
+This is version 0.21.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -215,7 +215,10 @@ deleted, renamed or compressed, and what failed.
   and Up) go round, Ctrl+W, the × or the middle button close. Each has its
   own Back and Forward, and they are there again next time. The strip shows
   only when there is more than one
-- Terminal Here (F12): in the folder of the active panel. The desktop's, or
+- Terminal Here (F12): in the folder of the active panel or, from the context
+  menu, in the folder under the cursor. On an SSH server it is a shell of the
+  server, already in that folder, opened by `ssh` with the key chosen in SSH
+  Places. The desktop's, or
   the one named by `terminal` under `[tools]` in the settings file
 - Properties (Alt+Enter, *File › Properties*, the right button): name,
   kind, location, exact size, when it was modified, last read, created
@@ -280,7 +283,11 @@ deleted, renamed or compressed, and what failed.
   are in `.ssh\known_hosts`, the same list as `ssh`; one whose key
   has changed is refused. The agent of Windows and the keys in `.ssh` without a
   password are tried first, then the password is asked for in the window and
-  kept in memory until Disconnect
+  kept in memory until Disconnect.
+  *Private key* chooses one key file, used alone; it is saved with the
+  connection, its password never. On Linux a connection with a chosen key goes
+  through `sshfs`, as GVfs cannot be told which key; a key in
+  `~/.ssh/config` works with both. Keys of PuTTY must be exported for OpenSSH
 - Network locations, wherever [GVfs](https://wiki.gnome.org/Projects/gvfs)
   is installed: type `sftp://user@host/`, `ftp://host/`, `smb://server/share`
   or `dav://host/` in the path bar. The password, if one is needed, is asked

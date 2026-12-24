@@ -10,6 +10,7 @@ typedef struct {
   gchar *user;
   gchar *folder;
   guint port;
+  gchar *key;                   /* the file of a private key; or NULL */
 } SshPlace;
 
 typedef enum { SSH_BACKEND_NONE, SSH_BACKEND_GVFS, SSH_BACKEND_SSHFS } SshBackend;

@@ -17,7 +17,7 @@ enum { SAVE = 1, REMOVE, CONNECT, UNMOUNT };
 
 typedef struct {
   GtkWidget *dialog, *combo, *name, *hostname, *user, *port, *folder;
-  GtkWidget *grid, *problem;
+  GtkWidget *grid, *problem, *key;
   GtkWindow *parent;
   GPtrArray *places;
   gchar *path;
@@ -166,6 +166,7 @@ read_fields (PlacesDialog *d)
   p->user = g_strdup (gtk_entry_get_text (GTK_ENTRY (d->user)));
   p->folder = g_strdup (gtk_entry_get_text (GTK_ENTRY (d->folder)));
   p->port = gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (d->port));
+  p->key = g_strstrip (g_strdup (gtk_entry_get_text (GTK_ENTRY (d->key))));
   return p;
 }
 
@@ -190,7 +191,7 @@ selected (GtkComboBox *combo, gpointer data)
 {
   PlacesDialog *d = data;
   gint index = gtk_combo_box_get_active (combo) - 1;
-  SshPlace fresh = { "", "", (gchar *) g_get_user_name (), "/", 22 };
+  SshPlace fresh = { "", "", (gchar *) g_get_user_name (), "/", 22, NULL };
   SshPlace *p = index >= 0 && (guint) index < d->places->len
                    ? d->places->pdata[index] : &fresh;
 
@@ -199,6 +200,7 @@ selected (GtkComboBox *combo, gpointer data)
   gtk_entry_set_text (GTK_ENTRY (d->user), p->user);
   gtk_entry_set_text (GTK_ENTRY (d->folder), p->folder);
   gtk_spin_button_set_value (GTK_SPIN_BUTTON (d->port), p->port);
+  gtk_entry_set_text (GTK_ENTRY (d->key), p->key != NULL ? p->key : "");
   gtk_dialog_set_response_sensitive (GTK_DIALOG (d->dialog), REMOVE, index >= 0);
   show_connected (d, index >= 0 && place_connected (p));
 }
@@ -224,7 +226,26 @@ copy_place (const SshPlace *p)
   copy->user = g_strdup (p->user);
   copy->folder = g_strdup (p->folder);
   copy->port = p->port;
+  copy->key = g_strdup (p->key);
   return copy;
+}
+
+/* Which key each saved server wants, so that a bookmark or a path typed gets
+ * in as Connect does. */
+static void
+remember_keys (GPtrArray *places)
+{
+#ifdef SSH_BUILTIN
+  for (guint i = 0; i < places->len; i++)
+    {
+      const SshPlace *p = places->pdata[i];
+      gchar          *uri = ssh_place_uri (p);
+
+      if (p->key != NULL && *p->key != '\0')
+        sftp_set_key (uri, p->key);
+      g_free (uri);
+    }
+#endif
 }
 
 static void
@@ -244,6 +265,7 @@ save_fields (PlacesDialog *d, gboolean remove)
     {
       g_ptr_array_unref (d->places);
       d->places = next;
+      remember_keys (next);
       fill_list (d, remove ? -1 : (gint) next->len - 1);
       gtk_label_set_text (GTK_LABEL (d->problem), remove ? _("Connection removed. Any active mount stays connected.")
                                                        : _("Connection saved. No password is stored."));
@@ -431,6 +453,8 @@ connect_place (PlacesDialog *d, gboolean unmounting)
     }
   g_free (d->uri);
   d->uri = ssh_place_uri (p);
+  if (!unmounting)
+    sftp_set_key (d->uri, p->key);
   d->pending = p;
   d->unmounting = unmounting;
   d->cancel = g_cancellable_new ();
@@ -626,6 +650,14 @@ connect_place (PlacesDialog *d, gboolean unmounting)
   /* Existing sshfs mounts can still be removed after GVfs is installed. */
   if (unmounting && ssh_place_is_mounted (p))
     backend = SSH_BACKEND_SSHFS;
+  /* GVfs cannot be told which key. */
+  else if (!unmounting && *p->key != '\0' &&
+           (backend = ssh_backend_choose (NULL)) == SSH_BACKEND_NONE)
+    {
+      g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+          _("To use a chosen key sshfs must be installed. Or name the key in ~/.ssh/config, that GVfs reads too, and leave it empty here."));
+      goto failed;
+    }
   if (backend == SSH_BACKEND_NONE)
     {
       g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
@@ -716,6 +748,33 @@ field (PlacesDialog *d, const gchar *label, const gchar *name, gint row)
 }
 
 static void
+choose_key (GtkButton *button, gpointer data)
+{
+  PlacesDialog *d = data;
+  GtkWidget    *chooser = gtk_file_chooser_dialog_new (
+      _("Choose a Private Key"), GTK_WINDOW (d->dialog),
+      GTK_FILE_CHOOSER_ACTION_OPEN, _("_Cancel"), GTK_RESPONSE_CANCEL,
+      _("_Open"), GTK_RESPONSE_ACCEPT, NULL);
+  const gchar  *now = gtk_entry_get_text (GTK_ENTRY (d->key));
+  gchar        *usual = g_build_filename (g_get_home_dir (), ".ssh", NULL);
+
+  gtk_file_chooser_set_show_hidden (GTK_FILE_CHOOSER (chooser), TRUE);
+  if (*now == '\0' || !gtk_file_chooser_set_filename (GTK_FILE_CHOOSER (chooser),
+                                                     now))
+    gtk_file_chooser_set_current_folder (GTK_FILE_CHOOSER (chooser), usual);
+  if (gtk_dialog_run (GTK_DIALOG (chooser)) == GTK_RESPONSE_ACCEPT)
+    {
+      gchar *path = gtk_file_chooser_get_filename (GTK_FILE_CHOOSER (chooser));
+
+      if (path != NULL)
+        gtk_entry_set_text (GTK_ENTRY (d->key), path);
+      g_free (path);
+    }
+  gtk_widget_destroy (chooser);
+  g_free (usual);
+}
+
+static void
 activate (const McSelection *selection, gpointer data)
 {
   PlacesDialog *d;
@@ -761,6 +820,17 @@ activate (const McSelection *selection, gpointer data)
   gtk_widget_set_name (d->port, "ssh-port");
   gtk_grid_attach (GTK_GRID (d->grid), gtk_label_new (_("Port:")), 0, 5, 1, 1);
   gtk_grid_attach (GTK_GRID (d->grid), d->port, 1, 5, 1, 1);
+  d->key = field (d, _("Private key:"), "ssh-key", 6);
+  gtk_widget_set_hexpand (d->key, TRUE);
+  gtk_entry_set_placeholder_text (GTK_ENTRY (d->key),
+                                  _("Empty: the agent and the keys in .ssh"));
+  {
+    GtkWidget *choose = gtk_button_new_with_mnemonic (_("C_hoose…"));
+
+    gtk_widget_set_name (choose, "ssh-choose-key");
+    g_signal_connect (choose, "clicked", G_CALLBACK (choose_key), d);
+    gtk_grid_attach (GTK_GRID (d->grid), choose, 2, 6, 1, 1);
+  }
 #ifdef SSH_BUILTIN
   label = gtk_label_new (_("Keys and the SSH agent are tried first. A password is asked for in the window, and forgotten when the connection is closed. Save keeps a connection for next time."));
 #else
@@ -800,6 +870,17 @@ MC_PLUGIN_DEFINE ("ssh-places", N_ ("Saved SSH folders through GVfs or sshfs"), 
   host->register_vfs (sftp_vfs ());
   host->register_vfs_lock (sftp_vfs (), sftp_lock ());
   host->register_vfs_batch (sftp_vfs (), sftp_batch ());
+  {
+    gchar     *path = ssh_places_path ();
+    GPtrArray *places = ssh_places_load (path, NULL);
+
+    if (places != NULL)
+      {
+        remember_keys (places);
+        g_ptr_array_unref (places);
+      }
+    g_free (path);
+  }
 #endif
   host->register_menu_action (&action);
   return TRUE;

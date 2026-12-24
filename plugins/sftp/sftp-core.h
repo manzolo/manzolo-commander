@@ -37,6 +37,11 @@ SftpAnswer sftp_connect (const gchar *uri, const gchar *password,
                          gchar **fingerprint, GCancellable *cancellable,
                          GError **error);
 
+/* The one key to get in with, for that server: a file of a private key, whose
+ * password, if it has one, is then what sftp_connect() asks for. NULL: the
+ * agent and the usual ones. */
+void sftp_set_key (const gchar *uri, const gchar *path);
+
 /* The key last seen by sftp_connect(), if it has this fingerprint, goes among
  * the known ones. */
 gboolean sftp_trust (const gchar *uri, const gchar *fingerprint,

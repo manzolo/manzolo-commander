@@ -93,7 +93,8 @@ typedef struct {
   GMutex    connecting;         /* one at a time tries to get in */
   /* The rest under `servers_lock`. */
   Conn     *conn;
-  gchar    *password;
+  gchar    *password;           /* of the server, or of `key_file` */
+  gchar    *key_file;           /* the only one to use, or NULL */
   gboolean  asks;
   gchar    *seen_kind;          /* the key of a server not known */
   GBytes   *seen_key;
@@ -375,9 +376,113 @@ try_files (Conn *conn, const gchar *user, GCancellable *cancellable,
   return in;
 }
 
+typedef enum { KEY_OPEN, KEY_LOCKED, KEY_PUBLIC, KEY_PUTTY, KEY_NONE } KeyKind;
+
+/* What a file is, by its text. */
+static KeyKind
+kind_of_key (const gchar *text)
+{
+  static const gchar begin[] = "-----BEGIN OPENSSH PRIVATE KEY-----";
+  const gchar *start;
+  KeyKind      kind = KEY_NONE;
+
+  if (g_str_has_prefix (text, "PuTTY-User-Key-File"))
+    return KEY_PUTTY;
+  if ((start = strstr (text, begin)) != NULL)
+    {
+      /* "openssh-key-v1", a zero, and the cipher after its length. */
+      static const gchar magic[] = "openssh-key-v1";
+      const gsize name = sizeof magic + 4;
+      gchar  *body = g_strdup (start + strlen (begin)), *end;
+      guchar *data;
+      gsize   n = 0;
+
+      if ((end = strstr (body, "-----")) != NULL)
+        *end = '\0';
+      data = g_base64_decode (body, &n);
+      if (n >= name + 4 && memcmp (data, magic, sizeof magic) == 0)
+        kind = data[name - 1] == 4 && memcmp (data + name, "none", 4) == 0
+                   ? KEY_OPEN : KEY_LOCKED;
+      memset (body, 0, strlen (body));
+      memset (data, 0, n);
+      g_free (data);
+      g_free (body);
+      return kind;
+    }
+  if (strstr (text, "PRIVATE KEY-----") != NULL)
+    return strstr (text, "ENCRYPTED") != NULL ? KEY_LOCKED : KEY_OPEN;
+  if (g_str_has_prefix (text, "ssh-") || g_str_has_prefix (text, "ecdsa-") ||
+      g_str_has_prefix (text, "sk-"))
+    return KEY_PUBLIC;
+  return KEY_NONE;
+}
+
+/* With the key that was chosen, and nothing else: `password` is the key's. */
 static SftpAnswer
-get_in (Conn *conn, const gchar *user, const gchar *password,
-        GCancellable *cancellable, GError **error)
+get_in_with (Conn *conn, const gchar *user, const gchar *path,
+             const gchar *password, GCancellable *cancellable, GError **error)
+{
+  SftpAnswer  answer = SFTP_FAILED;
+  gchar      *text = NULL, *name = g_path_get_basename (path);
+  gsize       length = 0;
+  KeyKind     kind;
+  gboolean    alive;
+  gint        rc;
+
+  if (!g_file_get_contents (path, &text, &length, error))
+    {
+      g_free (name);
+      return SFTP_FAILED;
+    }
+  kind = kind_of_key (text);
+  if (kind == KEY_PUTTY)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                 _("“%s” is a key of PuTTY: PuTTYgen makes one for OpenSSH of it (Conversions › Export OpenSSH key)"),
+                 name);
+  else if (kind == KEY_PUBLIC)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                 _("“%s” is the public half of a key: choose the other file, without .pub"),
+                 name);
+  else if (kind == KEY_NONE)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                 _("“%s” is not a private key"), name);
+  else if (kind == KEY_LOCKED && password == NULL)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                   _("The key “%s” asks for its password"), name);
+      answer = SFTP_ASKS_PASSWORD;
+    }
+  else
+    {
+      TO_THE_END (alive, rc, conn, cancellable, error,
+                  libssh2_userauth_publickey_frommemory (
+                      conn->session, user, strlen (user), NULL, 0, text,
+                      length, kind == KEY_LOCKED ? password : NULL));
+      if (alive && rc == 0)
+        answer = SFTP_CONNECTED;
+      else if (alive && (rc == LIBSSH2_ERROR_AUTHENTICATION_FAILED ||
+                         rc == LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED))
+        g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                     _("The server does not accept the key “%s”"), name);
+      /* Not opened: the server has not seen it. */
+      else if (alive && kind == KEY_LOCKED)
+        {
+          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                               _("The password is not right"));
+          answer = SFTP_ASKS_PASSWORD;
+        }
+      else if (alive)
+        session_failed (conn, name, error);
+    }
+  memset (text, 0, length);
+  g_free (text);
+  g_free (name);
+  return answer;
+}
+
+static SftpAnswer
+get_in (Conn *conn, const gchar *user, const gchar *key_file,
+        const gchar *password, GCancellable *cancellable, GError **error)
 {
   const gchar *methods;
   gboolean     alive, in = FALSE;
@@ -396,6 +501,8 @@ get_in (Conn *conn, const gchar *user, const gchar *password,
       session_failed (conn, _("The server does not let in"), error);
       return SFTP_FAILED;
     }
+  if (key_file != NULL)
+    return get_in_with (conn, user, key_file, password, cancellable, error);
   if (password == NULL)
     {
       gchar *list = g_strdup (methods);
@@ -582,8 +689,8 @@ turned_away (Conn *conn)
 /* A new connection, all the way. NULL unless the answer is
  * SFTP_CONNECTED. */
 static Conn *
-conn_new (Server *server, const SftpAddress *a, const gchar *password,
-          gchar **fingerprint, SftpAnswer *answer, GCancellable *cancellable,
+conn_new (Server *server, const SftpAddress *a, const gchar *key_file,
+          const gchar *password, gchar **fingerprint, SftpAnswer *answer, GCancellable *cancellable,
           GError **error)
 {
   static gsize   ready;
@@ -653,7 +760,7 @@ conn_new (Server *server, const SftpAddress *a, const gchar *password,
   *answer = check_server (conn, server, a, path, fingerprint, error);
   if (*answer != SFTP_CONNECTED)
     goto failed;
-  *answer = get_in (conn, a->user, password, cancellable, error);
+  *answer = get_in (conn, a->user, key_file, password, cancellable, error);
   if (*answer != SFTP_CONNECTED)
     goto failed;
   TO_THE_POINTER (alive, conn->sftp, conn, cancellable, error,
@@ -711,7 +818,7 @@ conn_get (const SftpAddress *a, gboolean fresh, const gchar *new_password,
 {
   Server *server = server_for (a);
   Conn   *conn;
-  gchar  *password;
+  gchar  *password, *key_file;
   gboolean asks;
 
   *answer = SFTP_CONNECTED;
@@ -720,6 +827,7 @@ conn_get (const SftpAddress *a, gboolean fresh, const gchar *new_password,
   conn = server->conn != NULL ? conn_ref (server->conn) : NULL;
   password = g_strdup (new_password != NULL ? new_password
                                             : server->password);
+  key_file = g_strdup (server->key_file);
   asks = server->asks;
   g_mutex_unlock (&servers_lock);
   if (conn != NULL)
@@ -740,8 +848,8 @@ conn_get (const SftpAddress *a, gboolean fresh, const gchar *new_password,
   else if (conn == NULL && !g_cancellable_set_error_if_cancelled (cancellable,
                                                              error))
     {
-      conn = conn_new (server, a, password, fingerprint, answer, cancellable,
-                       error);
+      conn = conn_new (server, a, key_file, password, fingerprint, answer,
+                       cancellable, error);
       g_mutex_lock (&servers_lock);
       conn_unref (g_steal_pointer (&server->conn));
       if (conn != NULL)
@@ -774,6 +882,7 @@ conn_get (const SftpAddress *a, gboolean fresh, const gchar *new_password,
   if (password != NULL)
     memset (password, 0, strlen (password));
   g_free (password);
+  g_free (key_file);
   return conn;
 }
 
@@ -807,6 +916,32 @@ sftp_connect (const gchar *uri, const gchar *password, gchar **fingerprint,
     conn_done (conn);
   sftp_address_free (a);
   return answer;
+}
+
+void
+sftp_set_key (const gchar *uri, const gchar *path)
+{
+  SftpAddress *a = sftp_address_new (uri);
+  Server      *server = a != NULL ? server_for (a) : NULL;
+
+  if (path != NULL && *path == '\0')
+    path = NULL;
+  if (server != NULL)
+    {
+      g_mutex_lock (&servers_lock);
+      if (g_strcmp0 (server->key_file, path) != 0)
+        {
+          g_free (server->key_file);
+          server->key_file = g_strdup (path);
+          /* The password was for the other way. */
+          if (server->password != NULL)
+            memset (server->password, 0, strlen (server->password));
+          g_clear_pointer (&server->password, g_free);
+          server->asks = FALSE;
+        }
+      g_mutex_unlock (&servers_lock);
+    }
+  sftp_address_free (a);
 }
 
 gboolean

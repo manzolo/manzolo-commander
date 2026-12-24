@@ -41,6 +41,15 @@ ssh-keygen -q -t ed25519 -N '' -f "$root/ssh/id_ed25519"
 ssh-keygen -q -t ed25519 -N '' -f "$root/host_ed25519"
 ssh-keygen -q -t rsa -b 2048 -N '' -f "$root/host_rsa"
 cp "$root/ssh/id_ed25519.pub" "$root/authorized"
+# Keys to be chosen: two with a password, in the two ways they are written,
+# and one that the server does not know.
+mkdir -m 700 "$root/keys"
+ssh-keygen -q -t ed25519 -N 'made up' -f "$root/keys/locked"
+ssh-keygen -q -t rsa -b 2048 -m PEM -N 'made up' -f "$root/keys/locked-pem"
+ssh-keygen -q -t ed25519 -N '' -f "$root/keys/stranger"
+ssh-keygen -q -t ed25519 -N '' -f "$root/keys/open key"
+cat "$root/keys/locked.pub" "$root/keys/locked-pem.pub" \
+  "$root/keys/open key.pub" >> "$root/authorized"
 port=${MC_TEST_SFTP_PORT:-22022}
 cat > "$root/config" <<CONFIG
 Port $port
@@ -86,6 +95,7 @@ if [ -n "$plugin" ]; then
 fi
 MC_TEST_SFTP="sftp://$(id -un)@127.0.0.1:$port" \
 MC_TEST_SFTP_ROOT="$root/files" \
+MC_TEST_SFTP_KEYS="$root/keys" \
 MC_TEST_SFTP_FINGERPRINT=$(ssh-keygen -lf "$root/host_ed25519.pub" | cut -d' ' -f2) \
 MC_TEST_SFTP_FREEZE="$root/children -STOP" \
 MC_TEST_SFTP_THAW="$root/children -CONT" \

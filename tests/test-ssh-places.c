@@ -101,6 +101,7 @@ test_storage (void)
   g_assert_cmpstr (loaded->user, ==, place.user);
   g_assert_cmpstr (loaded->folder, ==, place.folder);
   g_assert_cmpuint (loaded->port, ==, 2222);
+  g_assert_null (loaded->key);
   g_assert_cmpint (g_chmod (path, 0644), ==, 0);
   g_assert_true (ssh_places_save (path, places, &error));
   g_assert_no_error (error);
@@ -151,6 +152,37 @@ test_backends (void)
   g_assert_cmpint (ssh_backend_choose (gio), ==, SSH_BACKEND_GVFS);
 }
 
+/* The key is kept; one that sshfs would misread is refused. */
+static void
+test_key (void)
+{
+  gchar     *path = g_build_filename (root, "key.ini", NULL);
+  GPtrArray *places = g_ptr_array_new ();
+  SshPlace   p = place;
+  GError    *error = NULL;
+  static const gchar *const bad[] = {
+    "relative/key", "~/.ssh/key", "/a,b", "/a b", "/a%h", "/a\nb", "/a\"b"
+  };
+
+  p.key = (gchar *) "/home/alice/.ssh/work_key";
+  g_ptr_array_add (places, &p);
+  g_assert_true (ssh_places_save (path, places, &error));
+  g_ptr_array_unref (places);
+  places = ssh_places_load (path, &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (((SshPlace *) places->pdata[0])->key, ==, p.key);
+  g_ptr_array_unref (places);
+  for (guint i = 0; i < G_N_ELEMENTS (bad); i++)
+    {
+      p.key = (gchar *) bad[i];
+      g_assert_false (ssh_place_validate (&p, &error));
+      g_clear_error (&error);
+    }
+  p.key = (gchar *) "";
+  g_assert_true (ssh_place_validate (&p, &error));
+  g_free (path);
+}
+
 static void
 test_mount_commands (void)
 {
@@ -168,6 +200,15 @@ test_mount_commands (void)
   gchar *want = g_strdup_printf ("-p\n2222\n-o\nBatchMode=yes\n-o\nConnectTimeout=15\n-o\nConnectionAttempts=1\n-o\nfsname=sftp://alice@example.test:2222/home/alice/a%%20b%%23%%25%%3F%%3B%%24%%28touch%%20nope%%29\nalice@example.test:/home/alice/a b#%%?;$(touch nope)\n%s\n", path);
   g_assert_cmpstr (text, ==, want);
   g_free (want);
+  g_free (text);
+  /* With a key that was chosen: that one only. */
+  place.key = (gchar *) "/home/alice/.ssh/work_key";
+  g_free (ssh_place_mount (&place, NULL, &error));
+  g_assert_no_error (error);
+  place.key = NULL;
+  g_assert_true (g_file_get_contents (log_path, &text, NULL, NULL));
+  g_assert_true (g_str_has_suffix (
+      text, "\n-o\nIdentityFile=/home/alice/.ssh/work_key\n-o\nIdentitiesOnly=yes\n"));
   g_free (text);
   remove_program ("fusermount3");
   remove_program ("fusermount");
@@ -379,6 +420,7 @@ main (int argc, char **argv)
   g_test_add_func ("/ssh/uri-validation", test_uri_validation);
   g_test_add_func ("/ssh/storage", test_storage);
   g_test_add_func ("/ssh/backends", test_backends);
+  g_test_add_func ("/ssh-places/key", test_key);
   g_test_add_func ("/ssh/mount-commands", test_mount_commands);
   g_test_add_func ("/ssh/failures-and-prompt", test_failures_and_prompt);
   g_test_add_func ("/ssh/mount-safety", test_mount_safety);

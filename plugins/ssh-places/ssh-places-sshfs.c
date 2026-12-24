@@ -316,9 +316,13 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
     }
   port = g_strdup_printf ("%u", p->port);
   gchar *fsname = g_strconcat ("fsname=", identity, NULL);
+  gchar *key = p->key != NULL && *p->key != '\0'
+                   ? g_strconcat ("IdentityFile=", p->key, NULL) : NULL;
+  /* With a key that was chosen, that one and no other. */
   const gchar *argv[] = { "sshfs", "-p", port,
     "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ConnectionAttempts=1",
-    "-o", fsname, remote, path, NULL };
+    "-o", fsname, remote, path,
+    key != NULL ? "-o" : NULL, key, "-o", "IdentitiesOnly=yes", NULL };
   gboolean ok = run (argv, NULL, cancel, &local);
   if (!ok && !g_error_matches (local, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     {
@@ -338,6 +342,7 @@ ssh_place_mount (const SshPlace *p, GCancellable *cancel, GError **error)
       else
         g_prefix_error (&local, _("Keys and the SSH agent did not connect. For a password or host confirmation, install an SSH askpass helper and set SSH_ASKPASS. "));
     }
+  g_free (key);
   g_free (fsname);
   if (!ok && local != NULL)
     explain_host_key (&local, p);

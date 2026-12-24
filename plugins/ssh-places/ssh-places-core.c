@@ -16,6 +16,7 @@ ssh_place_free (SshPlace *p)
   g_free (p->host);
   g_free (p->user);
   g_free (p->folder);
+  g_free (p->key);
   g_free (p);
 }
 
@@ -61,6 +62,20 @@ ssh_place_validate (const SshPlace *p, GError **error)
     for (const gchar *s = p->folder; *s; s++)
       if ((guchar) *s < 32 || *s == 127)
         problem = _("The remote folder cannot contain control characters.");
+  if (problem == NULL && p->key != NULL && *p->key != '\0')
+    {
+      if (!g_path_is_absolute (p->key) || !g_utf8_validate (p->key, -1, NULL))
+        problem = _("Choose the key with its whole path, or leave it empty.");
+      for (const gchar *s = p->key; *s; s++)
+        if ((guchar) *s < 32 || *s == 127)
+          problem = _("Choose the key with its whole path, or leave it empty.");
+#ifndef G_OS_WIN32
+      /* It goes through the options of sshfs and then of ssh, where these
+       * mean something else. */
+      if (problem == NULL && strpbrk (p->key, " ,\"'\\%$#") != NULL)
+        problem = _("sshfs does not take a key whose path has spaces, quotes or one of , \\ % $ #: move or rename it.");
+#endif
+    }
   if (problem != NULL)
     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, problem);
   return problem == NULL;
@@ -118,6 +133,7 @@ ssh_places_load (const gchar *path, GError **error)
       p->user = g_key_file_get_string (ini, groups[i], "user", NULL);
       p->folder = g_key_file_get_string (ini, groups[i], "folder", NULL);
       p->port = g_key_file_get_integer (ini, groups[i], "port", NULL);
+      p->key = g_key_file_get_string (ini, groups[i], "key", NULL);
       if (ssh_place_validate (p, &local))
         for (guint j = 0; j < places->len; j++)
           if (g_str_equal (p->name, ((SshPlace *) places->pdata[j])->name))
@@ -172,6 +188,8 @@ ssh_places_save (const gchar *path, GPtrArray *places, GError **error)
       g_key_file_set_string (ini, group, "user", p->user);
       g_key_file_set_string (ini, group, "folder", p->folder);
       g_key_file_set_integer (ini, group, "port", p->port);
+      if (p->key != NULL && *p->key != '\0')
+        g_key_file_set_string (ini, group, "key", p->key);
       g_free (group);
     }
   if (g_mkdir_with_parents (dir, 0700) != 0)
@@ -182,7 +200,7 @@ ssh_places_save (const gchar *path, GPtrArray *places, GError **error)
     }
   data = g_key_file_to_data (ini, NULL, NULL);
   file = g_file_new_for_path (path);
-  /* Replace privately and atomically; only these five fields survive. */
+  /* Replace privately and atomically; only these six fields survive. */
   ok = g_file_replace_contents (file, data, strlen (data), NULL, FALSE,
                                 G_FILE_CREATE_PRIVATE | G_FILE_CREATE_REPLACE_DESTINATION,
                                 NULL, NULL, error);

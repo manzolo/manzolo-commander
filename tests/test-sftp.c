@@ -568,6 +568,78 @@ test_lost (void)
   g_free (uri);
 }
 
+static SftpAnswer
+with_key (const gchar *uri, const gchar *name, const gchar *password,
+          GError **error)
+{
+  gchar     *path = g_build_filename (g_getenv ("MC_TEST_SFTP_KEYS"), name,
+                                      NULL);
+  SftpAnswer answer;
+
+  g_clear_error (error);
+  sftp_disconnect (uri);
+  sftp_set_key (uri, path);
+  answer = sftp_connect (uri, password, NULL, NULL, error);
+  g_free (path);
+  return answer;
+}
+
+/* A key that was chosen: that one, though those of ~/.ssh would do. */
+static void
+test_chosen_key (void)
+{
+  gchar     *uri = remote ("tree"), *path;
+  GPtrArray *found;
+  GError    *error = NULL;
+  static const gchar *const locked[] = { "locked", "locked-pem" };
+  guint      i;
+
+  g_assert_cmpint (with_key (uri, "open key", NULL, &error), ==,
+                   SFTP_CONNECTED);
+  g_assert_cmpint (with_key (uri, "stranger", NULL, &error), ==, SFTP_FAILED);
+  g_assert_cmpstr (error->message, ==,
+                   "The server does not accept the key “stranger”");
+  g_assert_cmpint (sftp_lock ()->state (uri), ==, MC_LOCK_NONE);
+  g_assert_cmpint (with_key (uri, "locked.pub", NULL, &error), ==, SFTP_FAILED);
+  g_assert_nonnull (strstr (error->message, "public half"));
+  g_assert_cmpint (with_key (uri, "missing", NULL, &error), ==, SFTP_FAILED);
+  g_assert_error (error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
+  path = g_build_filename (g_getenv ("MC_TEST_SFTP_KEYS"), "putty.ppk", NULL);
+  g_assert_true (g_file_set_contents (path, "PuTTY-User-Key-File-3: x\n", -1,
+                                      NULL));
+  g_assert_cmpint (with_key (uri, "putty.ppk", NULL, &error), ==, SFTP_FAILED);
+  g_assert_nonnull (strstr (error->message, "PuTTYgen"));
+  g_assert_true (g_file_set_contents (path, "a letter\n", -1, NULL));
+  g_assert_cmpint (with_key (uri, "putty.ppk", NULL, &error), ==, SFTP_FAILED);
+  g_assert_nonnull (strstr (error->message, "not a private key"));
+  g_free (path);
+
+  for (i = 0; i < G_N_ELEMENTS (locked); i++)
+    {
+      g_assert_cmpint (with_key (uri, locked[i], NULL, &error), ==,
+                       SFTP_ASKS_PASSWORD);
+      g_assert_nonnull (strstr (error->message, "asks for its password"));
+      g_clear_error (&error);
+      g_assert_cmpint (sftp_lock ()->state (uri), ==, MC_LOCK_ALL);
+      g_assert_false (sftp_lock ()->unlock (uri, "not this", NULL, &error));
+      g_assert_cmpstr (error->message, ==, "The password is not right");
+      g_clear_error (&error);
+      g_assert_cmpint (sftp_lock ()->state (uri), ==, MC_LOCK_ALL);
+      sftp_lock ()->unlock (uri, "made up", NULL, &error);
+      g_assert_no_error (error);
+      found = sftp_vfs ()->list (uri, NULL, &error);
+      g_assert_no_error (error);
+      g_assert_cmpuint (found->len, ==, 5);
+      g_ptr_array_unref (found);
+    }
+  /* None chosen: as before. */
+  sftp_disconnect (uri);
+  sftp_set_key (uri, "");
+  g_assert_cmpint (sftp_connect (uri, NULL, NULL, NULL, &error), ==,
+                   SFTP_CONNECTED);
+  g_free (uri);
+}
+
 /* A server where the keys here are not good. */
 static void
 test_password (void)
@@ -695,6 +767,7 @@ main (int argc, char **argv)
       g_test_add_func ("/sftp/together", test_together);
       g_test_add_func ("/sftp/silent", test_silent);
       g_test_add_func ("/sftp/lost", test_lost);
+      g_test_add_func ("/sftp/chosen-key", test_chosen_key);
     }
   if (g_getenv ("MC_TEST_SFTP_PASSWORD_URI") != NULL)
     g_test_add_func ("/sftp/password", test_password);

@@ -7,6 +7,7 @@
 #include "app.h"
 #include "panel.h"
 #include "plugin.h"
+#include "settings.h"
 #include "sheet.h"
 #include "vfs.h"
 #include "window.h"
@@ -143,8 +144,10 @@ sheet (void)
   return found;
 }
 
+static guint passwords_typed;
+
 static gboolean
-type_password (gpointer unused)
+type_password (gpointer password)
 {
   static gboolean wrong_first = TRUE;
   GtkWidget      *entry = anywhere ("sheet-password");
@@ -162,9 +165,21 @@ type_password (gpointer unused)
       picture (window, "sftp-password.png");
       return G_SOURCE_CONTINUE;
     }
-  gtk_entry_set_text (GTK_ENTRY (entry), g_getenv ("MC_TEST_SFTP_PASSWORD"));
+  gtk_entry_set_text (GTK_ENTRY (entry), password);
   mc_sheet_accept (s);
+  passwords_typed++;
   return G_SOURCE_REMOVE;
+}
+
+/* What F12 would start. */
+static gchar *started;
+
+static gboolean
+record_spawn (gchar **argv, const gchar *cwd, GError **error)
+{
+  g_free (started);
+  started = g_strjoinv (" ", argv);
+  return TRUE;
 }
 
 int
@@ -224,11 +239,45 @@ main (int argc, char **argv)
   g_assert_cmpstr (mc_panel_get_location (right), ==, home);
   gtk_dialog_response (GTK_DIALOG (d), GTK_RESPONSE_CLOSE);
 
+  /* A key with a password, chosen and saved: from then on it is the one, also
+   * for who goes there without the dialog, though ~/.ssh has a good one. */
+  d = open_places (base, folder);
+  g_free (path);
+  path = g_build_filename (g_getenv ("MC_TEST_SFTP_KEYS"), "locked", NULL);
+  gtk_entry_set_text (GTK_ENTRY (find (d, "ssh-key")), path);
+  picture (d, "sftp-places.png");
+  gtk_dialog_response (GTK_DIALOG (d), 1 /* Save */);
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (find (d, "ssh-status"))), ==,
+                   "Connection saved. No password is stored.");
+  g_assert_cmpstr (gtk_entry_get_text (GTK_ENTRY (find (d, "ssh-key"))), ==,
+                   path);
+  gtk_dialog_response (GTK_DIALOG (d), GTK_RESPONSE_CLOSE);
+  g_timeout_add (50, type_password, (gpointer) "made up");
+  mc_panel_set_location (left, uri);
+  WAIT_FOR (g_strcmp0 (mc_panel_get_location (left), uri) == 0);
+  WAIT_FOR (mc_panel_get_n_entries (left) == 1);
+  g_assert_cmpuint (passwords_typed, ==, 1);
+  {
+    static const McLaunchHooks hooks = { NULL, record_spawn };
+    gchar *wanted = g_strdup_printf (
+        "-i %s -o IdentitiesOnly=yes -l %s -- 127.0.0.1 cd -- '%s' && exec "
+        "$SHELL -l", path, g_get_user_name (), folder);
+
+    settings_get ()->terminal = g_strdup ("sh");
+    mc_window_set_launch_hooks (&hooks);
+    g_action_group_activate_action (G_ACTION_GROUP (window), "terminal", NULL);
+    mc_window_set_launch_hooks (NULL);
+    g_assert_nonnull (started);
+    g_assert_true (g_str_has_suffix (started, wanted));
+    g_free (wanted);
+  }
+
   if (locked != NULL)
     {
       d = open_places (locked, "/");
+      gtk_entry_set_text (GTK_ENTRY (find (d, "ssh-key")), "");
       g_timeout_add (50, answer_trust, NULL);
-      g_timeout_add (50, type_password, NULL);
+      g_timeout_add (50, type_password, (gpointer) g_getenv ("MC_TEST_SFTP_PASSWORD"));
       gtk_dialog_response (GTK_DIALOG (d), CONNECT);
       WAIT_FOR (anywhere ("ssh-places") == NULL);
       WAIT_FOR (g_str_has_prefix (mc_panel_get_location (left), "sftp:"));

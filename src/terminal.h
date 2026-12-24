@@ -10,6 +10,21 @@
  * found. To be freed with g_strfreev(). */
 gchar **mc_terminal_command (const gchar *setting, const gchar *dir);
 
+/* The same terminal, to run `command` in it. */
+gchar **mc_terminal_command_running (const gchar *setting,
+                                     const gchar *const *command);
+
+/* The ssh that opens a shell in the folder of a server, "sftp://...": with the
+ * key file `key` alone, if there is one. NULL: not such a place, or no ssh.
+ * To be freed with g_strfreev(). */
+gchar **mc_terminal_ssh (const gchar *uri, const gchar *key);
+
+/* The key that SSH Places keeps in `ini` for the server of `uri`; or NULL. */
+gchar *mc_terminal_saved_key (const gchar *ini, const gchar *uri);
+
+/* "sftp://..." of a folder that SSH Places has mounted with sshfs; or NULL. */
+gchar *mc_terminal_mounted_from (const gchar *path);
+
 /* `argument` as it is written in a command line of Windows: in quotes, the
  * backslashes doubled where they would take a quote with them ("C:\\"). To
  * be freed with g_free(). */
