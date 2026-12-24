@@ -174,8 +174,32 @@ msgstr "_Tema scuro"
 msgid "_Manzolo Icons"
 msgstr "Icone _Manzolo"
 
-msgid "_Theme Colours"
-msgstr "Colori del t_ema"
+msgid "C_olours"
+msgstr "C_olori"
+
+msgid "_Indigo"
+msgstr "_Indaco"
+
+msgid "_Ocean"
+msgstr "_Oceano"
+
+msgid "_Sage"
+msgstr "_Salvia"
+
+msgid "_Honey"
+msgstr "_Miele"
+
+msgid "_Terracotta"
+msgstr "_Terracotta"
+
+msgid "_Rose"
+msgstr "_Rosa"
+
+msgid "S_late"
+msgstr "_Ardesia"
+
+msgid "Of the _Desktop's Theme"
+msgstr "Del tema del _desktop"
 
 msgid "Select _All"
 msgstr "Seleziona t_utto"

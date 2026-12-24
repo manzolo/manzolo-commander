@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.22.0',
+  version: '0.23.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -60,6 +60,7 @@ translations = custom_target('translations',
 core = static_library('commander-core',
   translations,
   'src/app.c',
+  'src/accents.c',
   'src/activity.c',
   'src/bookmarks.c',
   'src/checksums.c',
@@ -179,7 +180,7 @@ foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhin
   endif
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
-      dependencies: core_dep,
+      dependencies: [core_dep, meson.get_compiler('c').find_library('m', required: false)],
     ),
     env: test_env,
     depends: [example_plugin, broken_plugins, legacy_plugin] + optional_plugins,

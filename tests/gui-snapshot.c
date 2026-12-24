@@ -11,6 +11,7 @@
 #include <gtk/gtk.h>
 #include <string.h>
 
+#include "accents.h"
 #include "app.h"
 #include "panel.h"
 #include "pathhints.h"
@@ -789,7 +790,7 @@ toolbar_seen_in_white (void)
 /* How many points of the two lists are of the program's indigo, as drawn:
  * the row under the cursor of the active panel. */
 static gint
-indigo_points (void)
+points_of (guint32 colour)
 {
   gint side, x, y, points = 0;
 
@@ -810,7 +811,7 @@ indigo_points (void)
         for (x = 0; x < width; x++)
           if ((((guint32 *) (cairo_image_surface_get_data (copy)
                 + y * cairo_image_surface_get_stride (copy)))[x] & 0xffffff)
-              == 0x5b62c9)
+              == colour)
             points++;
       cairo_surface_destroy (copy);
     }
@@ -1467,16 +1468,30 @@ test_look_and_activity (void)
             take_snapshot (i == 0 ? "20-look-light.png" : "21-look-dark.png");
         }
     }
-  CHECK (indigo_points () > 1000);
-  g_action_group_change_action_state (G_ACTION_GROUP (app), "theme-colours",
-                                      g_variant_new_boolean (TRUE));
+  CHECK (points_of (0x5b62c9) > 1000);
+  for (i = 1; i < mc_n_accents; i++)
+    {
+      const McAccent *accent = &mc_accents[i];
+      gchar          *name = g_strdup_printf ("21b-look-%s.png", accent->id);
+
+      g_action_group_activate_action (G_ACTION_GROUP (app), "colours",
+                                      g_variant_new_string (accent->id));
+      g_action_group_change_action_state (
+          G_ACTION_GROUP (app), "dark-theme",
+          g_variant_new_boolean (g_str_equal (accent->id, "sage")));
+      wait_ms (250);
+      CHECK (points_of (0x5b62c9) == 0);
+      if (accent->colour != NULL)
+        CHECK (points_of ((guint32) g_ascii_strtoull (accent->colour + 1, NULL,
+                                                      16)) > 1000);
+      CHECK (g_str_equal (settings_get ()->colours, accent->id));
+      take_snapshot (name);
+      g_free (name);
+    }
+  g_action_group_activate_action (G_ACTION_GROUP (app), "colours",
+                                  g_variant_new_string ("indigo"));
   wait_ms (250);
-  CHECK (indigo_points () == 0);
-  take_snapshot ("21b-look-theme-colours.png");
-  g_action_group_change_action_state (G_ACTION_GROUP (app), "theme-colours",
-                                      g_variant_new_boolean (FALSE));
-  wait_ms (250);
-  CHECK (indigo_points () > 1000);
+  CHECK (points_of (0x5b62c9) > 1000);
   g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
                                       g_variant_new_boolean (FALSE));
   set_activity (TRUE);

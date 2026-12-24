@@ -1,5 +1,6 @@
 /* app.c - the application: its actions, its menu bar and its shortcuts. */
 #include "app.h"
+#include "accents.h"
 
 #include <string.h>
 
@@ -31,7 +32,7 @@ static const gchar STYLE[] =
      * One colour in several strengths tells the sections apart, with no gaps
      * between them: the menu and the function keys the deepest, the toolbar
      * nearly white, then bookmarks, disk, path, titles. The full colour is
-     * only where the keyboard is. See ACCENT for which colour. */
+     * only where the keyboard is. See accents.c for which colour. */
     /* A colour nothing draws with: a list whose own style does not
      * change keeps the old one for its selected rows, and an image is not told
      * to be painted again. This way both follow a change of the accent. */
@@ -295,12 +296,6 @@ static const gchar STYLE[] =
     ".mc-preview-name { color: alpha(@theme_fg_color, 0.70); }"
     ".mc-preview-head button { padding: 0 2px; min-height: 20px; min-width: 20px; }";
 
-/* The colour of the sections: the program's indigo, under the names the theme
- * uses for its own; without this, View > Theme Colours, it is the theme's. */
-static const gchar ACCENT[] =
-    "@define-color theme_selected_bg_color #5b62c9;"
-    "@define-color theme_selected_fg_color #ffffff;";
-
 static GtkApplication *the_app;
 
 static GtkWidget *
@@ -433,20 +428,28 @@ apply_dark_theme (void)
   }
 }
 
+/* The colour of the sections, under the names the theme uses for its own;
+ * without it, it is the theme's. */
 static void
 apply_accent (void)
 {
   static GtkCssProvider *css;
+  const McAccent        *accent = mc_accent_find (settings_get ()->colours);
+  gchar                 *text;
   GdkScreen             *screen = gdk_screen_get_default ();
 
   if (css != NULL)
     gtk_style_context_remove_provider_for_screen (screen,
                                                   GTK_STYLE_PROVIDER (css));
   g_clear_object (&css);
-  if (settings_get ()->theme_colours)
+  if (accent->colour == NULL)
     return;
   css = gtk_css_provider_new ();
-  gtk_css_provider_load_from_data (css, ACCENT, -1, NULL);
+  text = g_strdup_printf ("@define-color theme_selected_bg_color %s;"
+                          "@define-color theme_selected_fg_color #ffffff;",
+                          accent->colour);
+  gtk_css_provider_load_from_data (css, text, -1, NULL);
+  g_free (text);
   gtk_style_context_add_provider_for_screen (
       screen, GTK_STYLE_PROVIDER (css),
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -470,8 +473,6 @@ toggle_setting (const gchar *action_name)
     return &s->preview_box;
   if (g_str_equal (action_name, "manzolo-icons"))
     return &s->manzolo_icons;
-  if (g_str_equal (action_name, "theme-colours"))
-    return &s->theme_colours;
   if (g_str_equal (action_name, "bookmark-bar"))
     return &s->bookmark_bar;
   if (g_str_equal (action_name, "drive-bar"))
@@ -499,8 +500,21 @@ on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
   g_simple_action_set_state (action, state);
 
   apply_dark_theme ();
-  if (setting == &settings_get ()->theme_colours)
-    apply_accent ();
+  if (window != NULL)
+    mc_window_apply_settings (window);
+}
+
+static void
+on_colours_changed (GSimpleAction *action, GVariant *state,
+                    gpointer user_data)
+{
+  GtkWidget *window = main_window (user_data);
+
+  settings_get ()->colours =
+      mc_accent_find (g_variant_get_string (state, NULL))->id;
+  g_simple_action_set_state (
+      action, g_variant_new_string (settings_get ()->colours));
+  apply_accent ();
   if (window != NULL)
     mc_window_apply_settings (window);
 }
@@ -615,7 +629,7 @@ static const GActionEntry app_actions[] = {
   { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "preview-box", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
-  { "theme-colours", NULL, NULL, "false", on_toggle_changed },
+  { "colours", NULL, "s", "'indigo'", on_colours_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
   { "column-ext", NULL, NULL, "true", on_toggle_changed },
@@ -641,6 +655,24 @@ languages_menu (void)
 
   g_menu_append (menu, "English", "app.language::en");
   g_menu_append (menu, "Italiano", "app.language::it");
+  return G_MENU_MODEL (menu);
+}
+
+static GMenuModel *
+colours_menu (void)
+{
+  GMenu *menu = g_menu_new ();
+  guint  i;
+
+  for (i = 0; i < mc_n_accents; i++)
+    {
+      GMenuItem *item = g_menu_item_new (_(mc_accents[i].label), NULL);
+
+      g_menu_item_set_action_and_target (item, "app.colours", "s",
+                                         mc_accents[i].id);
+      g_menu_append_item (menu, item);
+      g_object_unref (item);
+    }
   return G_MENU_MODEL (menu);
 }
 
@@ -793,7 +825,7 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { N_ ("_Dark Theme"), "app.dark-theme" },
     { N_ ("_Manzolo Icons"), "app.manzolo-icons" },
-    { N_ ("_Theme Colours"), "app.theme-colours" },
+    { N_ ("C_olours"), NULL, NULL, colours_menu },
     { N_ ("_Language"), NULL, NULL, languages_menu },
     { NULL },
     { N_ ("Select _All"), "win.select-all" },
@@ -896,7 +928,7 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = { "show-hidden", "dark-theme",
                                           "preview", "preview-box", "activity-log",
-                                          "manzolo-icons", "theme-colours",
+                                          "manzolo-icons",
                                           "bookmark-bar",
                                           "drive-bar", "column-ext",
                                           "column-size",
@@ -933,6 +965,11 @@ on_startup (GApplication *app, gpointer user_data)
       G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app),
                                                    "language")),
       g_variant_new_string (mc_language_get ()));
+
+  g_simple_action_set_state (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app),
+                                                   "colours")),
+      g_variant_new_string (settings_get ()->colours));
 
   gtk_css_provider_load_from_data (css, STYLE, -1, NULL);
   gtk_style_context_add_provider_for_screen (
