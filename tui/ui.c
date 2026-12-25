@@ -76,8 +76,17 @@ set_colours (void)
   init_pair (UI_DIR, own ? -1 : light ? 26 : 111, -1);
   init_pair (UI_FAINT, own ? -1 : light ? 243 : 245, -1);
   init_pair (UI_RULE, own ? -1 : light ? 250 : 240, -1);
-  init_pair (UI_OFF_BAR, -1, own ? -1 : light ? 253 : 237);
+  init_pair (UI_OFF_BAR, -1, own ? -1 : light ? 251 : 240);
   init_pair (UI_ALERT, own ? COLOR_RED : light ? 160 : 203, -1);
+  init_pair (UI_BAND, light ? 240 : 250, light ? 254 : 236);
+  init_pair (UI_BAND_TEXT, -1, light ? 254 : 236);
+  init_pair (UI_BAND_FRAME, accent, light ? 254 : 236);
+  init_pair (UI_BAND_RULE, light ? 248 : 242, light ? 254 : 236);
+  init_pair (UI_MENU, -1, light ? 252 : 238);
+  init_pair (UI_MENU_FAINT, light ? 240 : 249, light ? 252 : 238);
+  init_pair (UI_MENU_FRAME, accent, light ? 252 : 238);
+  init_pair (UI_MENU_RULE, light ? 246 : 244, light ? 252 : 238);
+  init_pair (UI_MENU_ALERT, light ? 124 : 210, light ? 252 : 238);
   init_pair (UI_FOUND, own ? COLOR_BLACK : 16, own ? COLOR_YELLOW : 221);
 }
 
@@ -144,6 +153,24 @@ ui_dir (void)
   /* In the terminal's own text a folder is told by the weight, and by the
    * stroke after its name. */
   return calibrated () ? COLOR_PAIR (UI_DIR) : A_BOLD;
+}
+
+attr_t
+ui_band (gint pair)
+{
+  if (calibrated ())
+    return COLOR_PAIR (pair) | (pair == UI_BAND_TEXT ? A_BOLD : 0);
+  /* In the terminal's own colours: a line under the names, no ground. */
+  switch (pair)
+    {
+    case UI_BAND:       return A_UNDERLINE;
+    case UI_BAND_TEXT:  return A_UNDERLINE | A_BOLD;
+    case UI_BAND_FRAME:
+    case UI_MENU_FRAME: return COLOR_PAIR (UI_FRAME);
+    case UI_MENU:       return A_NORMAL;
+    case UI_MENU_ALERT: return COLOR_PAIR (UI_ALERT);
+    default:            return A_DIM;
+    }
 }
 
 attr_t
@@ -708,17 +735,21 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
 {
   gint end = menu_x (menus, n_menus), i;
 
+  /* A ground of its own, from side to side. */
+  attrset (ui_band (UI_MENU));
   ui_put (stdscr, 0, 0, "", COLS);
+  attrset (A_NORMAL);
   for (i = 0; i < n_menus; i++)
     {
       gchar *title = g_strdup_printf (" %s ", _(menus[i].title));
       /* The open one wears the colour of the cursor. */
-      attr_t look = i == open ? (COLOR_PAIR (UI_BAR) | A_BOLD) : A_NORMAL;
+      attr_t look = i == open ? (COLOR_PAIR (UI_BAR) | A_BOLD)
+                                : ui_band (UI_MENU);
 
-      attron (look);
+      attrset (look);
       if (menu_x (menus, i) + tui_width (title) <= COLS)
         mvaddstr (0, menu_x (menus, i), title);
-      attroff (look);
+      attrset (A_NORMAL);
       g_free (title);
     }
   /* At the right: what was just done, or how to get in here. */
@@ -729,14 +760,14 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
       gchar   *text = g_strdup_printf (" %s ", said ? note
                                                     : _("Esc or F9: the menus"));
       gint     cells = MIN (tui_width (text), room);
-      attr_t   look = !said ? ui_faint ()
-                    : COLOR_PAIR (note_is_error ? UI_ALERT : UI_FRAME) | A_BOLD;
+      attr_t   look = !said ? ui_band (UI_MENU_FAINT)
+                    : ui_band (note_is_error ? UI_MENU_ALERT : UI_MENU) | A_BOLD;
 
       if (open < 0 || said)
         {
-          attron (look);
+          attrset (look);
           ui_put (stdscr, 0, COLS - 1 - cells, text, cells);
-          attroff (look);
+          attrset (A_NORMAL);
         }
       g_free (text);
     }
@@ -788,9 +819,9 @@ ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
       window = newwin (height, width, 1, x);
       keypad (window, TRUE);
       werase (window);
-      wattron (window, COLOR_PAIR (UI_FRAME));
+      wattrset (window, ui_band (UI_MENU_FRAME));
       ui_frame (window, 0, 0, height, width);
-      wattroff (window, COLOR_PAIR (UI_FRAME));
+      wattrset (window, A_NORMAL);
       for (i = 0; i < height - 2; i++)
         {
           const UiMenuItem *item = &menu->items[i];
@@ -800,15 +831,17 @@ ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
               gint j;
 
               /* a light line, that does not reach the frame */
-              wattron (window, ui_rule ());
+              wattrset (window, ui_band (UI_MENU));
+              ui_put (window, 1 + i, 1, "", width - 2);
+              wattrset (window, ui_band (UI_MENU_RULE));
               wmove (window, 1 + i, 2);
               for (j = 2; j < width - 2; j++)
                 waddstr (window, "─");
-              wattroff (window, ui_rule ());
+              wattrset (window, A_NORMAL);
               continue;
             }
-          if (i == chosen)
-            wattron (window, COLOR_PAIR (UI_BAR) | A_BOLD);
+          wattrset (window, i == chosen ? COLOR_PAIR (UI_BAR) | A_BOLD
+                                        : ui_band (UI_MENU));
           ui_put (window, 1 + i, 1, "", width - 2);
           ui_put (window, 1 + i, 2, _(item->label),
                   width - 4 - (key_cells > 0 ? key_cells + 3 : 0));
@@ -816,15 +849,12 @@ ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
             {
               /* against the right edge, stepping back */
               if (i != chosen)
-                wattron (window, ui_faint ());
+                wattrset (window, ui_band (UI_MENU_FAINT));
               mvwaddstr (window, 1 + i,
                          MAX (2, width - 2 - tui_width (item->keys)),
                          item->keys);
-              if (i != chosen)
-                wattroff (window, ui_faint ());
             }
-          if (i == chosen)
-            wattroff (window, COLOR_PAIR (UI_BAR) | A_BOLD);
+          wattrset (window, A_NORMAL);
         }
       wrefresh (window);
       ui_read_key (window, -1, &key);

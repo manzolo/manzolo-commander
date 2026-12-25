@@ -398,9 +398,10 @@ draw_pane (App *app, gint which)
   gint     n_folders = 0, n_files = 0;
   gboolean with_size;
   gchar   *text, *location;
-  attr_t   frame = active ? COLOR_PAIR (UI_FRAME) : ui_rule ();
+  /* The frame and the names of the columns are on a ground of their own. */
+  attr_t   frame = ui_band (active ? UI_BAND_FRAME : UI_BAND_RULE);
   attr_t   faint = ui_faint ();
-  attr_t   sorted = COLOR_PAIR (UI_FRAME) | A_BOLD;
+  attr_t   band = ui_band (UI_BAND), sorted = ui_band (UI_BAND_TEXT);
 
   layout (which, &x, &width, &rows);
   inner = width - 2;
@@ -429,9 +430,9 @@ draw_pane (App *app, gint which)
       g_free (text);
       text = cut;
     }
-  attron (active ? (COLOR_PAIR (UI_FRAME) | A_BOLD) : faint);
+  attrset (active ? frame | A_BOLD : band);
   mvaddstr (PANE_TOP, x + 3, text);
-  attroff (COLOR_PAIR (UI_FRAME) | A_BOLD | faint);
+  attrset (A_NORMAL);
   g_free (text);
   g_free (location);
 
@@ -442,13 +443,16 @@ draw_pane (App *app, gint which)
     gboolean by_size = pane->sort == MC_SORT_SIZE;
     gboolean by_date = pane->sort == MC_SORT_DATE;
 
+    attrset (band);
+    ui_put (stdscr, head, x + 1, "", inner);
+    attrset (A_NORMAL);
     text = g_strdup_printf ("%s%s%s%s%s", _("Name"),
                             pane->sort == MC_SORT_EXT ? " · " : "",
                             pane->sort == MC_SORT_EXT ? _("Ext") : "",
                             by_name ? " " : "", by_name ? sort_arrow (pane) : "");
-    attron (by_name ? sorted : faint);
+    attrset (by_name ? sorted : band);
     ui_put (stdscr, head, cx, text, name_w);
-    attroff (sorted | faint);
+    attrset (A_NORMAL);
     g_free (text);
     if (with_size)
       {
@@ -456,9 +460,9 @@ draw_pane (App *app, gint which)
                                         by_size ? " " : "", _("Size"));
         gchar *right = tui_fit_right (label, 10);
 
-        attron (by_size ? sorted : faint);
+        attrset (by_size ? sorted : band);
         mvaddstr (head, cx + name_w + 1, right);
-        attroff (sorted | faint);
+        attrset (A_NORMAL);
         g_free (right);
         g_free (label);
       }
@@ -466,9 +470,9 @@ draw_pane (App *app, gint which)
       {
         text = g_strdup_printf ("%s%s%s", _("Date"), by_date ? " " : "",
                                 by_date ? sort_arrow (pane) : "");
-        attron (by_date ? sorted : faint);
+        attrset (by_date ? sorted : band);
         ui_put (stdscr, head, cx + name_w + 12, text, date_w);
-        attroff (sorted | faint);
+        attrset (A_NORMAL);
         g_free (text);
       }
   }
