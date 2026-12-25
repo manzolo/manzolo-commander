@@ -10,24 +10,41 @@
 /* The pairs of colours. */
 enum {
   UI_HEAD = 8,          /* the names of the columns */
-  UI_RULE = 9,          /* the lines between the columns */
-  UI_BAR = 1,           /* the cursor, the labels of the keys */
+  UI_RULE = 9,          /* the light lines */
+  UI_BAR = 1,           /* the cursor */
   UI_FRAME,             /* the frame of the panel one is in */
   UI_MARK,              /* a marked row */
-  UI_MARK_BAR,          /* a marked row under the cursor */
+  UI_MARK_BAR,          /* (as UI_BAR: the dot tells a marked row there) */
   UI_LINK,
   UI_EXEC,
   UI_ERROR,
   UI_DIR = 10,          /* a folder */
   UI_FAINT,             /* what steps back: sizes, dates, hints */
   UI_OFF_BAR,           /* the cursor of the panel one is not in */
-  UI_ALERT              /* something went wrong, said in the bar */
+  UI_ALERT,             /* something went wrong, said in the bar */
+  UI_FOUND              /* what was looked for, in a text */
 };
 
-/* The looks that are a colour where there are 256 and something else where
- * there are few. */
-attr_t ui_faint   (void);
-attr_t ui_off_bar (void);
+/* Which colours go beside the terminal's own background, which is never
+ * painted over: those made for a dark one, those for a light one, or only
+ * what the terminal itself calls blue, green and so on, with its own text
+ * for everything one has to read. */
+typedef enum {
+  UI_SCHEME_DARK, UI_SCHEME_LIGHT, UI_SCHEME_TERMINAL
+} UiScheme;
+
+/* What the terminal says of itself (COLORFGBG), where it says it: light
+ * with a light background, else dark. Nothing is guessed from its name. */
+UiScheme ui_scheme_guess (void);
+/* Changes the colours while the program runs. */
+void     ui_set_scheme   (UiScheme scheme);
+
+/* The looks that are a colour in one scheme and something else in another,
+ * or where there are few colours. */
+attr_t ui_faint   (void);       /* sizes, dates, hints */
+attr_t ui_rule    (void);       /* a light line, the frame one is not in */
+attr_t ui_dir     (void);       /* the name of a folder */
+attr_t ui_off_bar (void);       /* where the other panel's cursor waits */
 
 /* One key. `code` is one of curses' KEY_..., UI_KEY_ESC, or 0 for a letter,
  * which is then in `ch` (a control character too: 4 is Ctrl+D). `alt` when
@@ -40,7 +57,7 @@ typedef struct {
 } UiKey;
 
 /* `accent` is "#rrggbb", or NULL for the terminal's blue. */
-void ui_init (const gchar *accent);
+void ui_init (const gchar *accent, UiScheme scheme);
 void ui_done (void);
 /* For a program that takes the terminal for a while (an editor, a shell). */
 void ui_suspend (void);

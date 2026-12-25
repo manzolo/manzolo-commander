@@ -23,8 +23,66 @@ colour_of (const gchar *hex)
 #undef STEP
 }
 
+static gchar   *the_accent;
+static UiScheme the_scheme;
+
+/* Is a colour of the 256 a light one, to be written on in black? */
+static gboolean
+is_light (short colour)
+{
+  static const gint level[6] = { 0, 95, 135, 175, 215, 255 };
+  gint c = colour - 16;
+
+  if (colour < 16 || colour > 231)
+    return FALSE;
+  return (299 * level[c / 36] + 587 * level[c / 6 % 6] + 114 * level[c % 6]) /
+             1000 > 140;
+}
+
+UiScheme
+ui_scheme_guess (void)
+{
+  /* "15;0": the text and the background, as two of the sixteen colours. */
+  const gchar *said = g_getenv ("COLORFGBG");
+  const gchar *last = said != NULL ? strrchr (said, ';') : NULL;
+
+  if (last != NULL && (g_str_equal (last + 1, "7") ||
+                       g_str_equal (last + 1, "15")))
+    return UI_SCHEME_LIGHT;
+  return UI_SCHEME_DARK;
+}
+
+/* The colours beside the terminal's background, which stays as it is. */
+static void
+set_colours (void)
+{
+  gboolean many = COLORS >= 256;
+  /* With few colours there is only the terminal's own palette. */
+  gboolean own = !many || the_scheme == UI_SCHEME_TERMINAL;
+  gboolean light = the_scheme == UI_SCHEME_LIGHT;
+  short    accent = colour_of (the_accent);
+  short    on_accent = many ? (is_light (accent) ? 16 : 231) : COLOR_WHITE;
+
+  if (!has_colors ())
+    return;
+  init_pair (UI_BAR, on_accent, accent);
+  init_pair (UI_MARK_BAR, on_accent, accent);
+  init_pair (UI_FRAME, many ? accent : COLOR_CYAN, -1);
+  init_pair (UI_HEAD, many ? accent : COLOR_CYAN, -1);
+  init_pair (UI_ERROR, many ? 231 : COLOR_WHITE, COLOR_RED);
+  init_pair (UI_MARK, own ? COLOR_YELLOW : light ? 130 : 221, -1);
+  init_pair (UI_LINK, own ? COLOR_CYAN : light ? 30 : 80, -1);
+  init_pair (UI_EXEC, own ? COLOR_GREEN : light ? 28 : 114, -1);
+  init_pair (UI_DIR, own ? -1 : light ? 26 : 111, -1);
+  init_pair (UI_FAINT, own ? -1 : light ? 243 : 245, -1);
+  init_pair (UI_RULE, own ? -1 : light ? 250 : 240, -1);
+  init_pair (UI_OFF_BAR, -1, own ? -1 : light ? 253 : 237);
+  init_pair (UI_ALERT, own ? COLOR_RED : light ? 160 : 203, -1);
+  init_pair (UI_FOUND, own ? COLOR_BLACK : 16, own ? COLOR_YELLOW : 221);
+}
+
 void
-ui_init (const gchar *accent)
+ui_init (const gchar *accent, UiScheme scheme)
 {
   setlocale (LC_ALL, "");
   /* The frames and the names are UTF-8: where the language of the system is
@@ -38,28 +96,13 @@ ui_init (const gchar *accent)
   nonl ();
   keypad (stdscr, TRUE);
   curs_set (0);
+  the_accent = g_strdup (accent);
+  the_scheme = scheme;
   if (has_colors ())
     {
-      short accent_colour, white, yellow;
-
       start_color ();
       use_default_colors ();
-      accent_colour = colour_of (accent);
-      white = COLORS >= 256 ? 231 : COLOR_WHITE;
-      yellow = COLORS >= 256 ? 221 : COLOR_YELLOW;
-      init_pair (UI_BAR, white, accent_colour);
-      init_pair (UI_FRAME, COLORS >= 256 ? accent_colour : COLOR_CYAN, -1);
-      init_pair (UI_MARK, yellow, -1);
-      init_pair (UI_MARK_BAR, yellow, accent_colour);
-      init_pair (UI_LINK, COLORS >= 256 ? 80 : COLOR_CYAN, -1);
-      init_pair (UI_EXEC, COLORS >= 256 ? 114 : COLOR_GREEN, -1);
-      init_pair (UI_DIR, COLORS >= 256 ? 111 : -1, -1);
-      init_pair (UI_FAINT, COLORS >= 256 ? 245 : -1, -1);
-      init_pair (UI_OFF_BAR, -1, COLORS >= 256 ? 237 : -1);
-      init_pair (UI_ALERT, COLORS >= 256 ? 203 : COLOR_RED, -1);
-      init_pair (UI_ERROR, white, COLOR_RED);
-      init_pair (UI_HEAD, COLORS >= 256 ? accent_colour : COLOR_CYAN, -1);
-      init_pair (UI_RULE, COLORS >= 256 ? 240 : -1, -1);
+      set_colours ();
     }
   mouseinterval (0);
   mousemask (BUTTON1_PRESSED | BUTTON3_PRESSED | BUTTON4_PRESSED
@@ -69,17 +112,44 @@ ui_init (const gchar *accent)
              , NULL);
 }
 
+void
+ui_set_scheme (UiScheme scheme)
+{
+  the_scheme = scheme;
+  set_colours ();
+}
+
+/* Are the colours those of a scheme of ours, and not the terminal's own? */
+static gboolean
+calibrated (void)
+{
+  return has_colors () && COLORS >= 256 && the_scheme != UI_SCHEME_TERMINAL;
+}
+
 attr_t
 ui_faint (void)
 {
-  return has_colors () && COLORS >= 256 ? COLOR_PAIR (UI_FAINT) : A_DIM;
+  return calibrated () ? COLOR_PAIR (UI_FAINT) : A_DIM;
+}
+
+attr_t
+ui_rule (void)
+{
+  return calibrated () ? COLOR_PAIR (UI_RULE) : A_DIM;
+}
+
+attr_t
+ui_dir (void)
+{
+  /* In the terminal's own text a folder is told by the weight, and by the
+   * stroke after its name. */
+  return calibrated () ? COLOR_PAIR (UI_DIR) : A_BOLD;
 }
 
 attr_t
 ui_off_bar (void)
 {
-  return has_colors () && COLORS >= 256 ? COLOR_PAIR (UI_OFF_BAR)
-                                        : A_UNDERLINE;
+  return calibrated () ? COLOR_PAIR (UI_OFF_BAR) : A_UNDERLINE;
 }
 
 void
@@ -339,14 +409,18 @@ input (const gchar *title, const gchar *label, const gchar *initial,
       gint    width = MIN (COLS, 72), inner;
       gchar **lines = tui_wrap (label, width - 4);
       gint    n_lines = (gint) g_strv_length (lines);
-      WINDOW *window = ui_box (title, n_lines + 5, width, &inner);
+      /* The question, the line, a row of air where there is one to spare,
+       * and the two keys. */
+      gint    air = LINES >= n_lines + 6 ? 1 : 0;
+      WINDOW *window = ui_box (title, n_lines + 5 + air, width, &inner);
       gint    rows = getmaxy (window), y = 1, i, at = 0, cursor_at = 0;
+      gint    field = rows - 3 - air;
       GString *text = g_string_new (NULL), *dots = g_string_new (NULL);
       gchar  *shown;
       UiKey   key;
       guint   k;
 
-      for (i = 0; i < n_lines && y < rows - 3; i++)
+      for (i = 0; i < n_lines && y < field; i++)
         ui_put (window, y++, 2, lines[i], inner);
       /* Where the cursor is, in cells, and the line moved so that it shows. */
       for (k = 0; k < letters->len; k++)
@@ -367,14 +441,39 @@ input (const gchar *title, const gchar *label, const gchar *initial,
       if (cursor_at >= left + inner)
         left = cursor_at - inner + 1;
       shown = tui_slice (secret ? dots->str : text->str, left, inner);
-      wattron (window, fresh ? COLOR_PAIR (UI_BAR) : A_UNDERLINE);
-      ui_put (window, rows - 3, 2, shown, inner);
-      wattroff (window, fresh ? COLOR_PAIR (UI_BAR) : A_UNDERLINE);
+      /* The line to write on; what is there to begin with is selected, as
+       * the next letter takes its place: only that, not the empty cells. */
+      wattron (window, A_UNDERLINE);
+      ui_put (window, field, 2, shown, inner);
+      wattroff (window, A_UNDERLINE);
+      if (fresh)
+        {
+          wattron (window, COLOR_PAIR (UI_BAR));
+          mvwaddstr (window, field, 2, shown);
+          wattroff (window, COLOR_PAIR (UI_BAR));
+        }
       g_free (shown);
-      wattron (window, A_DIM);
-      ui_put (window, rows - 2, 2, _("Enter confirms, Esc cancels"), inner);
-      wattroff (window, A_DIM);
-      wmove (window, rows - 3, 2 + cursor_at - left);
+      {
+        const gchar *const keys[] = { _("Enter"), _("confirm"),
+                                      "Esc", _("cancel") };
+        gint x = 2;
+
+        for (k = 0; k < G_N_ELEMENTS (keys); k += 2)
+          {
+            if (x + tui_width (keys[k]) + 1 + tui_width (keys[k + 1]) >
+                2 + inner)
+              break;
+            wattron (window, COLOR_PAIR (UI_FRAME) | A_BOLD);
+            mvwaddstr (window, rows - 2, x, keys[k]);
+            wattroff (window, COLOR_PAIR (UI_FRAME) | A_BOLD);
+            x += tui_width (keys[k]) + 1;
+            wattron (window, ui_faint ());
+            mvwaddstr (window, rows - 2, x, keys[k + 1]);
+            wattroff (window, ui_faint ());
+            x += tui_width (keys[k + 1]) + 3;
+          }
+      }
+      wmove (window, field, 2 + cursor_at - left);
       wrefresh (window);
 
       ui_read_key (window, -1, &key);
@@ -701,11 +800,11 @@ ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
               gint j;
 
               /* a light line, that does not reach the frame */
-              wattron (window, COLOR_PAIR (UI_RULE));
+              wattron (window, ui_rule ());
               wmove (window, 1 + i, 2);
               for (j = 2; j < width - 2; j++)
                 waddstr (window, "─");
-              wattroff (window, COLOR_PAIR (UI_RULE));
+              wattroff (window, ui_rule ());
               continue;
             }
           if (i == chosen)
@@ -715,12 +814,14 @@ ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
                   width - 4 - (key_cells > 0 ? key_cells + 3 : 0));
           if (item->keys != NULL)
             {
+              /* against the right edge, stepping back */
               if (i != chosen)
-                wattron (window, A_DIM);
-              ui_put (window, 1 + i, width - 2 - key_cells, item->keys,
-                      key_cells);
+                wattron (window, ui_faint ());
+              mvwaddstr (window, 1 + i,
+                         MAX (2, width - 2 - tui_width (item->keys)),
+                         item->keys);
               if (i != chosen)
-                wattroff (window, A_DIM);
+                wattroff (window, ui_faint ());
             }
           if (i == chosen)
             wattroff (window, COLOR_PAIR (UI_BAR) | A_BOLD);
@@ -801,22 +902,31 @@ ui_progress (const gchar *title, const gchar *line, const gchar *amount,
   gint    filled, i;
 
   ui_put (window, 1, 2, line != NULL ? line : "", inner);
+  wattron (window, ui_faint ());
   ui_put (window, 2, 2, amount != NULL ? amount : "", inner);
+  wattroff (window, ui_faint ());
   if (fraction >= 0)
     {
-      filled = (gint) (CLAMP (fraction, 0.0, 1.0) * inner + 0.5);
-      wattron (window, COLOR_PAIR (UI_BAR));
+      /* A line that fills up, and how far it is in figures. */
+      gchar *percent = g_strdup_printf ("%3d%%", (gint) (CLAMP (fraction, 0.0,
+                                                                1.0) * 100));
+      gint   cells = MAX (1, inner - 5);
+
+      filled = (gint) (CLAMP (fraction, 0.0, 1.0) * cells + 0.5);
+      wattron (window, COLOR_PAIR (UI_FRAME) | A_BOLD);
       for (i = 0; i < filled; i++)
-        mvwaddch (window, 3, 2 + i, ' ');
-      wattroff (window, COLOR_PAIR (UI_BAR));
-      wattron (window, A_DIM);
-      for (i = filled; i < inner; i++)
-        mvwaddstr (window, 3, 2 + i, "░");
-      wattroff (window, A_DIM);
+        mvwaddstr (window, 3, 2 + i, "━");
+      wattroff (window, COLOR_PAIR (UI_FRAME) | A_BOLD);
+      wattron (window, ui_rule ());
+      for (i = filled; i < cells; i++)
+        mvwaddstr (window, 3, 2 + i, "─");
+      wattroff (window, ui_rule ());
+      mvwaddstr (window, 3, 2 + inner - 4, percent);
+      g_free (percent);
     }
-  wattron (window, A_DIM);
+  wattron (window, ui_faint ());
   ui_put (window, 5, 2, hint != NULL ? hint : "", inner);
-  wattroff (window, A_DIM);
+  wattroff (window, ui_faint ());
   wrefresh (window);
   delwin (window);
 }

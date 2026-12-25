@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.28.0: the two panels, the file operations and the plugin
+This is version 0.29.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -431,11 +431,21 @@ mcommander ~/Documents /mnt # left and right
 
 The mouse works where the terminal passes it on: a click chooses, two open,
 the right button marks, the wheel moves, the bottom row is buttons and the
-top one opens the menus. Under the files a row tells of the one under the
-cursor; the frame below, how many there are and the room left on the disk. The
-language and the colour are those chosen in the window; the bookmarks are
-the same. What it keeps for itself (the folders of the two panels, the order)
-is in `~/.config/manzolo-commander/tui.ini`.
+top one opens the menus. Under the files two rows: the first tells of the
+one under the cursor, the second how many there are (or what is marked: a
+folder counts for what it was measured to hold, and is named when it was not)
+and the room left on the disk. The language and the colour are those chosen
+in the window; the bookmarks are the same. What it keeps for itself (the
+folders of the two panels, the order, the colours) is in
+`~/.config/manzolo-commander/tui.ini`.
+
+The background is always the terminal's own. The colours beside it are made
+for a dark one or for a light one, or are only what the terminal itself
+calls blue and green, with its own text for all one has to read: *Tools ›
+Colours* goes from one to the next. Before one chooses, a terminal that
+says it is light (`COLORFGBG`) gets the light ones, any other the dark
+ones. The keys at the bottom are written in full where they fit, in shorter
+words where they do not.
 
 Two plugins of the window are built into it, the same code without the
 windows. **Archives are folders**: Enter on a zip, a tar, a 7z goes in; F5

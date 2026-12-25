@@ -2160,13 +2160,13 @@ msgid "1Help"
 msgstr "1Aiuto"
 
 msgid "2Rename"
-msgstr "2Rinom."
+msgstr "2Rinomina"
 
 msgid "3View"
 msgstr "3Vedi"
 
 msgid "4Edit"
-msgstr "4Modif."
+msgstr "4Modifica"
 
 msgid "5Copy"
 msgstr "5Copia"
@@ -2175,10 +2175,10 @@ msgid "6Move"
 msgstr "6Sposta"
 
 msgid "7Folder"
-msgstr "7Cart."
+msgstr "7Cartella"
 
 msgid "8Delete"
-msgstr "8Elim."
+msgstr "8Elimina"
 
 msgid "9Menu"
 msgstr "9Menu"
@@ -2354,20 +2354,8 @@ msgstr "Esc o F9: i menu"
 msgid "OK"
 msgstr "OK"
 
-msgid "Enter confirms, Esc cancels"
-msgstr "Invio conferma, Esc annulla"
-
 msgid "Cannot read the file"
 msgstr "Impossibile leggere il file"
-
-msgid "  (only the beginning)"
-msgstr "  (solo l'inizio)"
-
-msgid " Arrows move   Esc closes"
-msgstr " Frecce muovono   Esc chiude"
-
-msgid " Arrows move   / finds   n next   h bytes or text   Esc closes"
-msgstr " Frecce muovono   / cerca   n successivo   h byte o testo   Esc chiude"
 
 msgid "Find"
 msgstr "Trova"
@@ -2417,9 +2405,6 @@ msgstr "Non si conserva nessuna password: solo il server, l'utente e la cartella
 msgid "%s free"
 msgstr "%s liberi"
 
-msgid " Folders: %d  Files: %d "
-msgstr " Cartelle: %d  File: %d "
-
 msgid "File"
 msgstr "File"
 
@@ -2440,3 +2425,96 @@ msgstr "Il server non accetta la chiave «%s»: chiede la sua password"
 
 msgid "That is not the password of the key “%s”. To use the password of the server, leave this empty."
 msgstr "Non è la password della chiave «%s». Per usare la password del server, lascia vuoto."
+
+msgid " Marked folders: %u "
+msgstr " Cartelle marcate: %u "
+
+msgid " %u marked, %s without the folders (%u) "
+msgstr " %u marcati, %s senza le cartelle (%u) "
+
+msgid "This folder is empty"
+msgstr "Questa cartella è vuota"
+
+msgid "Nothing to show"
+msgstr "Niente da mostrare"
+
+msgid "Alt+H shows the hidden files"
+msgstr "Alt+H mostra i file nascosti"
+
+msgid " Folders: %d · Files: %d "
+msgstr " Cartelle: %d · File: %d "
+
+msgid "1Help|short"
+msgstr "1Aiuto"
+
+msgid "2Name|short"
+msgstr "2Nome"
+
+msgid "3View|short"
+msgstr "3Vedi"
+
+msgid "4Edit|short"
+msgstr "4Modif"
+
+msgid "5Copy|short"
+msgstr "5Copia"
+
+msgid "6Move|short"
+msgstr "6Sposta"
+
+msgid "7New|short"
+msgstr "7Crea"
+
+msgid "8Del|short"
+msgstr "8Canc"
+
+msgid "9Menu|short"
+msgstr "9Menu"
+
+msgid "10Quit|short"
+msgstr "10Esci"
+
+msgid "Colours for a dark terminal"
+msgstr "Colori per un terminale scuro"
+
+msgid "Colours for a light terminal"
+msgstr "Colori per un terminale chiaro"
+
+msgid "The terminal's own colours"
+msgstr "I colori del terminale"
+
+msgid "Colours: for a dark terminal, a light one, or its own"
+msgstr "Colori: terminale scuro, chiaro, o i suoi"
+
+msgid "Bytes"
+msgstr "Byte"
+
+msgid "Text"
+msgstr "Testo"
+
+msgid "only the beginning"
+msgstr "solo l'inizio"
+
+msgid "This file is empty"
+msgstr "Questo file è vuoto"
+
+msgid "move"
+msgstr "muovi"
+
+msgid "find"
+msgstr "cerca"
+
+msgid "next"
+msgstr "successivo"
+
+msgid "bytes or text"
+msgstr "byte o testo"
+
+msgid "close"
+msgstr "chiudi"
+
+msgid "confirm"
+msgstr "conferma"
+
+msgid "cancel"
+msgstr "annulla"

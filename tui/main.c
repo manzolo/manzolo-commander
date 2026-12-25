@@ -40,6 +40,7 @@ typedef struct {
   GHashTable *sizes;          /* location -> guint64*: folders measured */
   GQueue      undos;
   gchar      *language;
+  gchar      *colours;        /* "dark", "light", "terminal"; NULL: not chosen */
   gboolean    quit;
   gint64      click_time;     /* the last click, to tell a double one */
   gint        click_pane, click_row;
@@ -157,6 +158,21 @@ state_path (void)
 
 static const gchar *const sort_names[] = { "name", "size", "date", "ext" };
 
+/* The colours beside the terminal's background: those chosen here, else
+ * what the terminal says of itself. */
+static const gchar *const scheme_names[] = { "dark", "light", "terminal" };
+
+static UiScheme
+scheme_of (const App *app)
+{
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (scheme_names); i++)
+    if (g_strcmp0 (app->colours, scheme_names[i]) == 0)
+      return (UiScheme) i;
+  return ui_scheme_guess ();
+}
+
 static void
 load_state (App *app, const gchar *left, const gchar *right)
 {
@@ -176,6 +192,7 @@ load_state (App *app, const gchar *left, const gchar *right)
   if (app->language == NULL)
     app->language = g_strdup (shared.language != NULL ? shared.language : "en");
   mc_language_set (app->language);
+  app->colours = g_key_file_get_string (file, "view", "colours", NULL);
 
   for (i = 0; i < 2; i++)
     {
@@ -224,6 +241,8 @@ save_state (App *app)
   gint      i;
 
   g_key_file_set_string (file, "view", "language", app->language);
+  if (app->colours != NULL)
+    g_key_file_set_string (file, "view", "colours", app->colours);
   for (i = 0; i < 2; i++)
     {
       const gchar *side = i == 0 ? "left" : "right";
@@ -326,39 +345,79 @@ shown_title (const gchar *uri)
   return location;
 }
 
+/* What is marked, in a line: how many, and how much room they take. A
+ * folder counts for what it was measured to hold (Ctrl+Space); those not
+ * measured are named, and not counted as nothing. */
+static gchar *
+marked_line (App *app, const TuiPane *pane)
+{
+  guint64 bytes = 0;
+  guint   n = 0, unknown = 0, files = 0;
+  gint    count = tui_pane_count (pane), i;
+  gchar  *size, *text;
+
+  for (i = 0; i < count; i++)
+    {
+      const McEntry *entry = tui_pane_entry (pane, i);
+      const guint64 *measured;
+
+      if (entry == NULL || !tui_pane_is_marked (pane, i))
+        continue;
+      n++;
+      measured = g_hash_table_lookup (app->sizes, entry->uri);
+      if (measured != NULL)
+        bytes += *measured;
+      else if (entry->is_dir)
+        unknown++;
+      else
+        {
+          bytes += entry->size;
+          files++;
+        }
+    }
+  size = tui_format_size (bytes);
+  if (unknown == 0)
+    text = g_strdup_printf (_(" %u marked, %s "), n, size);
+  else if (unknown == n)
+    text = g_strdup_printf (_(" Marked folders: %u "), n);
+  else
+    text = g_strdup_printf (_(" %u marked, %s without the folders (%u) "), n,
+                            size, unknown);
+  g_free (size);
+  return text;
+}
+
 static void
 draw_pane (App *app, gint which)
 {
   TuiPane *pane = app->pane[which];
   gboolean active = which == app->active;
-  gint     x, width, rows, inner, cx, cw, name_w, count, i;
-  gint     bottom = LINES - 2, status = LINES - 3, head = PANE_TOP + 1;
+  gint     x, width, rows, inner, cx, cw, name_w, date_w, count, i;
+  gint     bottom = LINES - 2, detail = LINES - 4, summary = LINES - 3;
+  gint     head = PANE_TOP + 1;
   gint     n_folders = 0, n_files = 0;
-  gboolean with_size, with_date;
+  gboolean with_size;
   gchar   *text, *location;
-  attr_t   frame = active ? COLOR_PAIR (UI_FRAME) : COLOR_PAIR (UI_RULE);
+  attr_t   frame = active ? COLOR_PAIR (UI_FRAME) : ui_rule ();
   attr_t   faint = ui_faint ();
+  attr_t   sorted = COLOR_PAIR (UI_FRAME) | A_BOLD;
 
   layout (which, &x, &width, &rows);
   inner = width - 2;
   /* A cell of air at each side: the first one says which rows are marked. */
   cx = x + 2;
   cw = inner - 2;
+  /* The names first: the size where there is room, then the day, then the
+   * hour too. */
   with_size = cw >= 28;
-  with_date = cw >= 52;
-  name_w = cw - (with_size ? 11 : 0) - (with_date ? 17 : 0);
+  date_w = cw >= 52 ? 16 : cw >= 44 ? 10 : 0;
+  name_w = cw - (with_size ? 11 : 0) - (date_w > 0 ? date_w + 1 : 0);
   tui_pane_scroll (pane, rows);
   count = tui_pane_count (pane);
 
   attron (frame);
   ui_frame (stdscr, PANE_TOP, x, bottom - PANE_TOP + 1, width);
   attroff (frame);
-  /* A light line above the row that tells of the file under the cursor. */
-  attron (COLOR_PAIR (UI_RULE));
-  move (status - 1, cx);
-  for (i = 0; i < cw; i++)
-    addstr ("─");
-  attroff (COLOR_PAIR (UI_RULE));
 
   /* Where one is, in the frame: the end of the path if it is long. */
   location = shown_title (pane->uri);
@@ -376,35 +435,43 @@ draw_pane (App *app, gint which)
   g_free (text);
   g_free (location);
 
-  /* The names of the columns, stepping back; an arrow, in the colour of the
-   * frame, after the one the list is in the order of. */
-  attron (faint);
-  text = g_strdup_printf ("%s%s%s", _("Name"),
-                          pane->sort == MC_SORT_EXT ? " · " : "",
-                          pane->sort == MC_SORT_EXT ? _("Ext") : "");
-  ui_put (stdscr, head, cx, text, name_w);
-  if (with_size)
-    {
-      gchar *right = tui_fit_right (_("Size"), 10);
+  /* The names of the columns, stepping back; the one the list is in the
+   * order of stands out, with its arrow. */
+  {
+    gboolean by_name = pane->sort == MC_SORT_NAME || pane->sort == MC_SORT_EXT;
+    gboolean by_size = pane->sort == MC_SORT_SIZE;
+    gboolean by_date = pane->sort == MC_SORT_DATE;
 
-      mvaddstr (head, cx + name_w + 1, right);
-      g_free (right);
-    }
-  if (with_date)
-    ui_put (stdscr, head, cx + name_w + 12, _("Date"), 16);
-  attroff (faint);
-  attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
-  if (pane->sort == MC_SORT_NAME || pane->sort == MC_SORT_EXT)
-    mvaddstr (head, cx + MIN (tui_width (text) + 1, name_w - 1),
-              sort_arrow (pane));
-  else if (pane->sort == MC_SORT_SIZE && with_size)
-    mvaddstr (head, cx + name_w + MAX (1, 10 - tui_width (_("Size")) - 1),
-              sort_arrow (pane));
-  else if (pane->sort == MC_SORT_DATE && with_date)
-    mvaddstr (head, cx + name_w + 12 + tui_width (_("Date")) + 1,
-              sort_arrow (pane));
-  attroff (COLOR_PAIR (UI_FRAME) | A_BOLD);
-  g_free (text);
+    text = g_strdup_printf ("%s%s%s%s%s", _("Name"),
+                            pane->sort == MC_SORT_EXT ? " · " : "",
+                            pane->sort == MC_SORT_EXT ? _("Ext") : "",
+                            by_name ? " " : "", by_name ? sort_arrow (pane) : "");
+    attron (by_name ? sorted : faint);
+    ui_put (stdscr, head, cx, text, name_w);
+    attroff (sorted | faint);
+    g_free (text);
+    if (with_size)
+      {
+        gchar *label = g_strdup_printf ("%s%s%s", by_size ? sort_arrow (pane) : "",
+                                        by_size ? " " : "", _("Size"));
+        gchar *right = tui_fit_right (label, 10);
+
+        attron (by_size ? sorted : faint);
+        mvaddstr (head, cx + name_w + 1, right);
+        attroff (sorted | faint);
+        g_free (right);
+        g_free (label);
+      }
+    if (date_w > 0)
+      {
+        text = g_strdup_printf ("%s%s%s", _("Date"), by_date ? " " : "",
+                                by_date ? sort_arrow (pane) : "");
+        attron (by_date ? sorted : faint);
+        ui_put (stdscr, head, cx + name_w + 12, text, date_w);
+        attroff (sorted | faint);
+        g_free (text);
+      }
+  }
 
   for (i = 0; i < rows; i++)
     {
@@ -414,7 +481,11 @@ draw_pane (App *app, gint which)
       gboolean       on = row == pane->cursor && row < count;
       gboolean       marked = tui_pane_is_marked (pane, row);
       gboolean       bar = on && active;
-      attr_t         look = A_NORMAL, back = A_NORMAL;
+      /* The row: nothing, the cursor, or where the other panel's waits. */
+      attr_t         back = bar ? COLOR_PAIR (UI_BAR)
+                            : on ? ui_off_bar () : A_NORMAL;
+      gboolean       painted = bar || (on && (back & A_UNDERLINE) == 0);
+      attr_t         look = A_NORMAL;
       gchar         *name = NULL, *size = NULL, *date = NULL;
 
       if (entry == NULL && !up)
@@ -434,43 +505,39 @@ draw_pane (App *app, gint which)
             size = tui_format_size (*measured);
           else if (!entry->is_dir)
             size = tui_format_size (entry->size);
-          date = tui_format_date (entry->mtime);
+          date = tui_format_date (entry->mtime, date_w > 10);
         }
 
-      if (bar)
-        look = COLOR_PAIR (marked ? UI_MARK_BAR : UI_BAR) | A_BOLD;
-      else if (marked)
-        look = COLOR_PAIR (UI_MARK) | A_BOLD;
+      /* The name says what it is by its colour; on a painted row the row
+       * decides, and the name is only heavier under the cursor. */
+      if (marked)
+        look = COLOR_PAIR (UI_MARK);
       else if (up || (entry != NULL && entry->is_dir && !entry->is_symlink))
-        look = COLOR_PAIR (UI_DIR) | A_BOLD;
+        look = ui_dir ();
       else if (entry->is_symlink)
         look = COLOR_PAIR (UI_LINK);
       else if ((entry->mode & 0111) != 0)
         look = COLOR_PAIR (UI_EXEC);
-      /* Where the cursor of the other panel waits: a quiet bar, that keeps
-       * the colour of the name. */
-      if (on && !active)
-        {
-          back = ui_off_bar ();
-          if ((back & A_UNDERLINE) == 0)
-            look = back | (look & A_BOLD);
-        }
+      if (painted)
+        look = back | (bar ? A_BOLD : look & A_BOLD);
+      else
+        look |= back;
 
-      attron (bar ? look : back);
+      attron (back);
       ui_put (stdscr, y, x + 1, "", inner);
-      attroff (bar ? look : back);
+      attroff (back);
       if (marked)
         {
-          attron (look);
+          attron (painted ? back : COLOR_PAIR (UI_MARK));
           mvaddstr (y, x + 1, "•");
-          attroff (look);
+          attroff (back | COLOR_PAIR (UI_MARK));
         }
       attron (look);
       ui_put (stdscr, y, cx, name, name_w);
       attroff (look);
-      /* Sizes and dates step back, beside the names. */
-      attron (bar || marked ? look
-              : on && !active && (back & A_UNDERLINE) == 0 ? back : faint);
+      /* Sizes and dates step back, beside the names: also those of a marked
+       * row, which its dot and its name already tell. */
+      attron (painted ? back : faint | back);
       if (with_size)
         {
           gchar *right = tui_fit_right (size != NULL ? size : "", 10);
@@ -478,12 +545,35 @@ draw_pane (App *app, gint which)
           mvaddstr (y, cx + name_w + 1, right);
           g_free (right);
         }
-      if (with_date)
-        ui_put (stdscr, y, cx + name_w + 12, date != NULL ? date : "", 16);
-      attroff (look | back | faint);
+      if (date_w > 0)
+        ui_put (stdscr, y, cx + name_w + 12, date != NULL ? date : "", date_w);
+      attroff (back | faint);
       g_free (name);
       g_free (size);
       g_free (date);
+    }
+
+  for (i = 0; i < count; i++)
+    {
+      const McEntry *entry = tui_pane_entry (pane, i);
+
+      if (entry != NULL && entry->is_dir)
+        n_folders++;
+      else if (entry != NULL)
+        n_files++;
+    }
+  /* Nothing in it: said, and not left as a blank. Hidden files are not
+   * "nothing": where they are not shown, that is what is said. */
+  if (n_folders + n_files == 0 && count + 1 < rows)
+    {
+      attron (faint);
+      ui_put (stdscr, FIRST_ROW + count + 1, cx,
+              pane->show_hidden ? _("This folder is empty")
+                                : _("Nothing to show"), cw);
+      if (!pane->show_hidden && count + 2 < rows)
+        ui_put (stdscr, FIRST_ROW + count + 2, cx,
+                _("Alt+H shows the hidden files"), cw);
+      attroff (faint);
     }
 
   /* How far down the list one is: a thicker piece of the frame. */
@@ -498,27 +588,15 @@ draw_pane (App *app, gint which)
       attroff (frame | A_BOLD);
     }
 
-  /* The row of the file under the cursor: its rights and its whole name,
-   * which the column may have cut, its size and date; or what is marked; or
-   * the name being typed to find one. */
+  /* Two rows at the foot. The first is of the file under the cursor: its
+   * rights and its whole name, which the column may have cut, its size and
+   * date; or the name being typed to find one. */
   if (active && app->search != NULL)
     {
       text = g_strdup_printf (_(" Name: %s"), app->search->str);
       attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
-      ui_put (stdscr, status, x + 1, text, inner);
+      ui_put (stdscr, detail, x + 1, text, inner);
       attroff (COLOR_PAIR (UI_FRAME) | A_BOLD);
-      g_free (text);
-    }
-  else if (tui_pane_marked_count (pane) > 0)
-    {
-      gchar *size = tui_format_size (tui_pane_marked_size (pane));
-
-      text = g_strdup_printf (_(" %u marked, %s "),
-                              tui_pane_marked_count (pane), size);
-      g_free (size);
-      attron (COLOR_PAIR (UI_MARK) | A_BOLD);
-      ui_put (stdscr, status, x + 1, text, inner);
-      attroff (COLOR_PAIR (UI_MARK) | A_BOLD);
       g_free (text);
     }
   else
@@ -531,20 +609,26 @@ draw_pane (App *app, gint which)
           gchar *mode = mc_entry_format_mode (entry);
           gchar *size = entry->is_dir ? g_strdup ("")
                                       : tui_format_size (entry->size);
-          gchar *date = tui_format_date (entry->mtime);
+          gchar *date = tui_format_date (entry->mtime, TRUE);
           gchar *right = g_strdup_printf ("%s%s%s ", size,
                                           *size != '\0' ? "  " : "", date);
+          /* The name before all the rest: the rights only with room. */
           gint   right_w = inner >= 60 ? tui_width (right) : 0;
-          gint   mode_w;
+          gint   mode_w = 1;
 
-          text = g_strdup_printf (" %s%s", mode, *mode != '\0' ? "  " : "");
-          mode_w = MIN (tui_width (text), inner);
+          text = g_strdup_printf (" %s  ", mode);
+          if (*mode != '\0' && inner >= 44)
+            {
+              mode_w = MIN (tui_width (text), inner);
+              attron (faint);
+              ui_put (stdscr, detail, x + 1, text, mode_w);
+              attroff (faint);
+            }
           attron (faint);
-          ui_put (stdscr, status, x + 1, text, mode_w);
           if (right_w > 0)
-            mvaddstr (status, x + 1 + inner - right_w, right);
+            mvaddstr (detail, x + 1 + inner - right_w, right);
           attroff (faint);
-          ui_put (stdscr, status, x + 1 + mode_w, shown,
+          ui_put (stdscr, detail, x + 1 + mode_w, shown,
                   inner - right_w - 1 - mode_w);
           g_free (text);
           g_free (right);
@@ -555,65 +639,153 @@ draw_pane (App *app, gint which)
         }
     }
 
-  /* In the frame below: how many there are, and the room left on the disk. */
-  for (i = 0; i < count; i++)
-    {
-      const McEntry *entry = tui_pane_entry (pane, i);
+  /* The second: what is marked, or how many there are; and the room left on
+   * the disk. */
+  {
+    const gchar *room = free_room (app, which);
+    gint         room_w = room != NULL ? tui_width (room) + 1 : 0;
+    gboolean     marks = tui_pane_marked_count (pane) > 0;
 
-      if (entry != NULL && entry->is_dir)
-        n_folders++;
-      else if (entry != NULL)
-        n_files++;
-    }
-  attron (faint);
-  text = g_strdup_printf (_(" Folders: %d  Files: %d "), n_folders, n_files);
-  if (tui_width (text) <= width - 6)
-    mvaddstr (bottom, x + 3, text);
-  if (free_room (app, which) != NULL)
-    {
-      gchar *room = g_strdup_printf (" %s ", free_room (app, which));
+    if (marks)
+      {
+        gchar *line = marked_line (app, pane);
 
-      if (tui_width (text) + tui_width (room) <= width - 8)
-        mvaddstr (bottom, x + width - 3 - tui_width (room), room);
-      g_free (room);
-    }
-  attroff (faint);
-  g_free (text);
+        text = g_strconcat (" •", line, NULL);
+        g_free (line);
+      }
+    else
+      text = g_strdup_printf (_(" Folders: %d · Files: %d "), n_folders,
+                              n_files);
+    if (tui_width (text) + room_w > inner)
+      room_w = 0;
+    attron (marks ? COLOR_PAIR (UI_MARK) : faint);
+    ui_put (stdscr, summary, x + 1, text, inner - room_w);
+    attroff (COLOR_PAIR (UI_MARK) | faint);
+    if (room_w > 0)
+      {
+        attron (faint);
+        mvaddstr (summary, x + 1 + inner - room_w, room);
+        attroff (faint);
+      }
+    g_free (text);
+  }
 }
 
-/* The keys at the bottom: a number and a short word each, the number being
- * what the translation begins with ("5Copy"). Shown with an F before it, in
- * the colour of the frame, and the word plain. */
+/* The keys at the bottom: a number and a word each, the number being what
+ * the translation begins with ("5Copy"). Two sets: the whole words, and
+ * shorter ones written on purpose for where those do not fit (what follows
+ * a "|" only tells the two apart for the translation). */
 static const gchar *const bar_keys[10] = {
   N_("1Help"), N_("2Rename"), N_("3View"), N_("4Edit"), N_("5Copy"),
   N_("6Move"), N_("7Folder"), N_("8Delete"), N_("9Menu"), N_("10Quit")
 };
+static const gchar *const bar_keys_short[10] = {
+  N_("1Help|short"), N_("2Name|short"), N_("3View|short"), N_("4Edit|short"),
+  N_("5Copy|short"), N_("6Move|short"), N_("7New|short"), N_("8Del|short"),
+  N_("9Menu|short"), N_("10Quit|short")
+};
+
+/* One key of the bar: its number and its word, apart. */
+static void
+bar_key (const gchar *const *set, gint i, gchar **number, gchar **word)
+{
+  const gchar *label = _(set[i]);
+  const gchar *end = strchr (label, '|');
+  gint         digits = 0;
+
+  while (g_ascii_isdigit (label[digits]))
+    digits++;
+  *number = g_strndup (label, digits);
+  *word = end != NULL ? g_strndup (label + digits, end - label - digits)
+                      : g_strdup (label + digits);
+}
+
+/* Where each of the ten keys begins (`at[10]` is the end of the row), and
+ * how they are written: the whole words with "F5 Copy" where they fit with
+ * air between them, else the short ones, else those with the number alone
+ * ("5 Copy"), and at the very last in ten equal parts, cut. */
+static void
+bar_layout (gint at[11], const gchar *const **set, gboolean *with_f,
+            gboolean *spaced)
+{
+  static const struct {
+    gboolean whole, with_f, spaced;
+    gint     air;
+  } ways[] = {
+    { TRUE, TRUE, TRUE, 2 }, { FALSE, TRUE, TRUE, 1 },
+    { FALSE, FALSE, TRUE, 1 }, { FALSE, FALSE, FALSE, 0 }
+  };
+  guint w;
+  gint  i;
+
+  for (w = 0; w < G_N_ELEMENTS (ways); w++)
+    {
+      const gchar *const *keys = ways[w].whole ? bar_keys : bar_keys_short;
+      gint cells[10], total = 0, widest = 0, extra;
+
+      for (i = 0; i < 10; i++)
+        {
+          gchar *number, *word;
+
+          bar_key (keys, i, &number, &word);
+          cells[i] = (ways[w].with_f ? 1 : 0) + (gint) strlen (number) +
+                     (ways[w].spaced ? 1 : 0) + tui_width (word);
+          total += cells[i];
+          widest = MAX (widest, cells[i]);
+          g_free (number);
+          g_free (word);
+        }
+      *set = keys;
+      *with_f = ways[w].with_f;
+      *spaced = ways[w].spaced;
+      extra = COLS - total;
+      if (w == G_N_ELEMENTS (ways) - 1 || widest + ways[w].air <= COLS / 10)
+        {
+          /* in ten equal parts: each key in its place, whatever the words */
+          for (i = 0; i <= 10; i++)
+            at[i] = i < 10 ? i * (COLS / 10) : COLS;
+          return;
+        }
+      if (extra >= 9 * ways[w].air)
+        {
+          /* the room left over, shared between them */
+          gint x = 0;
+
+          for (i = 0; i < 10; i++)
+            {
+              at[i] = x;
+              x += cells[i] + (extra * (i + 1) / 9 - extra * i / 9);
+            }
+          at[10] = COLS;
+          return;
+        }
+    }
+}
 
 static void
 draw_bar (void)
 {
-  gint slot = COLS / 10, i;
+  const gchar *const *set;
+  gboolean            with_f, spaced;
+  gint                at[11], i;
 
+  bar_layout (at, &set, &with_f, &spaced);
   for (i = 0; i < 10; i++)
     {
-      const gchar *label = _(bar_keys[i]);
-      gint         digits = 0, x = i * slot;
-      gint         cells = i == 9 ? COLS - x : slot;
-      gchar       *key;
+      gchar *number, *word, *key;
+      gint   cells = at[i + 1] - at[i];
 
-      while (g_ascii_isdigit (label[digits]))
-        digits++;
-      /* With room, air around the key; with less, the colour tells them
-       * apart ("F5Copy"); with very little the number alone ("5Copy"). */
-      key = g_strdup_printf ("%s%s%.*s%s", slot >= 11 ? " " : "",
-                             slot >= 8 ? "F" : "", digits, label,
-                             slot >= 11 ? " " : "");
+      bar_key (set, i, &number, &word);
+      key = g_strdup_printf ("%s%s%s", with_f ? "F" : "", number,
+                             spaced ? " " : "");
       attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
-      ui_put (stdscr, LINES - 1, x, key, MIN (cells, tui_width (key)));
+      ui_put (stdscr, LINES - 1, at[i], key, MIN (cells, tui_width (key)));
       attroff (COLOR_PAIR (UI_FRAME) | A_BOLD);
-      ui_put (stdscr, LINES - 1, x + tui_width (key), label + digits,
+      ui_put (stdscr, LINES - 1, at[i] + tui_width (key), word,
               cells - tui_width (key));
       g_free (key);
+      g_free (number);
+      g_free (word);
     }
 }
 
@@ -1840,6 +2012,22 @@ go_home (App *app)
   g_free (home);
 }
 
+/* The next of the three sets of colours, and which one it is. */
+static void
+switch_colours (App *app)
+{
+  static const gchar *const told[] = {
+    N_("Colours for a dark terminal"), N_("Colours for a light terminal"),
+    N_("The terminal's own colours")
+  };
+  UiScheme next = (UiScheme) ((scheme_of (app) + 1) % G_N_ELEMENTS (told));
+
+  g_free (app->colours);
+  app->colours = g_strdup (scheme_names[next]);
+  ui_set_scheme (next);
+  say (app, FALSE, "%s", _(told[next]));
+}
+
 static void
 switch_language (App *app)
 {
@@ -1857,7 +2045,7 @@ typedef enum {
   CMD_MENU, CMD_QUIT, CMD_MARK, CMD_UNMARK, CMD_INVERT, CMD_FIND, CMD_SIZES,
   CMD_GO_TO, CMD_PLACES, CMD_HOME, CMD_REFRESH, CMD_HIDDEN, CMD_SORT_NAME,
   CMD_SORT_EXT, CMD_SORT_SIZE, CMD_SORT_DATE, CMD_SWAP, CMD_SAME, CMD_SHELL,
-  CMD_SERVERS, CMD_LANGUAGE
+  CMD_SERVERS, CMD_LANGUAGE, CMD_COLOURS
 } Command;
 
 /* The menus at the top: every command, by what it is about. */
@@ -1907,6 +2095,8 @@ static const UiMenuItem tools_menu[] = {
   { N_("Shell in this folder"), "Ctrl+O", CMD_SHELL },
   { NULL, NULL, 0 },
   { N_("Language: English or Italiano"), NULL, CMD_LANGUAGE },
+  { N_("Colours: for a dark terminal, a light one, or its own"), NULL,
+    CMD_COLOURS },
 };
 static const UiMenuItem help_menu[] = {
   { N_("The keys"), "F1", CMD_HELP },
@@ -1992,6 +2182,7 @@ run (App *app, Command command)
     case CMD_SHELL:           open_shell (app); break;
     case CMD_SERVERS:         servers (app); break;
     case CMD_LANGUAGE:        switch_language (app); break;
+    case CMD_COLOURS:         switch_colours (app); break;
     case CMD_NONE:            break;
     }
 }
@@ -2013,7 +2204,14 @@ on_mouse (App *app)
         CMD_MAKE_FOLDER, CMD_DELETE, CMD_MENU, CMD_QUIT
       };
 
-      run (app, of_slot[MIN (9, event.x / MAX (1, COLS / 10))]);
+      const gchar *const *set;
+      gboolean            with_f, spaced;
+      gint                at[11], slot = 9;
+
+      bar_layout (at, &set, &with_f, &spaced);
+      while (slot > 0 && event.x < at[slot])
+        slot--;
+      run (app, of_slot[slot]);
       return;
     }
   if (event.y == 0 && (event.bstate & BUTTON1_PRESSED))
@@ -2300,7 +2498,7 @@ main (int argc, char **argv)
    * program: a handler, and not "ignore", which the program would inherit. */
   signal (SIGINT, on_ignored_signal);
   signal (SIGQUIT, on_ignored_signal);
-  ui_init (mc_accent_find (shared.colours)->colour);
+  ui_init (mc_accent_find (shared.colours)->colour, scheme_of (&app));
   settings_clear (&shared);
 
   while (!app.quit && !asked_to_end)
@@ -2326,5 +2524,6 @@ main (int argc, char **argv)
     g_string_free (app.search, TRUE);
   g_free (app.message);
   g_free (app.language);
+  g_free (app.colours);
   return 0;
 }

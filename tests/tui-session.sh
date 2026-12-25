@@ -62,7 +62,7 @@ same() { cmp -s "$1" "$2" || fail "differ: ${1#"$work"/} ${2#"$work"/}"; }
 start
 on_screen "alpha.txt"
 on_screen "dir1/"
-on_screen "10Quit"
+on_screen "F10 Quit"
 # The check itself: what is not there must not be found.
 if wait_screen "no-such-text-anywhere" 2> /dev/null; then fail "the check finds what is not there"; fi
 
@@ -176,11 +176,11 @@ key Escape F3
 on_screen "gamma, the first line"
 on_screen "second line"
 key Escape
-on_screen "10Quit"
+on_screen "F10 Quit"
 key F4
 sleep 0.5
 [ "$(tail -n 1 "$work/left/gamma.pdf")" = edited ] || fail "the editor was not run on the file"
-on_screen "10Quit"
+on_screen "F10 Quit"
 
 echo "- Enter goes into a folder, Backspace comes back onto it"
 key Home Down Enter
@@ -240,7 +240,7 @@ on_screen "note.txt"
 key C-o
 sleep 0.7
 [ "$(cat "$work/shell-was-here" 2> /dev/null)" = "$work/left" ] || fail "the shell was not started in the folder"
-on_screen "10Quit"
+on_screen "F10 Quit"
 
 echo "- Ctrl+L goes where one types; a smaller terminal is drawn again"
 key C-l
@@ -310,7 +310,7 @@ if "$program" --version | grep -q ssh && [ -n "${MC_TEST_SFTP_PASSWORD_URI:-}" ]
     type_text "$server"; key Enter
     on_screen "is a server never seen before"
     key Enter                 # Enter is on Cancel
-    on_screen "10Quit"
+    on_screen "F10 Quit"
     not_on_screen "asks for a password"
     key C-s; on_screen "New connection"; key Enter; on_screen "as for ssh"
     type_text "$server"; key Enter
@@ -356,17 +356,52 @@ if "$program" --version | grep -q ssh && [ -n "${MC_TEST_SFTP_PASSWORD_URI:-}" ]
     on_screen "Disconnected from $server"
 fi
 
+echo "- marked folders are not counted as nothing; an empty folder says so; F3; the colours"
+mkdir "$work/hollow"
+key C-l; on_screen "Folder:"; type_text "$work"; key Enter
+on_screen "hollow/"
+on_screen "Folders: 7 · Files: 3"
+type_text "hollow"; key Escape; key IC
+on_screen "Marked folders: 1"
+type_text "editor"; key Escape; key IC
+on_screen "2 marked, 30 B without the folders (1)"
+type_text "-"; on_screen "Names ("; type_text "*"; key Enter
+not_on_screen "marked"
+type_text "editor"; key Escape; key F3
+on_screen "echo edited"
+on_screen "Esc close"
+type_text "/"; on_screen "Text to look for:"; type_text "EDITED"; key Enter
+on_screen "echo edited"
+key Escape
+on_screen "F10 Quit"
+type_text "hollow"; key Escape; key Enter
+on_screen "Nothing to show"
+on_screen "Alt+H shows the hidden files"
+key M-h
+on_screen "This folder is empty"
+key M-h
+key F9
+for _ in 1 2 3 4 5 6; do
+    if screen | grep -qF "Language: English"; then break; fi
+    key Right
+done
+type_text "C"; key Enter
+on_screen "Colours for a light terminal"
+key C-l; on_screen "Folder:"; type_text "$work/left"; key Enter
+on_screen "left "
+
 echo "- F10 quits and the folders are remembered"
 key Tab F10
 for _ in $(seq 30); do t has-session 2> /dev/null || break; sleep 0.1; done
 t has-session 2> /dev/null && fail "F10 did not end the program"
 grep -q "^right=file://$work/right$" "$work/config/manzolo-commander/tui.ini" || fail "the right folder was not saved"
 grep -q "^active=1$" "$work/config/manzolo-commander/tui.ini" || fail "the panel one was in was not saved"
+grep -q "^colours=light$" "$work/config/manzolo-commander/tui.ini" || fail "the colours chosen were not saved"
 
 echo "- in Italian"
 start it
-on_screen "1Aiuto"
-on_screen "10Esci"
+on_screen "F1 Aiuto"
+on_screen "F10 Esci"
 key Down F8
 on_screen "Spostare nel cestino la cartella “renamed”"
 key Escape F10

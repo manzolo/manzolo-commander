@@ -230,11 +230,14 @@ tui_format_size (guint64 bytes)
       value /= 1000.0;
       unit++;
     }
+  /* "2.3 MB", and "2 MB" rather than "2.0 MB". */
+  if ((gint) (value * 10 + 0.5) % 10 == 0)
+    return g_strdup_printf ("%.0f %s", value, units[unit]);
   return g_strdup_printf ("%.1f %s", value, units[unit]);
 }
 
 gchar *
-tui_format_date (gint64 mtime)
+tui_format_date (gint64 mtime, gboolean with_time)
 {
   GDateTime *when;
   gchar     *text;
@@ -244,7 +247,7 @@ tui_format_date (gint64 mtime)
   when = g_date_time_new_from_unix_local (mtime);
   if (when == NULL)
     return g_strdup ("");
-  text = g_date_time_format (when, "%Y-%m-%d %H:%M");
+  text = g_date_time_format (when, with_time ? "%Y-%m-%d %H:%M" : "%Y-%m-%d");
   g_date_time_unref (when);
   return text;
 }

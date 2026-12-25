@@ -202,43 +202,135 @@ tui_view (const McEntry *entry)
       gint   count = hex ? (gint) ((document->length + 15) / 16)
                          : (gint) document->lines->len;
       gint   last = MAX (0, count - rows);
-      gchar *head, *where;
+      /* A cell of air at the sides, where the 16 bytes of a row still fit. */
+      gint   margin = hex && COLS < 80 ? 0 : 1;
+      gchar *head;
       UiKey  key;
 
       top = CLAMP (top, 0, last);
       erase ();
-      where = g_strdup_printf ("%d%%", count <= rows ? 100
-                               : (gint) (100.0 * (top + rows) / count));
-      head = g_strdup_printf (" %s%s", name,
-                              document->cut ? _("  (only the beginning)") : "");
-      attron (COLOR_PAIR (UI_BAR));
-      ui_put (stdscr, 0, 0, head, COLS);
-      ui_put (stdscr, 0, MAX (0, COLS - tui_width (where) - 1), where,
-              tui_width (where));
-      attroff (COLOR_PAIR (UI_BAR));
+      /* The name, what one is looking at, and how far down: no stripe. */
+      head = g_strdup_printf ("%s  %d%% ", hex ? _("Bytes") : _("Text"),
+                              count <= rows ? 100
+                              : (gint) (100.0 * (top + rows) / count));
+      {
+        const gchar *warning = document->cut ? _("only the beginning") : "";
+        gint         right = tui_width (head);
+        gint         warn_w = *warning != '\0' ? tui_width (warning) + 2 : 0;
+        gint         name_w;
+
+        /* The warning keeps its place: the name gives way. */
+        if (right + warn_w + 6 > COLS)
+          warn_w = 0;
+        name_w = MAX (0, COLS - 1 - right - warn_w - 2);
+        attron (A_BOLD);
+        ui_put (stdscr, 0, margin, name, MIN (name_w, tui_width (name)));
+        attroff (A_BOLD);
+        if (warn_w > 0)
+          {
+            attron (COLOR_PAIR (UI_ALERT));
+            mvaddstr (0, margin + MIN (name_w, tui_width (name)) + 2, warning);
+            attroff (COLOR_PAIR (UI_ALERT));
+          }
+        attron (ui_faint ());
+        if (right < COLS)
+          mvaddstr (0, COLS - right, head);
+        attroff (ui_faint ());
+      }
       g_free (head);
-      g_free (where);
-      for (i = 0; i < rows && top + i < count; i++)
+      if (document->length == 0)
+        {
+          attron (ui_faint ());
+          ui_put (stdscr, 2, margin, _("This file is empty"), COLS - margin);
+          attroff (ui_faint ());
+        }
+      for (i = 0; i < rows && top + i < count && document->length > 0; i++)
         {
           gchar *row = hex
               ? tui_document_hex_row (document, (gsize) (top + i) * 16)
               : NULL;
-          gchar *shown = tui_slice (
-              hex ? row : g_ptr_array_index (document->lines, top + i),
-              left, COLS);
+          const gchar *line = hex ? row
+                                  : g_ptr_array_index (document->lines, top + i);
+          gchar *shown = tui_slice (line, left, COLS - 2 * margin);
 
-          mvaddstr (1 + i, 0, shown);
+          mvaddstr (1 + i, margin, shown);
           g_free (shown);
+          /* What was looked for, where it is in the rows on the screen. */
+          if (!hex && wanted != NULL && *wanted != '\0')
+            {
+              gchar       *folded = g_utf8_casefold (wanted, -1);
+              glong        n = g_utf8_strlen (wanted, -1);
+              const gchar *p;
+
+              for (p = line; *p != '\0'; p = g_utf8_next_char (p))
+                {
+                  const gchar *end = p;
+                  glong        k;
+                  gchar       *piece, *piece_folded;
+
+                  for (k = 0; k < n && *end != '\0'; k++)
+                    end = g_utf8_next_char (end);
+                  if (k < n)
+                    break;
+                  piece = g_strndup (p, end - p);
+                  piece_folded = g_utf8_casefold (piece, -1);
+                  if (g_str_equal (piece_folded, folded))
+                    {
+                      gchar *before = g_strndup (line, p - line);
+                      gint   col = tui_width (before) - left;
+
+                      if (col >= 0 &&
+                          col + tui_width (piece) <= COLS - 2 * margin)
+                        {
+                          attron (COLOR_PAIR (UI_FOUND));
+                          mvaddstr (1 + i, margin + col, piece);
+                          attroff (COLOR_PAIR (UI_FOUND));
+                        }
+                      g_free (before);
+                    }
+                  g_free (piece_folded);
+                  g_free (piece);
+                }
+              g_free (folded);
+            }
           g_free (row);
         }
-      attron (A_DIM);
-      ui_put (stdscr, LINES - 1, 0,
-              note != NULL ? note
-              : document->binary
-                  ? _(" Arrows move   Esc closes")
-                  : _(" Arrows move   / finds   n next   h bytes or text   Esc closes"),
-              COLS);
-      attroff (A_DIM);
+      /* The keys, as in the row at the foot of the panels. */
+      if (note != NULL)
+        {
+          attron (COLOR_PAIR (UI_ALERT));
+          ui_put (stdscr, LINES - 1, 0, note, COLS);
+          attroff (COLOR_PAIR (UI_ALERT));
+        }
+      else
+        {
+          static const struct { const gchar *key, *does; gboolean text_only; }
+          keys[] = {
+            { "↑↓ PgUp PgDn", N_("move"), FALSE },
+            { "/", N_("find"), TRUE },
+            { "n", N_("next"), TRUE },
+            { "h", N_("bytes or text"), TRUE },
+            { "Esc", N_("close"), FALSE },
+          };
+          gint  x = margin;
+          guint k;
+
+          for (k = 0; k < G_N_ELEMENTS (keys); k++)
+            {
+              const gchar *does = _(keys[k].does);
+
+              if (keys[k].text_only && document->binary)
+                continue;
+              if (x + tui_width (keys[k].key) + 1 + tui_width (does) >= COLS)
+                break;
+              attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
+              mvaddstr (LINES - 1, x, keys[k].key);
+              attroff (COLOR_PAIR (UI_FRAME) | A_BOLD);
+              x += tui_width (keys[k].key) + 1;
+              mvaddstr (LINES - 1, x, does);
+              x += tui_width (does) + 3;
+            }
+        }
       g_clear_pointer (&note, g_free);
       refresh ();
 

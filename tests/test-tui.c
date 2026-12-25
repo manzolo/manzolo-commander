@@ -275,10 +275,24 @@ test_text (void)
 
   assert_text (tui_format_size (0), "0 B");
   assert_text (tui_format_size (999), "999 B");
-  assert_text (tui_format_size (1000), "1.0 kB");
+  assert_text (tui_format_size (1000), "1 kB");
+  assert_text (tui_format_size (1040), "1 kB");
+  assert_text (tui_format_size (1060), "1.1 kB");
   assert_text (tui_format_size (1500000), "1.5 MB");
-  assert_text (tui_format_size (999999), "1.0 MB");
-  assert_text (tui_format_date (0), "");
+  assert_text (tui_format_size (999999), "1 MB");
+  assert_text (tui_format_size (999940), "999.9 kB");
+  assert_text (tui_format_date (0, TRUE), "");
+  assert_text (tui_format_date (0, FALSE), "");
+  {
+    gchar *long_one = tui_format_date (1798156800, TRUE);
+    gchar *short_one = tui_format_date (1798156800, FALSE);
+
+    g_assert_cmpuint (strlen (long_one), ==, 16);
+    g_assert_cmpuint (strlen (short_one), ==, 10);
+    g_assert_true (g_str_has_prefix (long_one, short_one));
+    g_free (long_one);
+    g_free (short_one);
+  }
 
   lines = tui_wrap ("one two three\nfour", 7);
   g_assert_cmpuint (g_strv_length (lines), ==, 3);

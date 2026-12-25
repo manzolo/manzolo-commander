@@ -31,10 +31,10 @@ gchar *tui_slice (const gchar *text, gint skip, gint cells);
  * freed with g_strfreev(). */
 gchar **tui_wrap (const gchar *text, gint cells);
 
-/* "1.4 MB", in at most 9 cells. To be freed. */
+/* "1.4 MB", "2 MB", in at most 9 cells. To be freed. */
 gchar *tui_format_size (guint64 bytes);
 
-/* "2026-12-25 02:08", or "" for 0. To be freed. */
-gchar *tui_format_date (gint64 mtime);
+/* "2026-12-25 02:08", or the day alone; "" for 0. To be freed. */
+gchar *tui_format_date (gint64 mtime, gboolean with_time);
 
 #endif
