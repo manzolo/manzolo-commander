@@ -63,6 +63,7 @@ def marked(root):
     """The texts marked in the sources: {text: file}."""
     found = {}
     for path in sorted(glob.glob(os.path.join(root, 'src', '*.c')) +
+                       glob.glob(os.path.join(root, 'tui', '*.c')) +
                        glob.glob(os.path.join(root, 'plugins', '*', '*.c'))):
         with open(path, encoding='utf-8') as source:
             text = source.read()

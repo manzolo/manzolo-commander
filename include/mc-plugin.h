@@ -21,7 +21,14 @@
 #define MC_PLUGIN_H
 
 #include <gio/gio.h>
+/* The part of the program that has no window (the engine, and the terminal
+ * one) is built with MC_NO_GTK: it only passes these two around. */
+#ifdef MC_NO_GTK
+typedef struct _GtkWindow GtkWindow;
+typedef struct _GtkWidget GtkWidget;
+#else
 #include <gtk/gtk.h>
+#endif
 
 G_BEGIN_DECLS
 

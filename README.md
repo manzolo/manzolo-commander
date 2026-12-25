@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.23.0: the two panels, the file operations and the plugin
+This is version 0.25.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -399,6 +399,46 @@ three folders are a click away); *Name*, for a single item, is the name it
 will have there. A whole path that ends with a new name works too. What is
 wrong is said in the sheet, in red, and it stays open to be corrected.
 
+## In a terminal: mcommander
+
+`mcommander` is the same program without a window: the two panels in a
+terminal, on a server over SSH or on a console with no desktop. It is built
+on the same engine (copies, the wastebasket, searches are the code of the
+window) with ncurses in front, and it comes in the same package.
+
+```sh
+mcommander                  # the folders of the last time
+mcommander ~/Documents /mnt # left and right
+```
+
+| Key | What it does |
+|---|---|
+| Arrows, PgUp, PgDn, Home, End | move the cursor; Tab (or Left, Right) changes panel |
+| Enter, Backspace | open; the folder above |
+| Ins, Space | mark; `+` and `-` mark and unmark by name (`*.jpg`), `*` turns the marks round |
+| letters | find a name as it is typed; Down goes to the next, Esc ends |
+| F3, F4, Shift+F4 | view (text, or bytes: `h`), edit with `$VISUAL`, `$EDITOR` or nano, a new file |
+| F5, F6, F2 | copy, move (to the other panel, or where one types), rename |
+| F7, F8 or Del, Shift+F8 | new folder, to the wastebasket, delete for good |
+| Ctrl+Z | puts back what went to the wastebasket from here |
+| Ctrl+F, Ctrl+Space | find files by name and by what is written in them; the size of folders |
+| Ctrl+L, Ctrl+D, `~` | go to a folder typed, to a bookmark or a disk, home |
+| Alt+N, E, S, D, Alt+H | the order (again: the other way), hidden files |
+| Ctrl+U, Alt+I, Ctrl+R | swap the panels, the same folder in the other, read again |
+| Ctrl+O | a shell in the folder; `exit` comes back |
+| F9, F1, F10 | every command with its key, the keys, quit |
+
+The mouse works where the terminal passes it on: a click chooses, two open,
+the right button marks, the wheel moves, the bottom row is buttons. The
+language and the colour are those chosen in the window; the bookmarks are
+the same. What it keeps for itself (the folders of the two panels, the order)
+is in `~/.config/manzolo-commander/tui.ini`.
+
+Not there yet: the plugins (archives as folders, SSH Places), which today
+bring windows of GTK with them; `sftp://` and the other network places work
+where GVfs runs. Tabs, the preview pane, renaming many files and comparing
+folders are of the window only.
+
 ## Download
 
 A Debian package for Debian 13, Ubuntu 26.04 and newer (amd64) comes with
@@ -437,6 +477,7 @@ You need a C compiler, Meson, Ninja and the GTK3 development files
 | Distribution | Packages |
 |---|---|
 | Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
+| for `mcommander` | `libncurses-dev` (Fedora `ncurses-devel`, Arch `ncurses`): without it only the window is built; `tmux` to run its test |
 | optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress and the archives), `libssh2-1-dev` and `openssh-server` (only to test the SFTP of Windows), `7zip` when it runs (7z with a password) |
 | Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
 | Arch | `sudo pacman -S base-devel meson gtk3` |
@@ -600,6 +641,18 @@ meson test -C build        # or: make test
 
 None of these needs a display (Compress and the archives need libarchive):
 
+- `test-tui`: the terminal program without a terminal: the list of a panel
+  (order, hidden files, marks, the cursor that stays on its file, a folder
+  that goes away), names cut to the cells of the screen with wide letters
+  and accents, the file read for F3 (line ends, Latin-9, bytes)
+- `tui-session.sh`: `mcommander` itself in a terminal nobody sees (tmux):
+  keys go in, and the screen and the disk are looked at — copy with Skip
+  and Overwrite, move of what is marked, a copy under another name, new
+  folder, rename, the wastebasket and Ctrl+Z, delete for good with Enter on
+  Cancel, F3, F4, find by name and by text, the size of a folder, the order,
+  a shell, a smaller terminal, what is remembered, Italian. Skipped
+  without tmux
+
 - `test-operations`: copy, move and delete on a small known tree, including
   merges, links, a provider without short cuts and a read-only one, and the
   requests that must be refused (a folder into itself, a name already taken,
@@ -684,6 +737,10 @@ GUI_DISPLAY=:94 make test
 ```
 include/mc-plugin.h   the interface with the plugins: the only public header
 src/main.c            starts the application
+tui/main.c            mcommander: the two panels in a terminal, keys and commands
+tui/pane.c            one of its lists: order, cursor, marks (no curses: tested)
+tui/ui.c, tui/text.c  its small windows; text measured in the cells of a screen
+tui/viewer.c          F3 in the terminal
 src/app.c             the application: actions, menu bar, shortcuts, settings
 src/window.c          the window: the two panels, the commands, the jobs
 src/sheet.c           a question asked inside the window, over the panels

@@ -2147,3 +2147,239 @@ msgstr "_Terminale (F12)"
 
 msgid "The command that starts it. Empty: the desktop's terminal."
 msgstr "Il comando che lo avvia. Vuoto: il terminale del desktop."
+
+# The terminal program (tui/).
+
+msgid "Cannot open the folder"
+msgstr "Impossibile aprire la cartella"
+
+msgid "<DIR>"
+msgstr "<DIR>"
+
+msgid " %u marked, %s "
+msgstr " %u marcati, %s "
+
+msgid "1Help"
+msgstr "1Aiuto"
+
+msgid "2Rename"
+msgstr "2Rinom."
+
+msgid "3View"
+msgstr "3Vedi"
+
+msgid "4Edit"
+msgstr "4Modif."
+
+msgid "5Copy"
+msgstr "5Copia"
+
+msgid "6Move"
+msgstr "6Sposta"
+
+msgid "7Folder"
+msgstr "7Cart."
+
+msgid "8Delete"
+msgstr "8Elim."
+
+msgid "9Menu"
+msgstr "9Menu"
+
+msgid "10Quit"
+msgstr "10Esci"
+
+msgid "The terminal is too small"
+msgstr "Il terminale è troppo piccolo"
+
+msgid " Name: %s"
+msgstr " Nome: %s"
+
+msgid " Tab other panel   Ins marks   type a name to find it   F9 every command"
+msgstr " Tab altro pannello   Ins marca   scrivi un nome per trovarlo   F9 tutti i comandi"
+
+msgid "Esc stops"
+msgstr "Esc ferma"
+
+msgid "Move “%s” to:"
+msgstr "Sposta “%s” in:"
+
+msgid "Copy “%s” to:"
+msgstr "Copia “%s” in:"
+
+msgid "Move %u items to:"
+msgstr "Sposta %u elementi in:"
+
+msgid "Copy %u items to:"
+msgstr "Copia %u elementi in:"
+
+msgid "%u already there, left as they were"
+msgstr "%u c'erano già, lasciati com'erano"
+
+msgid "Moved: %u"
+msgstr "Spostati: %u"
+
+msgid "Copied: %u"
+msgstr "Copiati: %u"
+
+msgid "In the wastebasket: %u. Ctrl+Z puts them back"
+msgstr "Nel cestino: %u. Ctrl+Z li riporta indietro"
+
+msgid "Nothing to undo: nothing was moved to the wastebasket from here"
+msgstr "Niente da annullare: da qui non è stato spostato niente nel cestino"
+
+msgid "Put back from the wastebasket: %u"
+msgstr "Ripresi dal cestino: %u"
+
+msgid "Not everything came back"
+msgstr "Non tutto è tornato"
+
+msgid "Name of the new folder:"
+msgstr "Nome della nuova cartella:"
+
+msgid "New name:"
+msgstr "Nuovo nome:"
+
+msgid "“%s” is already there"
+msgstr "“%s” c'è già"
+
+msgid "No editor was found: name one in the variable EDITOR, or install nano."
+msgstr "Nessun editor trovato: indicane uno nella variabile EDITOR, o installa nano."
+
+msgid "Only files of this computer can be edited here"
+msgstr "Qui si modificano solo i file di questo computer"
+
+msgid "Name of the new file:"
+msgstr "Nome del nuovo file:"
+
+msgid "A shell in this folder: “exit” comes back to Manzolo Commander."
+msgstr "Una shell in questa cartella: “exit” torna a Manzolo Commander."
+
+msgid "Folder:"
+msgstr "Cartella:"
+
+msgid "Top of the disk  /"
+msgstr "Radice del disco  /"
+
+msgid "Disk:"
+msgstr "Disco:"
+
+msgid "Names to look for, here and in the folders inside (“report”, “*.pdf;*.odt”; empty: every name):"
+msgstr "Nomi da cercare, qui e nelle cartelle contenute (“relazione”, “*.pdf;*.odt”; vuoto: tutti i nomi):"
+
+msgid "Text written in the files (empty: any):"
+msgstr "Testo scritto nei file (vuoto: qualsiasi):"
+
+msgid "Nothing found"
+msgstr "Non è stato trovato niente"
+
+msgid "Found: %u — Enter goes there"
+msgstr "Trovati: %u — Invio ci va"
+
+msgid "Mark"
+msgstr "Marca"
+
+msgid "Unmark"
+msgstr "Togli la marca"
+
+msgid "Names (“*.jpg”, “report”; “*” for all):"
+msgstr "Nomi (“*.jpg”, “relazione”; “*” per tutti):"
+
+msgid "View"
+msgstr "Visualizza"
+
+msgid "New file…"
+msgstr "Nuovo file…"
+
+msgid "Put back from the wastebasket"
+msgstr "Riprendi dal cestino"
+
+msgid "Mark by name…"
+msgstr "Marca per nome…"
+
+msgid "Unmark by name…"
+msgstr "Togli la marca per nome…"
+
+msgid "Turn the marks round"
+msgstr "Inverti le marche"
+
+msgid "Find Files…"
+msgstr "Trova file…"
+
+msgid "Go to Folder…"
+msgstr "Vai alla cartella…"
+
+msgid "Bookmarks and disks…"
+msgstr "Segnalibri e dischi…"
+
+msgid "Home folder"
+msgstr "Cartella home"
+
+msgid "Refresh"
+msgstr "Aggiorna"
+
+msgid "Hidden files: show or not"
+msgstr "File nascosti: mostra o no"
+
+msgid "Sort by name"
+msgstr "Ordina per nome"
+
+msgid "Sort by extension"
+msgstr "Ordina per estensione"
+
+msgid "Sort by size"
+msgstr "Ordina per dimensione"
+
+msgid "Sort by date"
+msgstr "Ordina per data"
+
+msgid "Swap the panels"
+msgstr "Scambia i pannelli"
+
+msgid "Same folder in the other panel"
+msgstr "Stessa cartella nell'altro pannello"
+
+msgid "Shell in this folder"
+msgstr "Shell in questa cartella"
+
+msgid "Language: English or Italiano"
+msgstr "Lingua: English o Italiano"
+
+msgid "The keys"
+msgstr "I tasti"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "Commands"
+msgstr "Comandi"
+
+msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 lists every command with its key. F10 quits."
+msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 elenca tutti i comandi col loro tasto. F10 esce."
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Enter confirms, Esc cancels"
+msgstr "Invio conferma, Esc annulla"
+
+msgid "Cannot read the file"
+msgstr "Impossibile leggere il file"
+
+msgid "  (only the beginning)"
+msgstr "  (solo l'inizio)"
+
+msgid " Arrows move   Esc closes"
+msgstr " Frecce muovono   Esc chiude"
+
+msgid " Arrows move   / finds   n next   h bytes or text   Esc closes"
+msgstr " Frecce muovono   / cerca   n successivo   h byte o testo   Esc chiude"
+
+msgid "Find"
+msgstr "Trova"
+
+msgid "Text to look for:"
+msgstr "Testo da cercare:"
+
+msgid " “%s” is not there, from here on"
+msgstr " “%s” non c'è, da qui in poi"

@@ -2,7 +2,7 @@
 BUILD  ?= build
 PREFIX ?= /usr/local
 
-.PHONY: help build test run install uninstall clean
+.PHONY: help build test run tui install uninstall clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -18,6 +18,9 @@ test: build ## Run the tests
 
 run: build ## Compile and start the file manager, with the plugins just built
 	MANZOLO_COMMANDER_PLUGIN_PATH=$(BUILD)/plugins $(BUILD)/manzolo-commander
+
+tui: build ## Compile and start the one for the terminal (mcommander)
+	$(BUILD)/mcommander
 
 install: build ## Install under PREFIX (default /usr/local; may need sudo)
 	meson install -C $(BUILD)

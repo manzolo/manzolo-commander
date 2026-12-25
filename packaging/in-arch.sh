@@ -4,8 +4,8 @@
 set -eu
 
 name=manzolo-commander
-pacman -Syu --noconfirm --needed base-devel meson git \
-  $(echo "'gtk3' 'librsvg' 'poppler-glib' 'libarchive' 'gstreamer' 'gvfs'" | tr -d "'") >/dev/null
+pacman -Syu --noconfirm --needed base-devel meson git tmux \
+  $(echo "'gtk3' 'librsvg' 'poppler-glib' 'libarchive' 'gstreamer' 'gvfs' 'ncurses'" | tr -d "'") >/dev/null
 
 # makepkg refuses to run as root.
 useradd -m maker
@@ -25,7 +25,7 @@ arch=(x86_64)
 url='https://github.com/manzolo/$name'
 license=(MIT)
 options=(!debug)
-depends=('gtk3' 'librsvg' 'poppler-glib' 'libarchive' 'gstreamer' 'gvfs')
+depends=('gtk3' 'librsvg' 'poppler-glib' 'libarchive' 'gstreamer' 'gvfs' 'ncurses')
 makedepends=(meson)
 optdepends=('7zip: 7z archives and passwords' 'git: the Git column' 'sshfs: SSH folders without GVfs' 'gvfs-smb: Windows shares' 'gst-plugin-gtk: play audio and video' 'gst-plugins-good: play audio and video' 'manzolo-notepad: the editor of F4')
 

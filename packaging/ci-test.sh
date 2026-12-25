@@ -18,7 +18,7 @@ apt-get install -y -qq --no-install-recommends \
   dbus bash git fonts-dejavu-core shared-mime-info adwaita-icon-theme \
   librsvg2-common gvfs gvfs-daemons gvfs-backends 7zip libgstreamer1.0-dev gstreamer1.0-gtk3 \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools \
-  openssh-server libssh2-1-dev procps >/dev/null
+  openssh-server libssh2-1-dev procps libncurses-dev tmux >/dev/null
 
 # As a user, not as root: root reads even a file nobody may read, and the
 # tests try that.

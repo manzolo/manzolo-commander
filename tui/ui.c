@@ -1,0 +1,534 @@
+/* ui.c - see ui.h. */
+#include "ui.h"
+#include "text.h"
+#include "i18n.h"
+
+#include <locale.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* The colour of the 256 nearest to "#rrggbb"; blue where there are few. */
+static short
+colour_of (const gchar *hex)
+{
+  guint r, g, b;
+
+  if (hex == NULL || COLORS < 256 ||
+      sscanf (hex, "#%2x%2x%2x", &r, &g, &b) != 3)
+    return COLOR_BLUE;
+  /* The cube of 6 x 6 x 6 that starts at 16: its steps are 0, 95, 135,
+   * 175, 215, 255. */
+#define STEP(v) ((v) < 48 ? 0 : (v) < 115 ? 1 : ((v) - 35) / 40)
+  return (short) (16 + 36 * STEP (r) + 6 * STEP (g) + STEP (b));
+#undef STEP
+}
+
+void
+ui_init (const gchar *accent)
+{
+  setlocale (LC_ALL, "");
+  /* The frames and the names are UTF-8: where the language of the system is
+   * not, at least the letters are. */
+  if (!g_get_charset (NULL))
+    setlocale (LC_CTYPE, "C.UTF-8");
+  set_escdelay (25);
+  initscr ();
+  raw ();                       /* Ctrl+Z, Ctrl+Q and Ctrl+C are keys here */
+  noecho ();
+  nonl ();
+  keypad (stdscr, TRUE);
+  curs_set (0);
+  if (has_colors ())
+    {
+      short accent_colour, white, yellow;
+
+      start_color ();
+      use_default_colors ();
+      accent_colour = colour_of (accent);
+      white = COLORS >= 256 ? 231 : COLOR_WHITE;
+      yellow = COLORS >= 256 ? 221 : COLOR_YELLOW;
+      init_pair (UI_BAR, white, accent_colour);
+      init_pair (UI_FRAME, COLORS >= 256 ? accent_colour : COLOR_CYAN, -1);
+      init_pair (UI_MARK, yellow, -1);
+      init_pair (UI_MARK_BAR, yellow, accent_colour);
+      init_pair (UI_LINK, COLOR_CYAN, -1);
+      init_pair (UI_EXEC, COLOR_GREEN, -1);
+      init_pair (UI_ERROR, white, COLOR_RED);
+    }
+  mouseinterval (0);
+  mousemask (BUTTON1_PRESSED | BUTTON3_PRESSED | BUTTON4_PRESSED
+#ifdef BUTTON5_PRESSED
+             | BUTTON5_PRESSED
+#endif
+             , NULL);
+}
+
+void
+ui_done (void)
+{
+  if (!isendwin ())
+    endwin ();
+}
+
+void
+ui_suspend (void)
+{
+  def_prog_mode ();
+  endwin ();
+}
+
+void
+ui_resume (void)
+{
+  reset_prog_mode ();
+  clearok (curscr, TRUE);
+  refresh ();
+}
+
+gboolean
+ui_read_key (WINDOW *window, gint wait_ms, UiKey *key)
+{
+  wint_t got;
+  gint   result;
+
+  memset (key, 0, sizeof *key);
+  keypad (window, TRUE);
+  wtimeout (window, wait_ms);
+  result = wget_wch (window, &got);
+  if (result == ERR)
+    return FALSE;
+  if (result == KEY_CODE_YES)
+    {
+      key->code = (gint) got;
+      return TRUE;
+    }
+  if (got == 0x1b)
+    {
+      /* Alone it is Esc; with a key right behind it, that key with Alt. */
+      wtimeout (window, 30);
+      result = wget_wch (window, &got);
+      if (result == ERR)
+        {
+          key->code = UI_KEY_ESC;
+          return TRUE;
+        }
+      key->alt = TRUE;
+      if (result == KEY_CODE_YES)
+        {
+          key->code = (gint) got;
+          return TRUE;
+        }
+    }
+  key->ch = (gunichar) got;
+  return TRUE;
+}
+
+void
+ui_put (WINDOW *window, gint y, gint x, const gchar *text, gint cells)
+{
+  gchar *fitted;
+
+  if (cells <= 0)
+    return;
+  fitted = tui_fit (text, cells);
+  mvwaddstr (window, y, x, fitted);
+  g_free (fitted);
+}
+
+void
+ui_frame (WINDOW *window, gint y, gint x, gint height, gint width)
+{
+  gint i;
+
+  if (height < 2 || width < 2)
+    return;
+  mvwaddstr (window, y, x, "┌");
+  mvwaddstr (window, y + height - 1, x, "└");
+  for (i = 1; i < width - 1; i++)
+    {
+      mvwaddstr (window, y, x + i, "─");
+      mvwaddstr (window, y + height - 1, x + i, "─");
+    }
+  mvwaddstr (window, y, x + width - 1, "┐");
+  mvwaddstr (window, y + height - 1, x + width - 1, "┘");
+  for (i = 1; i < height - 1; i++)
+    {
+      mvwaddstr (window, y + i, x, "│");
+      mvwaddstr (window, y + i, x + width - 1, "│");
+    }
+}
+
+WINDOW *
+ui_box (const gchar *title, gint height, gint width, gint *inner_w)
+{
+  WINDOW *window;
+
+  height = CLAMP (height, 3, LINES);
+  width = CLAMP (width, 8, COLS);
+  window = newwin (height, width, (LINES - height) / 2, (COLS - width) / 2);
+  keypad (window, TRUE);
+  werase (window);
+  wattron (window, COLOR_PAIR (UI_FRAME));
+  ui_frame (window, 0, 0, height, width);
+  wattroff (window, COLOR_PAIR (UI_FRAME));
+  if (title != NULL && width > 6)
+    {
+      gchar *shown = g_strdup_printf (" %s ", title);
+      gint   cells = MIN (tui_width (shown), width - 4);
+
+      wattron (window, A_BOLD);
+      ui_put (window, 0, 2, shown, cells);
+      wattroff (window, A_BOLD);
+      g_free (shown);
+    }
+  if (inner_w != NULL)
+    *inner_w = width - 4;
+  return window;
+}
+
+/* The buttons in a row, the chosen one as the cursor is. */
+static void
+draw_buttons (WINDOW *window, gint y, gint width,
+              const gchar *const *buttons, gint chosen)
+{
+  gint total = 0, x, i;
+
+  for (i = 0; buttons[i] != NULL; i++)
+    total += tui_width (buttons[i]) + 4 + (i > 0 ? 1 : 0);
+  x = MAX (2, (width - total) / 2);
+  for (i = 0; buttons[i] != NULL; i++)
+    {
+      gchar *label = g_strdup_printf ("[ %s ]", buttons[i]);
+      gint   cells = MIN (tui_width (label), width - x - 1);
+
+      if (i == chosen)
+        wattron (window, COLOR_PAIR (UI_BAR) | A_BOLD);
+      ui_put (window, y, x, label, cells);
+      if (i == chosen)
+        wattroff (window, COLOR_PAIR (UI_BAR) | A_BOLD);
+      x += tui_width (label) + 1;
+      g_free (label);
+    }
+}
+
+/* The letter that chooses a button: its first. */
+static gint
+button_of_letter (const gchar *const *buttons, gunichar letter)
+{
+  gint i, found = -1;
+
+  for (i = 0; buttons[i] != NULL; i++)
+    if (g_unichar_tolower (g_utf8_get_char (buttons[i])) ==
+        g_unichar_tolower (letter))
+      {
+        if (found >= 0)
+          return -1;            /* two begin with it: neither */
+        found = i;
+      }
+  return found;
+}
+
+gint
+ui_choice (const gchar *title, const gchar *text, const gchar *detail,
+           const gchar *const *buttons, gint preset)
+{
+  gint    chosen = preset, n_buttons = 0, result = -2;
+
+  while (buttons[n_buttons] != NULL)
+    n_buttons++;
+  while (result == -2)
+    {
+      gint     width = MIN (COLS, 72), inner, y = 1;
+      gchar  **lines = tui_wrap (text, width - 4);
+      gchar  **more = detail != NULL ? tui_wrap (detail, width - 4) : NULL;
+      gint     n_lines = (gint) g_strv_length (lines);
+      gint     n_more = more != NULL ? (gint) g_strv_length (more) + 1 : 0;
+      WINDOW  *window = ui_box (title, n_lines + n_more + 4, width, &inner);
+      UiKey    key;
+      gint     i, rows = getmaxy (window);
+
+      for (i = 0; i < n_lines && y < rows - 3; i++)
+        ui_put (window, y++, 2, lines[i], inner);
+      if (more != NULL)
+        {
+          y++;
+          wattron (window, A_DIM);
+          for (i = 0; more[i] != NULL && y < rows - 3; i++)
+            ui_put (window, y++, 2, more[i], inner);
+          wattroff (window, A_DIM);
+        }
+      draw_buttons (window, rows - 2, width, buttons, chosen);
+      wrefresh (window);
+      ui_read_key (window, -1, &key);
+      if (key.code == UI_KEY_ESC)
+        result = -1;
+      else if (key.code == KEY_ENTER || (key.code == 0 && key.ch == '\r') ||
+               (key.code == 0 && key.ch == '\n'))
+        result = chosen;
+      else if (key.code == KEY_LEFT || key.code == KEY_BTAB)
+        chosen = (chosen + n_buttons - 1) % n_buttons;
+      else if (key.code == KEY_RIGHT || (key.code == 0 && key.ch == '\t'))
+        chosen = (chosen + 1) % n_buttons;
+      else if (key.code == 0 && button_of_letter (buttons, key.ch) >= 0)
+        result = button_of_letter (buttons, key.ch);
+      delwin (window);
+      g_strfreev (lines);
+      g_strfreev (more);
+      /* KEY_RESIZE: drawn again in the new size. */
+      touchwin (stdscr);
+      wnoutrefresh (stdscr);
+    }
+  return result;
+}
+
+void
+ui_message (const gchar *title, const gchar *text)
+{
+  const gchar *const ok[] = { _("OK"), NULL };
+
+  ui_choice (title, text, NULL, ok, 0);
+}
+
+gchar *
+ui_input (const gchar *title, const gchar *label, const gchar *initial)
+{
+  GArray  *letters = g_array_new (FALSE, FALSE, sizeof (gunichar));
+  gboolean fresh = initial != NULL && *initial != '\0';
+  gboolean done = FALSE, ok = FALSE;
+  guint    cursor;
+  gint     left = 0;
+  gchar   *result = NULL;
+
+  if (initial != NULL)
+    {
+      gchar *valid = g_utf8_make_valid (initial, -1);
+      const gchar *p;
+
+      for (p = valid; *p != '\0'; p = g_utf8_next_char (p))
+        {
+          gunichar c = g_utf8_get_char (p);
+
+          g_array_append_val (letters, c);
+        }
+      g_free (valid);
+    }
+  cursor = letters->len;
+  curs_set (1);
+  while (!done)
+    {
+      gint    width = MIN (COLS, 72), inner;
+      gchar **lines = tui_wrap (label, width - 4);
+      gint    n_lines = (gint) g_strv_length (lines);
+      WINDOW *window = ui_box (title, n_lines + 5, width, &inner);
+      gint    rows = getmaxy (window), y = 1, i, at = 0, cursor_at = 0;
+      GString *text = g_string_new (NULL);
+      gchar  *shown;
+      UiKey   key;
+      guint   k;
+
+      for (i = 0; i < n_lines && y < rows - 3; i++)
+        ui_put (window, y++, 2, lines[i], inner);
+      /* Where the cursor is, in cells, and the line moved so that it shows. */
+      for (k = 0; k < letters->len; k++)
+        {
+          gunichar c = g_array_index (letters, gunichar, k);
+
+          if (k == cursor)
+            cursor_at = at;
+          g_string_append_unichar (text, c);
+          at += g_unichar_iswide (c) ? 2 : g_unichar_iszerowidth (c) ? 0 : 1;
+        }
+      if (cursor == letters->len)
+        cursor_at = at;
+      if (cursor_at < left)
+        left = cursor_at;
+      if (cursor_at >= left + inner)
+        left = cursor_at - inner + 1;
+      shown = tui_slice (text->str, left, inner);
+      wattron (window, fresh ? COLOR_PAIR (UI_BAR) : A_UNDERLINE);
+      ui_put (window, rows - 3, 2, shown, inner);
+      wattroff (window, fresh ? COLOR_PAIR (UI_BAR) : A_UNDERLINE);
+      g_free (shown);
+      wattron (window, A_DIM);
+      ui_put (window, rows - 2, 2, _("Enter confirms, Esc cancels"), inner);
+      wattroff (window, A_DIM);
+      wmove (window, rows - 3, 2 + cursor_at - left);
+      wrefresh (window);
+
+      ui_read_key (window, -1, &key);
+      if (key.code == UI_KEY_ESC)
+        done = TRUE;
+      else if (key.code == KEY_ENTER ||
+               (key.code == 0 && (key.ch == '\r' || key.ch == '\n')))
+        done = ok = TRUE;
+      else if (key.code == KEY_LEFT)
+        cursor -= cursor > 0, fresh = FALSE;
+      else if (key.code == KEY_RIGHT)
+        cursor += cursor < letters->len, fresh = FALSE;
+      else if (key.code == KEY_HOME || (key.code == 0 && key.ch == 1))
+        cursor = 0, fresh = FALSE;
+      else if (key.code == KEY_END || (key.code == 0 && key.ch == 5))
+        cursor = letters->len, fresh = FALSE;
+      else if (key.code == KEY_BACKSPACE ||
+               (key.code == 0 && (key.ch == 127 || key.ch == 8)))
+        {
+          if (fresh)
+            g_array_set_size (letters, 0), cursor = 0;
+          else if (cursor > 0)
+            g_array_remove_index (letters, --cursor);
+          fresh = FALSE;
+        }
+      else if (key.code == KEY_DC)
+        {
+          if (fresh)
+            g_array_set_size (letters, 0), cursor = 0;
+          else if (cursor < letters->len)
+            g_array_remove_index (letters, cursor);
+          fresh = FALSE;
+        }
+      else if (key.code == 0 && key.ch == 21)   /* Ctrl+U: empty the line */
+        g_array_set_size (letters, 0), cursor = 0, fresh = FALSE;
+      else if (key.code == 0 && !key.alt && g_unichar_isprint (key.ch))
+        {
+          if (fresh)
+            g_array_set_size (letters, 0), cursor = 0;
+          g_array_insert_val (letters, cursor, key.ch);
+          cursor++;
+          fresh = FALSE;
+        }
+      if (done && ok)
+        result = g_strdup (text->str);
+      g_string_free (text, TRUE);
+      g_strfreev (lines);
+      delwin (window);
+      touchwin (stdscr);
+      wnoutrefresh (stdscr);
+    }
+  curs_set (0);
+  g_array_unref (letters);
+  return result;
+}
+
+gint
+ui_pick (const gchar *title, const gchar *const *items,
+         const gchar *const *keys, gint n_items, gint preset)
+{
+  gint chosen = CLAMP (preset, 0, MAX (0, n_items - 1)), top = 0;
+  gint result = -2;
+
+  if (n_items <= 0)
+    return -1;
+  while (result == -2)
+    {
+      gint    widest = tui_width (title) + 4, key_cells = 0, i;
+      gint    height, width, inner, rows;
+      WINDOW *window;
+      UiKey   key;
+
+      for (i = 0; i < n_items; i++)
+        {
+          widest = MAX (widest, tui_width (items[i]));
+          if (keys != NULL && keys[i] != NULL)
+            key_cells = MAX (key_cells, tui_width (keys[i]));
+        }
+      if (key_cells > 0)
+        widest += key_cells + 2;
+      height = MIN (n_items + 2, LINES - 2);
+      width = MIN (widest + 4, COLS - 2);
+      window = ui_box (title, height, width, &inner);
+      rows = getmaxy (window) - 2;
+      if (chosen < top)
+        top = chosen;
+      if (chosen >= top + rows)
+        top = chosen - rows + 1;
+      for (i = 0; i < rows && top + i < n_items; i++)
+        {
+          gint item = top + i;
+
+          if (item == chosen)
+            wattron (window, COLOR_PAIR (UI_BAR));
+          ui_put (window, 1 + i, 1, "", inner + 2);
+          ui_put (window, 1 + i, 2, items[item],
+                  inner - (key_cells > 0 ? key_cells + 2 : 0));
+          if (keys != NULL && keys[item] != NULL)
+            {
+              if (item != chosen)
+                wattron (window, A_DIM);
+              ui_put (window, 1 + i, 2 + inner - key_cells, keys[item],
+                      key_cells);
+              if (item != chosen)
+                wattroff (window, A_DIM);
+            }
+          if (item == chosen)
+            wattroff (window, COLOR_PAIR (UI_BAR));
+        }
+      wrefresh (window);
+      ui_read_key (window, -1, &key);
+      if (key.code == UI_KEY_ESC || key.code == KEY_F (10) ||
+          key.code == KEY_F (9))
+        result = -1;
+      else if (key.code == KEY_ENTER ||
+               (key.code == 0 && (key.ch == '\r' || key.ch == '\n')))
+        result = chosen;
+      else if (key.code == KEY_UP)
+        chosen = MAX (0, chosen - 1);
+      else if (key.code == KEY_DOWN)
+        chosen = MIN (n_items - 1, chosen + 1);
+      else if (key.code == KEY_PPAGE)
+        chosen = MAX (0, chosen - rows);
+      else if (key.code == KEY_NPAGE)
+        chosen = MIN (n_items - 1, chosen + rows);
+      else if (key.code == KEY_HOME)
+        chosen = 0;
+      else if (key.code == KEY_END)
+        chosen = n_items - 1;
+      else if (key.code == 0 && !key.alt && g_unichar_isprint (key.ch))
+        {
+          /* A letter: the next item that begins with it. */
+          for (i = 1; i <= n_items; i++)
+            {
+              gint item = (chosen + i) % n_items;
+
+              if (g_unichar_tolower (g_utf8_get_char (items[item])) ==
+                  g_unichar_tolower (key.ch))
+                {
+                  chosen = item;
+                  break;
+                }
+            }
+        }
+      delwin (window);
+      touchwin (stdscr);
+      wnoutrefresh (stdscr);
+    }
+  return result;
+}
+
+void
+ui_progress (const gchar *title, const gchar *line, const gchar *amount,
+             gdouble fraction, const gchar *hint)
+{
+  gint    width = MIN (COLS, 64), inner;
+  WINDOW *window = ui_box (title, 7, width, &inner);
+  gint    filled, i;
+
+  ui_put (window, 1, 2, line != NULL ? line : "", inner);
+  ui_put (window, 2, 2, amount != NULL ? amount : "", inner);
+  if (fraction >= 0)
+    {
+      filled = (gint) (CLAMP (fraction, 0.0, 1.0) * inner + 0.5);
+      wattron (window, COLOR_PAIR (UI_BAR));
+      for (i = 0; i < filled; i++)
+        mvwaddch (window, 3, 2 + i, ' ');
+      wattroff (window, COLOR_PAIR (UI_BAR));
+      wattron (window, A_DIM);
+      for (i = filled; i < inner; i++)
+        mvwaddstr (window, 3, 2 + i, "░");
+      wattroff (window, A_DIM);
+    }
+  wattron (window, A_DIM);
+  ui_put (window, 5, 2, hint != NULL ? hint : "", inner);
+  wattroff (window, A_DIM);
+  wrefresh (window);
+  delwin (window);
+}

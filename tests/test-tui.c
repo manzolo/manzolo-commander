@@ -1,0 +1,358 @@
+/* test-tui.c - the terminal program without a terminal: the list of a panel,
+ * the text cut to the cells of a screen, the file read to be looked at. */
+#include "pane.h"
+#include "text.h"
+#include "viewer.h"
+
+#include <glib/gstdio.h>
+#include <string.h>
+
+static gchar *
+make_tree (void)
+{
+  gchar *dir = g_dir_make_tmp ("mc-tui-XXXXXX", NULL);
+  static const gchar *const files[] = {
+    "beta.txt", "Alpha.txt", "gamma.pdf", ".hidden", "delta.PDF", NULL
+  };
+  guint  i;
+
+  for (i = 0; files[i] != NULL; i++)
+    {
+      gchar *path = g_build_filename (dir, files[i], NULL);
+      gchar *text = g_strnfill (10 * (i + 1), 'x');
+
+      g_assert_true (g_file_set_contents (path, text, -1, NULL));
+      g_free (text);
+      g_free (path);
+    }
+  {
+    gchar *sub = g_build_filename (dir, "zeta-folder", NULL);
+
+    g_assert_cmpint (g_mkdir (sub, 0700), ==, 0);
+    g_free (sub);
+  }
+  return dir;
+}
+
+static void
+remove_tree (const gchar *dir)
+{
+  GDir        *open = g_dir_open (dir, 0, NULL);
+  const gchar *name;
+
+  while (open != NULL && (name = g_dir_read_name (open)) != NULL)
+    {
+      gchar *path = g_build_filename (dir, name, NULL);
+
+      if (g_file_test (path, G_FILE_TEST_IS_DIR) &&
+          !g_file_test (path, G_FILE_TEST_IS_SYMLINK))
+        remove_tree (path);
+      else
+        g_unlink (path);
+      g_free (path);
+    }
+  if (open != NULL)
+    g_dir_close (open);
+  g_rmdir (dir);
+}
+
+static gchar *
+names_of (const TuiPane *pane)
+{
+  GString *names = g_string_new (NULL);
+  gint     row;
+
+  for (row = 0; row < tui_pane_count (pane); row++)
+    {
+      const McEntry *entry = tui_pane_entry (pane, row);
+
+      g_string_append_printf (names, "%s%s%s", row > 0 ? " " : "",
+                              tui_pane_is_marked (pane, row) ? "*" : "",
+                              entry != NULL ? entry->name : "..");
+    }
+  return g_string_free (names, FALSE);
+}
+
+#define assert_names(pane, expected)            \
+  G_STMT_START {                                \
+    gchar *got_ = names_of (pane);              \
+    g_assert_cmpstr (got_, ==, expected);       \
+    g_free (got_);                              \
+  } G_STMT_END
+
+static void
+test_pane_list (void)
+{
+  gchar   *dir = make_tree ();
+  gchar   *uri = g_filename_to_uri (dir, NULL, NULL);
+  TuiPane *pane = tui_pane_new ();
+  GError  *error = NULL;
+
+  g_assert_true (tui_pane_load (pane, uri, NULL, &error));
+  g_assert_no_error (error);
+  /* Folders first, names whatever the case, the hidden one left out. */
+  assert_names (pane, ".. zeta-folder Alpha.txt beta.txt delta.PDF gamma.pdf");
+  g_assert_cmpint (pane->cursor, ==, 0);
+  g_assert_null (tui_pane_current (pane));
+
+  tui_pane_set_hidden (pane, TRUE);
+  assert_names (pane,
+                ".. zeta-folder .hidden Alpha.txt beta.txt delta.PDF gamma.pdf");
+
+  /* By size, the biggest first: delta.PDF has 50 bytes, .hidden 40. */
+  tui_pane_set_sort (pane, MC_SORT_SIZE, TRUE);
+  assert_names (pane,
+                ".. zeta-folder delta.PDF .hidden gamma.pdf Alpha.txt beta.txt");
+  tui_pane_set_sort (pane, MC_SORT_EXT, FALSE);
+  assert_names (pane,
+                ".. zeta-folder .hidden delta.PDF gamma.pdf Alpha.txt beta.txt");
+
+  /* The cursor stays on its file when the order changes. */
+  g_assert_true (tui_pane_move_to_name (pane, "gamma.pdf"));
+  tui_pane_set_sort (pane, MC_SORT_NAME, FALSE);
+  g_assert_cmpstr (tui_pane_current (pane)->name, ==, "gamma.pdf");
+
+  /* A folder that is not there: an error, and the panel as it was. */
+  g_assert_false (tui_pane_load (pane, "file:///no/such/folder", NULL, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  g_assert_cmpstr (pane->uri, ==, uri);
+  g_assert_cmpstr (tui_pane_current (pane)->name, ==, "gamma.pdf");
+
+  tui_pane_free (pane);
+  remove_tree (dir);
+  g_free (uri);
+  g_free (dir);
+}
+
+static void
+test_pane_marks (void)
+{
+  gchar     *dir = make_tree ();
+  gchar     *uri = g_filename_to_uri (dir, NULL, NULL);
+  TuiPane   *pane = tui_pane_new ();
+  GPtrArray *targets;
+
+  g_assert_true (tui_pane_load (pane, uri, NULL, NULL));
+
+  /* Nothing marked, the cursor on "..": nothing to work on. */
+  targets = tui_pane_targets (pane);
+  g_assert_cmpuint (targets->len, ==, 0);
+  g_ptr_array_unref (targets);
+  /* ".." is never marked. */
+  tui_pane_toggle_mark (pane, 0);
+  g_assert_cmpuint (tui_pane_marked_count (pane), ==, 0);
+
+  /* Nothing marked: the one under the cursor. */
+  g_assert_true (tui_pane_move_to_name (pane, "beta.txt"));
+  targets = tui_pane_targets (pane);
+  g_assert_cmpuint (targets->len, ==, 1);
+  g_assert_cmpstr (((McEntry *) targets->pdata[0])->name, ==, "beta.txt");
+  g_ptr_array_unref (targets);
+
+  /* "*.pdf" takes both, whatever the case. */
+  g_assert_cmpuint (tui_pane_mark_matching (pane, "*.pdf", TRUE), ==, 2);
+  assert_names (pane, ".. zeta-folder Alpha.txt beta.txt *delta.PDF *gamma.pdf");
+  g_assert_cmpuint (tui_pane_marked_size (pane), ==, 50 + 30);
+  /* Marked: those, not the one under the cursor. */
+  targets = tui_pane_targets (pane);
+  g_assert_cmpuint (targets->len, ==, 2);
+  g_assert_cmpstr (((McEntry *) targets->pdata[0])->name, ==, "delta.PDF");
+  g_ptr_array_unref (targets);
+
+  tui_pane_invert_marks (pane);
+  assert_names (pane, ".. *zeta-folder *Alpha.txt *beta.txt delta.PDF gamma.pdf");
+  g_assert_cmpuint (tui_pane_mark_matching (pane, "alpha", FALSE), ==, 1);
+  g_assert_cmpuint (tui_pane_marked_count (pane), ==, 2);
+
+  /* A marked file that goes away loses its mark; the cursor stays on its
+   * file, or where it was when that one is gone. */
+  {
+    gchar *gone = g_build_filename (dir, "beta.txt", NULL);
+
+    g_assert_cmpint (g_unlink (gone), ==, 0);
+    g_free (gone);
+  }
+  g_assert_cmpint (pane->cursor, ==, 3);
+  tui_pane_reload (pane);
+  assert_names (pane, ".. *zeta-folder Alpha.txt delta.PDF gamma.pdf");
+  g_assert_cmpint (pane->cursor, ==, 3);
+
+  /* Hidden again: what is not seen is not marked. */
+  tui_pane_set_hidden (pane, TRUE);
+  g_assert_cmpuint (tui_pane_mark_matching (pane, ".hidden", TRUE), ==, 1);
+  tui_pane_set_hidden (pane, FALSE);
+  g_assert_cmpuint (tui_pane_marked_count (pane), ==, 1);
+
+  tui_pane_free (pane);
+  remove_tree (dir);
+  g_free (uri);
+  g_free (dir);
+}
+
+static void
+test_pane_move (void)
+{
+  gchar   *dir = make_tree ();
+  gchar   *uri = g_filename_to_uri (dir, NULL, NULL);
+  gchar   *sub = g_build_filename (dir, "zeta-folder", NULL);
+  gchar   *sub_uri = g_filename_to_uri (sub, NULL, NULL);
+  TuiPane *pane = tui_pane_new ();
+
+  g_assert_true (tui_pane_load (pane, sub_uri, NULL, NULL));
+  assert_names (pane, "..");
+  /* Up: the cursor on the folder just left. */
+  g_assert_true (tui_pane_go_up (pane, NULL));
+  g_assert_cmpstr (tui_pane_current (pane)->name, ==, "zeta-folder");
+
+  /* The cursor never leaves the list. */
+  tui_pane_move_to (pane, -5);
+  g_assert_cmpint (pane->cursor, ==, 0);
+  tui_pane_move_to (pane, 99);
+  g_assert_cmpint (pane->cursor, ==, 5);
+  /* Three rows on the screen: the last three. */
+  tui_pane_scroll (pane, 3);
+  g_assert_cmpint (pane->top, ==, 3);
+  tui_pane_move_to (pane, 1);
+  tui_pane_scroll (pane, 3);
+  g_assert_cmpint (pane->top, ==, 1);
+  /* A taller screen: no empty rows left below while some are above. */
+  tui_pane_scroll (pane, 20);
+  g_assert_cmpint (pane->top, ==, 0);
+
+  /* Typing a name: what begins with it first, then what holds it. */
+  g_assert_cmpint (tui_pane_find (pane, "g", 0), ==, 5);
+  g_assert_cmpint (tui_pane_find (pane, "ALP", 0), ==, 2);
+  g_assert_cmpint (tui_pane_find (pane, "pdf", 0), ==, 4);
+  g_assert_cmpint (tui_pane_find (pane, "pdf", 5), ==, 5);
+  g_assert_cmpint (tui_pane_find (pane, "nothing", 0), ==, -1);
+
+  /* The folder shown is deleted: the one above takes its place. */
+  g_assert_true (tui_pane_load (pane, sub_uri, NULL, NULL));
+  g_assert_cmpint (g_rmdir (sub), ==, 0);
+  tui_pane_reload (pane);
+  g_assert_cmpstr (pane->uri, ==, uri);
+
+  tui_pane_free (pane);
+  remove_tree (dir);
+  g_free (sub_uri);
+  g_free (sub);
+  g_free (uri);
+  g_free (dir);
+}
+
+#define assert_text(call, expected)             \
+  G_STMT_START {                                \
+    gchar *got_ = call;                         \
+    g_assert_cmpstr (got_, ==, expected);       \
+    g_free (got_);                              \
+  } G_STMT_END
+
+static void
+test_text (void)
+{
+  gchar **lines;
+
+  g_assert_cmpint (tui_width ("abc"), ==, 3);
+  g_assert_cmpint (tui_width ("città"), ==, 5);
+  g_assert_cmpint (tui_width ("日本"), ==, 4);
+  /* An accent laid over the letter before takes no cell. */
+  g_assert_cmpint (tui_width ("e\xcc\x81"), ==, 1);
+
+  assert_text (tui_fit ("abc", 5), "abc  ");
+  assert_text (tui_fit ("abcdef", 4), "abc…");
+  assert_text (tui_fit ("abcd", 4), "abcd");
+  /* A wide letter that does not fit is left out whole. */
+  assert_text (tui_fit ("日本語", 4), "日… ");
+  assert_text (tui_fit ("a\tb", 3), "a?b");
+  assert_text (tui_fit ("abc", 0), "");
+  assert_text (tui_fit_end ("/home/user/docs", 8), "…er/docs");
+  assert_text (tui_fit_end ("/tmp", 6), "/tmp  ");
+  assert_text (tui_fit_right ("12", 5), "   12");
+  assert_text (tui_slice ("0123456789", 3, 4), "3456");
+  assert_text (tui_slice ("0123", 2, 10), "23");
+  assert_text (tui_slice ("0123", 9, 10), "");
+
+  assert_text (tui_format_size (0), "0 B");
+  assert_text (tui_format_size (999), "999 B");
+  assert_text (tui_format_size (1000), "1.0 kB");
+  assert_text (tui_format_size (1500000), "1.5 MB");
+  assert_text (tui_format_size (999999), "1.0 MB");
+  assert_text (tui_format_date (0), "");
+
+  lines = tui_wrap ("one two three\nfour", 7);
+  g_assert_cmpuint (g_strv_length (lines), ==, 3);
+  g_assert_cmpstr (lines[0], ==, "one two");
+  g_assert_cmpstr (lines[1], ==, "three");
+  g_assert_cmpstr (lines[2], ==, "four");
+  g_strfreev (lines);
+  lines = tui_wrap ("abcdefghij", 4);
+  g_assert_cmpuint (g_strv_length (lines), ==, 3);
+  g_assert_cmpstr (lines[0], ==, "abcd");
+  g_assert_cmpstr (lines[2], ==, "ij");
+  g_strfreev (lines);
+}
+
+static TuiDocument *
+document_of (const gchar *bytes, gssize length)
+{
+  if (length < 0)
+    length = (gssize) strlen (bytes);
+  return tui_document_new (g_memdup2 (bytes, (gsize) MAX (length, 1)),
+                           (gsize) length, FALSE);
+}
+
+static void
+test_document (void)
+{
+  TuiDocument *document = document_of ("one\r\ntwo\tx\n\nlast", -1);
+  gchar       *row;
+
+  g_assert_false (document->binary);
+  g_assert_cmpuint (document->lines->len, ==, 4);
+  g_assert_cmpstr (document->lines->pdata[0], ==, "one");
+  g_assert_cmpstr (document->lines->pdata[1], ==, "two     x");
+  g_assert_cmpstr (document->lines->pdata[2], ==, "");
+  g_assert_cmpstr (document->lines->pdata[3], ==, "last");
+  g_assert_cmpint (tui_document_find (document, "LAST", 0), ==, 3);
+  g_assert_cmpint (tui_document_find (document, "o", 1), ==, 1);
+  g_assert_cmpint (tui_document_find (document, "nothing", 0), ==, -1);
+  tui_document_free (document);
+
+  /* A line end at the very end adds no empty line; an empty file has one. */
+  document = document_of ("a\n", -1);
+  g_assert_cmpuint (document->lines->len, ==, 1);
+  tui_document_free (document);
+  document = document_of ("", 0);
+  g_assert_false (document->binary);
+  g_assert_cmpuint (document->lines->len, ==, 1);
+  tui_document_free (document);
+
+  /* Latin-9, as old files are: read, not refused. */
+  document = document_of ("citt\xe0 \xa4", -1);
+  g_assert_false (document->binary);
+  g_assert_cmpstr (document->lines->pdata[0], ==, "città €");
+  tui_document_free (document);
+
+  /* Bytes that are no text: shown as bytes. */
+  document = document_of ("AB\0\x01zz", 6);
+  g_assert_true (document->binary);
+  row = tui_document_hex_row (document, 0);
+  g_assert_cmpstr (row, ==,
+      "00000000  41 42 00 01 7a 7a                                 |AB..zz|");
+  g_free (row);
+  tui_document_free (document);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  mc_vfs_init ();
+  g_test_add_func ("/tui/pane/list", test_pane_list);
+  g_test_add_func ("/tui/pane/marks", test_pane_marks);
+  g_test_add_func ("/tui/pane/move", test_pane_move);
+  g_test_add_func ("/tui/text", test_text);
+  g_test_add_func ("/tui/document", test_document);
+  return g_test_run ();
+}

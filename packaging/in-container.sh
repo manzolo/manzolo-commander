@@ -9,7 +9,8 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev \
-  libpoppler-glib-dev libarchive-dev libgstreamer1.0-dev dpkg-dev git >/dev/null
+  libpoppler-glib-dev libarchive-dev libgstreamer1.0-dev dpkg-dev git \
+  libncurses-dev tmux >/dev/null
 
 # A copy to work on: the source is mounted read-only.
 mkdir /work
@@ -37,6 +38,7 @@ mkdir -p /tmp/shlibs/debian
 printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$name" "$name" \
   > /tmp/shlibs/debian/control
 depends=$(cd /tmp/shlibs && dpkg-shlibdeps -O "$pkg/usr/bin/$name" \
+  "$pkg/usr/bin/mcommander" \
   $(find "$pkg/usr/lib" -name '*.so') |
   sed -n 's/^shlibs:Depends=//p')
 [ -n "$depends" ] || { echo "no dependencies found" >&2; exit 1; }
@@ -63,6 +65,7 @@ Description: light two-panel file manager, extensible with plugins
  locations and archives through GVfs, icons for every kind of file, a bar
  of bookmarks, a preview pane (images, text, the first page of PDFs) and
  Compress, for a zip, 7z or tar of the selection, with a password too. Plugins add kinds of location, menu entries and previewers.
+ With it comes "mcommander", the same two panels in a terminal.
 CONTROL
 
 deb=/out/${name}_${version}_${arch}.deb

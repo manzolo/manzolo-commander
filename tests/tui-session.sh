@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# tui-session.sh - mcommander driven in a terminal nobody sees (tmux): keys
+# go in, and what is on the screen and on the disk is looked at.
+#
+#   tests/tui-session.sh build/mcommander
+#
+# Skipped (77) without tmux.
+set -u
+
+program=$(realpath "$1")
+command -v tmux > /dev/null || { echo "no tmux: skipped"; exit 77; }
+
+work=$(mktemp -d)
+socket="mc-tui-$$"
+failures=0
+t() { tmux -L "$socket" -f /dev/null "$@"; }
+cleanup() { t kill-server 2> /dev/null; rm -rf "$work"; }
+trap cleanup EXIT
+
+mkdir -p "$work/home" "$work/config" "$work/data" "$work/left/dir1" "$work/right"
+printf 'alpha\n' > "$work/left/alpha.txt"
+printf 'beta\n' > "$work/left/beta.txt"
+printf 'gamma, the first line\nsecond line\n' > "$work/left/gamma.pdf"
+printf 'inside\n' > "$work/left/dir1/inside.txt"
+# An "editor" that leaves its mark and goes away.
+printf '#!/bin/sh\necho edited >> "$1"\n' > "$work/editor"
+printf '#!/bin/sh\npwd > "%s/shell-was-here"\n' "$work" > "$work/shell"
+chmod +x "$work/editor" "$work/shell"
+chmod 644 "$work"/left/*.* "$work/left/dir1/inside.txt"
+
+start() {   # start [language]
+    rm -f "$work/config/manzolo-commander/tui.ini"
+    if [ -n "${1:-}" ]; then
+        mkdir -p "$work/config/manzolo-commander"
+        printf '[view]\nlanguage=%s\n' "$1" > "$work/config/manzolo-commander/tui.ini"
+    fi
+    t new-session -d -x 100 -y 30 \
+        "env HOME='$work/home' XDG_CONFIG_HOME='$work/config' XDG_DATA_HOME='$work/data' \
+             LANG=C.UTF-8 LC_ALL=C.UTF-8 SHELL='$work/shell' EDITOR='$work/editor' VISUAL= DISPLAY= WAYLAND_DISPLAY= \
+             '$program' '$work/left' '$work/right'"
+    t set-option -g escape-time 0 > /dev/null 2>&1
+    wait_screen "1"
+}
+key() { for k in "$@"; do t send-keys "$k"; sleep 0.25; done; }
+type_text() { t send-keys -l "$1"; sleep 0.25; }
+screen() { t capture-pane -p 2> /dev/null; }
+# Waits up to 5 seconds for the text to be on the screen.
+wait_screen() {
+    for _ in $(seq 50); do
+        screen | grep -qF -- "$1" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+on_screen() { wait_screen "$1" || { fail "not on the screen: $1"; screen | sed 's/^/    | /'; }; }
+not_on_screen() { sleep 0.3; if screen | grep -qF -- "$1"; then fail "on the screen, and should not be: $1"; fi; }
+is_file() { [ -e "$1" ] || fail "missing: ${1#"$work"/}"; }
+no_file() { [ ! -e "$1" ] || fail "still there: ${1#"$work"/}"; }
+same() { cmp -s "$1" "$2" || fail "differ: ${1#"$work"/} ${2#"$work"/}"; }
+
+start
+on_screen "alpha.txt"
+on_screen "dir1/"
+on_screen "10Quit"
+# The check itself: what is not there must not be found.
+if wait_screen "no-such-text-anywhere" 2> /dev/null; then fail "the check finds what is not there"; fi
+
+echo "- typing a name finds it, F5 copies it"
+type_text "ga"
+on_screen "Name: ga"
+on_screen "rw-r--r--  gamma.pdf"
+key Escape
+key F5
+on_screen "Copy “gamma.pdf” to:"
+key Enter
+wait_screen "Copied: 1"
+is_file "$work/right/gamma.pdf"
+same "$work/left/gamma.pdf" "$work/right/gamma.pdf"
+
+echo "- a file that is already there: Skip leaves it, Overwrite replaces it"
+printf 'other\n' > "$work/right/gamma.pdf"
+key F5; on_screen "to:"; key Enter
+on_screen "1 item is already in the destination"
+key Enter
+on_screen "already there"
+[ "$(cat "$work/right/gamma.pdf")" = other ] || fail "Skip replaced the file"
+key F5; on_screen "to:"; key Enter
+on_screen "1 item is already in the destination"
+key Right Enter
+wait_screen "Copied: 1"
+same "$work/left/gamma.pdf" "$work/right/gamma.pdf"
+
+echo "- + marks by name, F6 moves what is marked"
+type_text "+"
+on_screen "Names ("
+type_text "*.txt"
+key Enter
+on_screen "2 marked, 11 B"
+key F6
+on_screen "Move 2 items to:"
+key Enter
+wait_screen "Moved: 2"
+is_file "$work/right/alpha.txt"; is_file "$work/right/beta.txt"
+no_file "$work/left/alpha.txt"; no_file "$work/left/beta.txt"
+
+echo "- copy under another name, typed"
+key End          # gamma.pdf, the last
+key F5; on_screen "to:"
+type_text "$work/right/copy of gamma.pdf"
+key Enter
+wait_screen "Copied: 1"
+same "$work/left/gamma.pdf" "$work/right/copy of gamma.pdf"
+key F5; on_screen "to:"
+type_text "$work/no/such/place/"
+key Enter
+on_screen "The destination is not an existing folder"
+key Enter
+
+echo "- F7 makes a folder, F2 renames"
+key F7
+on_screen "Name of the new folder:"
+type_text "new folder"
+key Enter
+on_screen "new folder/"
+[ -d "$work/left/new folder" ] || fail "the folder was not made"
+key F2
+on_screen "New name:"
+type_text "renamed"
+key Enter
+on_screen "renamed/"
+[ -d "$work/left/renamed" ] || fail "the folder was not renamed"
+no_file "$work/left/new folder"
+
+echo "- F8 moves to the wastebasket, Ctrl+Z puts back"
+key Home Down    # dir1, the first after ".."
+on_screen "  dir1"
+key F8
+on_screen "Move the folder “dir1” and everything in it to the wastebasket?"
+key Enter
+on_screen "In the wastebasket: 1"
+no_file "$work/left/dir1"
+is_file "$work/data/Trash/files/dir1/inside.txt"
+key C-z
+on_screen "Put back from the wastebasket: 1"
+is_file "$work/left/dir1/inside.txt"
+no_file "$work/data/Trash/files/dir1"
+
+echo "- Esc on the question deletes nothing; Shift+F8 is for good and Enter is on Cancel"
+key F8; on_screen "to the wastebasket?"; key Escape
+is_file "$work/left/dir1/inside.txt"
+key F9
+on_screen "Delete for Good"
+type_text "D"     # the next that begins with D
+key Enter
+on_screen "Delete the folder “dir1” and everything in it for good?"
+key Enter
+is_file "$work/left/dir1/inside.txt"
+key F9; on_screen "Commands"; type_text "D"; key Enter
+on_screen "for good?"
+key Left Enter
+sleep 0.5
+no_file "$work/left/dir1"
+no_file "$work/data/Trash/files/dir1"
+
+echo "- F3 shows the file, F4 gives it to the editor"
+type_text "gam"
+key Escape F3
+on_screen "gamma, the first line"
+on_screen "second line"
+key Escape
+on_screen "10Quit"
+key F4
+sleep 0.5
+[ "$(tail -n 1 "$work/left/gamma.pdf")" = edited ] || fail "the editor was not run on the file"
+on_screen "10Quit"
+
+echo "- Enter goes into a folder, Backspace comes back onto it"
+key Home Down Enter
+on_screen "left/renamed "
+key BSpace
+on_screen "  renamed"
+
+echo "- hidden files, the order, the size of a folder"
+mkdir -p "$work/left/renamed/deep"
+printf 'haystack\n' > "$work/left/renamed/deep/needle.txt"
+printf 'secret\n' > "$work/left/.secret"
+head -c 3000 /dev/zero > "$work/left/big.bin"
+key C-r
+on_screen "big.bin"
+not_on_screen ".secret"
+key M-h
+on_screen ".secret"
+key M-h
+not_on_screen ".secret"
+before() { [ "$(screen | grep -nF -- "$1" | head -n 1 | cut -d: -f1)" -lt "$(screen | grep -nF -- "$2" | head -n 1 | cut -d: -f1)" ] || fail "$1 is not before $2"; }
+before "big.bin" "gamma.pdf"
+key M-s          # by size, the biggest first
+sleep 0.3; before "big.bin" "gamma.pdf"
+key M-s          # the same again: the other way
+sleep 0.3; before "gamma.pdf" "big.bin"
+key M-n
+key Home Down C-Space
+on_screen "9 B"
+
+echo "- Ctrl+F finds by name and by what is written"
+key C-f
+on_screen "Names to look for"
+type_text "needle"; key Enter
+on_screen "Text written in the files"
+key Enter
+on_screen "Found: 1"
+on_screen "renamed/deep/needle.txt"
+key Enter
+on_screen "left/renamed/deep "
+on_screen "r--  needle.txt"
+key BSpace BSpace
+key C-f; on_screen "Names to look for"; key Enter
+on_screen "Text written"; type_text "HAYSTACK"; key Enter
+on_screen "Found: 1"
+key Escape
+key C-f; on_screen "Names to look for"; key Enter
+on_screen "Text written"; type_text "nothing-like-this"; key Enter
+on_screen "Nothing found"
+
+echo "- a new file goes to the editor; Ctrl+O gives a shell in the folder"
+key F9; on_screen "Commands"; type_text "N"; key Enter
+on_screen "Name of the new file:"
+type_text "note.txt"; key Enter
+sleep 0.5
+[ "$(cat "$work/left/note.txt" 2> /dev/null)" = edited ] || fail "the new file was not made and edited"
+on_screen "note.txt"
+key C-o
+sleep 0.7
+[ "$(cat "$work/shell-was-here" 2> /dev/null)" = "$work/left" ] || fail "the shell was not started in the folder"
+on_screen "10Quit"
+
+echo "- Ctrl+L goes where one types; a smaller terminal is drawn again"
+key C-l
+on_screen "Folder:"
+type_text "$work/left/renamed"; key Enter
+on_screen "left/renamed "
+t resize-window -x 60 -y 16
+on_screen "10Quit"
+on_screen "deep/"
+t resize-window -x 100 -y 30
+on_screen "left/renamed "
+
+echo "- F10 quits and the folders are remembered"
+key Tab F10
+for _ in $(seq 30); do t has-session 2> /dev/null || break; sleep 0.1; done
+t has-session 2> /dev/null && fail "F10 did not end the program"
+grep -q "^right=file://$work/right$" "$work/config/manzolo-commander/tui.ini" || fail "the right folder was not saved"
+grep -q "^active=1$" "$work/config/manzolo-commander/tui.ini" || fail "the panel one was in was not saved"
+
+echo "- in Italian"
+start it
+on_screen "1Aiuto"
+on_screen "10Esci"
+key Down F8
+on_screen "Spostare nel cestino la cartella “renamed”"
+key Escape F10
+
+if [ "$failures" -gt 0 ]; then echo "$failures failed"; exit 1; fi
+echo "all passed"

@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.24.0',
+  version: '0.25.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -56,52 +56,106 @@ translations = custom_target('translations',
   depend_files: files('po/po.py'),
 )
 
-# Everything but main() is a library, so that the tests can link it.
-core = static_library('commander-core',
+# What does the work and knows no window: files, copies, the wastebasket,
+# searches, settings. Built without GTK, which proves it needs none; the
+# window and the terminal program (tui/) both stand on it.
+gio = [dependency('gio-2.0', version: '>= 2.56')]
+if not on_windows
+  gio += dependency('gio-unix-2.0')
+endif
+engine = static_library('commander-engine',
   translations,
-  'src/app.c',
   'src/accents.c',
-  'src/preferences.c',
   'src/activity.c',
   'src/bookmarks.c',
   'src/checksums.c',
   'src/dirsize.c',
   'src/drives.c',
-  'src/filemanager1.c',
   'src/foldersync.c',
   'src/i18n.c',
   'src/localcopy.c',
   'src/multirename.c',
   'src/namematch.c',
   'src/operations.c',
-  'src/panel.c',
-  'src/pathbar.c',
   'src/pathhints.c',
-  'src/permissions.c',
-  'src/plugin.c',
-  'src/preview.c',
-  'src/properties.c',
   'src/remote.c',
-  'src/renamedialog.c',
   'src/search.c',
-  'src/searchdialog.c',
   'src/settings.c',
-  'src/sheet.c',
-  'src/syncdialog.c',
   'src/terminal.c',
   'src/untrash.c',
   'src/vfs.c',
   'src/vfs-gio.c',
-  'src/window.c',
   (on_windows ? ['src/winshell.c'] : []),
   include_directories: [public_inc, include_directories('src')],
+  c_args: '-DMC_NO_GTK',
+  dependencies: gio + [gmodule] + shell_libs,
+)
+engine_dep = declare_dependency(
+  link_with: engine,
+  include_directories: [public_inc, include_directories('src')],
+  dependencies: gio + [gmodule] + shell_libs,
+)
+
+# Everything else but main() is a library too, so that the tests can link it.
+core = static_library('commander-core',
+  'src/app.c',
+  'src/preferences.c',
+  'src/filemanager1.c',
+  'src/panel.c',
+  'src/pathbar.c',
+  'src/permissions.c',
+  'src/plugin.c',
+  'src/preview.c',
+  'src/properties.c',
+  'src/renamedialog.c',
+  'src/searchdialog.c',
+  'src/sheet.c',
+  'src/syncdialog.c',
+  'src/window.c',
+  include_directories: [public_inc, include_directories('src')],
+  link_with: engine,
   dependencies: [gtk, gmodule] + shell_libs,
 )
 core_dep = declare_dependency(
-  link_with: core,
+  link_with: [core, engine],
   include_directories: [public_inc, include_directories('src')],
   dependencies: [gtk, gmodule] + shell_libs,
 )
+
+# The same in a terminal: "mcommander", where there is ncurses. What the
+# tests drive without a terminal is a library of its own.
+ncurses = dependency('ncursesw', required: false)
+if ncurses.found() and not on_windows
+  tui_core = static_library('commander-tui',
+    'tui/pane.c', 'tui/text.c', 'tui/viewer.c', 'tui/ui.c',
+    c_args: '-DMC_NO_GTK',
+    dependencies: [engine_dep, ncurses],
+  )
+  tui_dep = declare_dependency(
+    link_with: tui_core,
+    include_directories: include_directories('tui'),
+    dependencies: [engine_dep, ncurses],
+  )
+  mcommander = executable('mcommander', 'tui/main.c',
+    c_args: '-DMC_NO_GTK',
+    dependencies: tui_dep,
+    install: true,
+  )
+  test('tui',
+    executable('test-tui', 'tests/test-tui.c',
+      c_args: '-DMC_NO_GTK',
+      dependencies: tui_dep,
+    ),
+    suite: 'core',
+  )
+  # The program itself, in a terminal that nobody sees (tmux): skipped
+  # where there is none.
+  test('tui-session', find_program('tests' / 'tui-session.sh'),
+    args: [mcommander],
+    timeout: 120,
+    suite: 'core',
+  )
+endif
 
 # On Windows: the icon inside the .exe, and no console window behind it.
 commander_sources = ['src/main.c']
