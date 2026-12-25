@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.25.0',
+  version: '0.26.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -136,9 +136,44 @@ if ncurses.found() and not on_windows
     include_directories: include_directories('tui'),
     dependencies: [engine_dep, ncurses],
   )
-  mcommander = executable('mcommander', 'tui/main.c',
-    c_args: '-DMC_NO_GTK',
-    dependencies: tui_dep,
+  # Archives as folders and the files of a server over SSH: the providers
+  # of the plugins, without their windows, built in where their libraries
+  # are there.
+  tui_args = ['-DMC_NO_GTK']
+  tui_more = []
+  tui_libarchive = dependency('libarchive', required: false)
+  if tui_libarchive.found()
+    tui_args += '-DTUI_ARCHIVES'
+    tui_more += declare_dependency(
+      link_with: static_library('tui-archives',
+        'plugins/archives/archives.c', 'plugins/archives/archive-store.c',
+        'plugins/archives/archive-extract.c', 'plugins/seven-zip.c',
+        c_args: ['-DMC_NO_GTK', '-DMC_ARCHIVES_VFS_ONLY'],
+        include_directories: public_inc,
+        dependencies: gio + [tui_libarchive],
+      ),
+      dependencies: tui_libarchive,
+    )
+  endif
+  tui_libssh2 = dependency('libssh2', version: '>= 1.11', required: false)
+  if tui_libssh2.found()
+    tui_args += '-DTUI_SSH'
+    tui_more += declare_dependency(
+      link_with: static_library('tui-ssh',
+        'plugins/sftp/sftp-core.c', 'plugins/sftp/known-hosts.c',
+        'plugins/ssh-places/ssh-places-core.c',
+        c_args: '-DMC_NO_GTK',
+        include_directories: public_inc,
+        dependencies: gio + [tui_libssh2],
+      ),
+      dependencies: tui_libssh2,
+    )
+  endif
+  mcommander = executable('mcommander', 'tui/main.c', 'tui/places.c',
+    'plugins/plugin-i18n.c',
+    c_args: tui_args,
+    include_directories: include_directories('plugins'),
+    dependencies: [tui_dep] + tui_more,
     install: true,
   )
   test('tui',

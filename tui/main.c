@@ -3,6 +3,7 @@
  * window (src/): this only draws and asks. */
 #include "ui.h"
 #include "pane.h"
+#include "places.h"
 #include "text.h"
 #include "viewer.h"
 
@@ -119,8 +120,25 @@ go_to (App *app, TuiPane *pane, const gchar *uri, const gchar *on)
 {
   GError *error = NULL;
 
+  /* A server to connect to first; an archive that asks for its password
+   * when it is read. */
+  if (!tui_places_prepare (uri))
+    return FALSE;
   if (tui_pane_load (pane, uri, on, &error))
     return TRUE;
+  if (tui_places_unlock (uri))
+    {
+      g_clear_error (&error);
+      if (tui_pane_load (pane, uri, on, &error))
+        return TRUE;
+    }
+  else if (mc_vfs_get_lock (uri) != NULL &&
+           mc_vfs_get_lock (uri)->state (uri) != MC_LOCK_NONE)
+    {
+      /* The person gave up at the password: nothing more to tell. */
+      g_clear_error (&error);
+      return FALSE;
+    }
   tell_error (_("Cannot open the folder"), error);
   return FALSE;
 }
@@ -1656,6 +1674,45 @@ same_folder (App *app)
     go_to (app, there (app), here (app)->uri, NULL);
 }
 
+/* A server left: the panels that showed it go home. */
+static void
+leave_server (App *app, const gchar *uri)
+{
+  gchar *server = g_strndup (uri, 7 + strcspn (uri + 7, "/"));
+  gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+  gint   i;
+
+  for (i = 0; i < 2; i++)
+    if (app->pane[i]->uri != NULL &&
+        g_str_has_prefix (app->pane[i]->uri, server))
+      tui_pane_load (app->pane[i], home, NULL, NULL);
+  say (app, FALSE, _("Disconnected from %s"), server + 7);
+  g_free (home);
+  g_free (server);
+}
+
+static void
+servers (App *app)
+{
+  gchar   *current = g_strdup (here (app)->uri);
+  gboolean left = FALSE;
+  gchar   *uri;
+
+  if (!tui_places_has_ssh ())
+    {
+      say (app, FALSE, "%s", _("This mcommander was built without SSH"));
+      g_free (current);
+      return;
+    }
+  uri = tui_places_servers (current, &left);
+  if (left)
+    leave_server (app, current);
+  else if (uri != NULL)
+    go_to (app, here (app), uri, NULL);
+  g_free (uri);
+  g_free (current);
+}
+
 static void
 go_home (App *app)
 {
@@ -1682,7 +1739,7 @@ typedef enum {
   CMD_MENU, CMD_QUIT, CMD_MARK, CMD_UNMARK, CMD_INVERT, CMD_FIND, CMD_SIZES,
   CMD_GO_TO, CMD_PLACES, CMD_HOME, CMD_REFRESH, CMD_HIDDEN, CMD_SORT_NAME,
   CMD_SORT_EXT, CMD_SORT_SIZE, CMD_SORT_DATE, CMD_SWAP, CMD_SAME, CMD_SHELL,
-  CMD_LANGUAGE
+  CMD_SERVERS, CMD_LANGUAGE
 } Command;
 
 static const struct {
@@ -1707,6 +1764,7 @@ static const struct {
   { CMD_SIZES, N_("Folder Size"), "Ctrl+Space" },
   { CMD_GO_TO, N_("Go to Folder…"), "Ctrl+L" },
   { CMD_PLACES, N_("Bookmarks and disks…"), "Ctrl+D" },
+  { CMD_SERVERS, N_("Servers (SSH)…"), "Ctrl+S" },
   { CMD_HOME, N_("Home folder"), "~" },
   { CMD_REFRESH, N_("Refresh"), "Ctrl+R" },
   { CMD_HIDDEN, N_("Hidden files: show or not"), "Alt+H" },
@@ -1791,6 +1849,7 @@ run (App *app, Command command)
     case CMD_SWAP:            swap_panes (app); break;
     case CMD_SAME:            same_folder (app); break;
     case CMD_SHELL:           open_shell (app); break;
+    case CMD_SERVERS:         servers (app); break;
     case CMD_LANGUAGE:        switch_language (app); break;
     case CMD_NONE:            break;
     }
@@ -2014,6 +2073,7 @@ on_key (App *app, const UiKey *key)
     case 15:            run (app, CMD_SHELL); break;        /* Ctrl+O */
     case 17:            run (app, CMD_QUIT); break;         /* Ctrl+Q */
     case 18:            run (app, CMD_REFRESH); break;      /* Ctrl+R */
+    case 19:            run (app, CMD_SERVERS); break;      /* Ctrl+S */
     case 21:            run (app, CMD_SWAP); break;         /* Ctrl+U */
     case 26:            run (app, CMD_UNDO); break;         /* Ctrl+Z */
     default:            break;
@@ -2032,7 +2092,19 @@ main (int argc, char **argv)
   for (i = 1; i < argc; i++)
     if (strcmp (argv[i], "--version") == 0)
       {
-        printf ("mcommander %s\n", APP_VERSION);
+        /* The tests read here what this one was built with. */
+        printf ("mcommander %s%s%s\n", APP_VERSION,
+#ifdef TUI_ARCHIVES
+                " archives",
+#else
+                "",
+#endif
+#ifdef TUI_SSH
+                " ssh"
+#else
+                ""
+#endif
+                );
         return 0;
       }
     else if (strcmp (argv[i], "--help") == 0 || strcmp (argv[i], "-h") == 0)
@@ -2055,6 +2127,7 @@ main (int argc, char **argv)
     }
 
   mc_vfs_init ();
+  tui_places_register ();
   app.pane[0] = tui_pane_new ();
   app.pane[1] = tui_pane_new ();
   app.sizes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
@@ -2085,6 +2158,8 @@ main (int argc, char **argv)
     }
   ui_done ();
   save_state (&app);
+  tui_places_leave (app.pane[0]->uri);
+  tui_places_leave (app.pane[1]->uri);
 
   g_queue_clear_full (&app.undos, undo_free);
   g_hash_table_unref (app.sizes);

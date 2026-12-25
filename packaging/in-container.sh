@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev \
-  libpoppler-glib-dev libarchive-dev libgstreamer1.0-dev dpkg-dev git \
+  libpoppler-glib-dev libarchive-dev libssh2-1-dev libgstreamer1.0-dev dpkg-dev git \
   libncurses-dev tmux >/dev/null
 
 # A copy to work on: the source is mounted read-only.

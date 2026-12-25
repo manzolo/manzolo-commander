@@ -289,8 +289,9 @@ ui_message (const gchar *title, const gchar *text)
   ui_choice (title, text, NULL, ok, 0);
 }
 
-gchar *
-ui_input (const gchar *title, const gchar *label, const gchar *initial)
+static gchar *
+input (const gchar *title, const gchar *label, const gchar *initial,
+       gboolean secret)
 {
   GArray  *letters = g_array_new (FALSE, FALSE, sizeof (gunichar));
   gboolean fresh = initial != NULL && *initial != '\0';
@@ -321,7 +322,7 @@ ui_input (const gchar *title, const gchar *label, const gchar *initial)
       gint    n_lines = (gint) g_strv_length (lines);
       WINDOW *window = ui_box (title, n_lines + 5, width, &inner);
       gint    rows = getmaxy (window), y = 1, i, at = 0, cursor_at = 0;
-      GString *text = g_string_new (NULL);
+      GString *text = g_string_new (NULL), *dots = g_string_new (NULL);
       gchar  *shown;
       UiKey   key;
       guint   k;
@@ -336,7 +337,9 @@ ui_input (const gchar *title, const gchar *label, const gchar *initial)
           if (k == cursor)
             cursor_at = at;
           g_string_append_unichar (text, c);
-          at += g_unichar_iswide (c) ? 2 : g_unichar_iszerowidth (c) ? 0 : 1;
+          g_string_append (dots, "•");
+          at += secret ? 1
+                : g_unichar_iswide (c) ? 2 : g_unichar_iszerowidth (c) ? 0 : 1;
         }
       if (cursor == letters->len)
         cursor_at = at;
@@ -344,7 +347,7 @@ ui_input (const gchar *title, const gchar *label, const gchar *initial)
         left = cursor_at;
       if (cursor_at >= left + inner)
         left = cursor_at - inner + 1;
-      shown = tui_slice (text->str, left, inner);
+      shown = tui_slice (secret ? dots->str : text->str, left, inner);
       wattron (window, fresh ? COLOR_PAIR (UI_BAR) : A_UNDERLINE);
       ui_put (window, rows - 3, 2, shown, inner);
       wattroff (window, fresh ? COLOR_PAIR (UI_BAR) : A_UNDERLINE);
@@ -398,7 +401,10 @@ ui_input (const gchar *title, const gchar *label, const gchar *initial)
         }
       if (done && ok)
         result = g_strdup (text->str);
+      /* A password does not stay in memory that was given back. */
+      memset (text->str, 0, text->len);
       g_string_free (text, TRUE);
+      g_string_free (dots, TRUE);
       g_strfreev (lines);
       delwin (window);
       touchwin (stdscr);
@@ -407,6 +413,57 @@ ui_input (const gchar *title, const gchar *label, const gchar *initial)
   curs_set (0);
   g_array_unref (letters);
   return result;
+}
+
+gchar *
+ui_input (const gchar *title, const gchar *label, const gchar *initial)
+{
+  return input (title, label, initial, FALSE);
+}
+
+gchar *
+ui_password (const gchar *title, const gchar *label)
+{
+  return input (title, label, NULL, TRUE);
+}
+
+typedef struct {
+  UiWork        work;
+  gpointer      data;
+  GCancellable *cancellable;
+  gint          finished;
+} Waited;
+
+static gpointer
+waited_thread (gpointer user_data)
+{
+  Waited *waited = user_data;
+
+  waited->work (waited->data, waited->cancellable);
+  g_atomic_int_set (&waited->finished, 1);
+  return NULL;
+}
+
+void
+ui_wait (const gchar *title, const gchar *line, UiWork work, gpointer data)
+{
+  Waited   waited = { work, data, g_cancellable_new (), 0 };
+  GThread *thread = g_thread_new ("mc-wait", waited_thread, &waited);
+  gint     ticks = 0;
+
+  while (!g_atomic_int_get (&waited.finished))
+    {
+      UiKey key;
+
+      if (++ticks > 3)
+        ui_progress (title, line, NULL, -1, _("Esc stops"));
+      if (ui_read_key (stdscr, 100, &key) && key.code == UI_KEY_ESC)
+        g_cancellable_cancel (waited.cancellable);
+    }
+  g_thread_join (thread);
+  g_object_unref (waited.cancellable);
+  touchwin (stdscr);
+  wnoutrefresh (stdscr);
 }
 
 gint

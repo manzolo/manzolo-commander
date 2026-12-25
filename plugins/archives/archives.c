@@ -14,7 +14,9 @@
 #include "archive-extract.h"
 #include "archive-store.h"
 
+#ifndef MC_ARCHIVES_VFS_ONLY
 #include "../job-dialog.h"
+#endif
 #include "../plugin-i18n.h"
 
 #define SCHEME "mcarchive://"
@@ -967,6 +969,10 @@ unlock (const gchar *uri, const gchar *password, GCancellable *cancellable,
 
 static const McVfsLock vfs_lock = { lock_state, unlock };
 
+/* What follows asks and tells in the window: the terminal program, built
+ * with MC_ARCHIVES_VFS_ONLY, takes the locations alone. */
+#ifndef MC_ARCHIVES_VFS_ONLY
+
 /* ---- all out, and checked ------------------------------------------------------------- */
 
 static const McHostApi *host;
@@ -1257,6 +1263,8 @@ static const McAction actions[] = {
     .applies = check_applies, .activate = check_archive },
 };
 
+#endif
+
 static const McVfsBatch batch = {
   .begin = batch_begin,
   .changed = batch_changed,
@@ -1264,6 +1272,24 @@ static const McVfsBatch batch = {
   .end = batch_end,
 };
 
+#ifdef MC_ARCHIVES_VFS_ONLY
+/* For a program that has the provider built in: `register_...` are those of
+ * vfs.h, `translate` its own. */
+void
+mc_archives_register (const gchar *(*translate) (const gchar *text),
+                      void (*register_vfs) (const McVfs *vfs),
+                      void (*register_batch) (const McVfs *vfs,
+                                              const McVfsBatch *batch),
+                      void (*register_lock) (const McVfs *vfs,
+                                             const McVfsLock *lock))
+{
+  plugin_translate = translate;
+  sweep ();
+  register_vfs (&vfs);
+  register_batch (&vfs, &batch);
+  register_lock (&vfs, &vfs_lock);
+}
+#else
 MC_PLUGIN_DEFINE ("archives", N_ ("Archives as folders, to be changed too"), "1.0")
 {
   gsize i;
@@ -1278,3 +1304,4 @@ MC_PLUGIN_DEFINE ("archives", N_ ("Archives as folders, to be changed too"), "1.
     host_api->register_action (&actions[i]);
   return TRUE;
 }
+#endif

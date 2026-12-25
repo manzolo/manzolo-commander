@@ -21,7 +21,7 @@ apt-get install -y -qq --no-install-recommends /tmp/package.deb libgtk-3-bin \
 
 test -x /usr/bin/manzolo-commander
 # The one for the terminal: it starts, and says which version it is.
-mcommander --version | grep -q '^mcommander [0-9]' ||
+mcommander --version | grep -q '^mcommander [0-9.]* archives ssh' ||
   { echo "mcommander does not start" >&2; exit 1; }
 # Installed without recommends, as a minimal system is: the SVG loader
 # comes all the same, or the icons would be GTK's "missing" sign.

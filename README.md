@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.25.0: the two panels, the file operations and the plugin
+This is version 0.26.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -423,6 +423,7 @@ mcommander ~/Documents /mnt # left and right
 | Ctrl+Z | puts back what went to the wastebasket from here |
 | Ctrl+F, Ctrl+Space | find files by name and by what is written in them; the size of folders |
 | Ctrl+L, Ctrl+D, `~` | go to a folder typed, to a bookmark or a disk, home |
+| Ctrl+S | servers over SSH: those kept, a new one (`user@server:port/folder`), leave the one of the panel |
 | Alt+N, E, S, D, Alt+H | the order (again: the other way), hidden files |
 | Ctrl+U, Alt+I, Ctrl+R | swap the panels, the same folder in the other, read again |
 | Ctrl+O | a shell in the folder; `exit` comes back |
@@ -434,9 +435,18 @@ language and the colour are those chosen in the window; the bookmarks are
 the same. What it keeps for itself (the folders of the two panels, the order)
 is in `~/.config/manzolo-commander/tui.ini`.
 
-Not there yet: the plugins (archives as folders, SSH Places), which today
-bring windows of GTK with them; `sftp://` and the other network places work
-where GVfs runs. Tabs, the preview pane, renaming many files and comparing
+Two plugins of the window are built into it, the same code without the
+windows. **Archives are folders**: Enter on a zip, a tar, a 7z goes in; F5
+copies out of it and, where the kind of archive allows it, into it; one closed
+by a password asks for it. **Servers over SSH** (Ctrl+S, or `sftp://` typed
+with Ctrl+L) go through libssh2, with no GVfs and no desktop: the agent and
+the keys of `~/.ssh` first, then a password, asked for in the terminal and
+never kept; a server never seen shows its key and asks before it is trusted
+(`~/.ssh/known_hosts` is the one of `ssh`). The connections kept are those of
+SSH Places in the window. Built without libarchive or libssh2 it leaves that
+half out: `mcommander --version` says what is there.
+
+Not there: making archives (Compress), the other plugins. Tabs, the preview pane, renaming many files and comparing
 folders are of the window only.
 
 ## Download
@@ -477,7 +487,7 @@ You need a C compiler, Meson, Ninja and the GTK3 development files
 | Distribution | Packages |
 |---|---|
 | Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
-| for `mcommander` | `libncurses-dev` (Fedora `ncurses-devel`, Arch `ncurses`): without it only the window is built; `tmux` to run its test |
+| for `mcommander` | `libncurses-dev` (Fedora `ncurses-devel`, Arch `ncurses`): without it only the window is built; `libssh2-1-dev` (`libssh2-devel`, `libssh2`) for its servers over SSH; `tmux` to run its test |
 | optional | `libpoppler-glib-dev` (PDF preview), `libarchive-dev` (Compress and the archives), `libssh2-1-dev` and `openssh-server` (only to test the SFTP of Windows), `7zip` when it runs (7z with a password) |
 | Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
 | Arch | `sudo pacman -S base-devel meson gtk3` |

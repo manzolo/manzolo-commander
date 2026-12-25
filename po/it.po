@@ -2383,3 +2383,39 @@ msgstr "Testo da cercare:"
 
 msgid " “%s” is not there, from here on"
 msgstr " “%s” non c'è, da qui in poi"
+
+msgid "This mcommander was built without SSH"
+msgstr "Questo mcommander è stato costruito senza SSH"
+
+msgid "Servers (SSH)…"
+msgstr "Server (SSH)…"
+
+msgid "Without it only the names of the files can be seen: for that, leave it empty."
+msgstr "Senza si vedono solo i nomi dei file: per questo, lasciala vuota."
+
+msgid "Opening…"
+msgstr "Apertura…"
+
+msgid "Trust It"
+msgstr "Fidati"
+
+msgid "New connection…"
+msgstr "Nuova connessione…"
+
+msgid "Servers (SSH)"
+msgstr "Server (SSH)"
+
+msgid "The server, as for ssh: user@server, with :port and /folder if they are not the usual ones."
+msgstr "Il server, come per ssh: utente@server, con :porta e /cartella se non sono quelle solite."
+
+msgid "No"
+msgstr "No"
+
+msgid "Keep It"
+msgstr "Conservala"
+
+msgid "Keep this connection for next time?"
+msgstr "Conservare questa connessione per la prossima volta?"
+
+msgid "No password is kept: only the server, the user and the folder."
+msgstr "Non si conserva nessuna password: solo il server, l'utente e la cartella."

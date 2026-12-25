@@ -246,6 +246,95 @@ on_screen "deep/"
 t resize-window -x 100 -y 30
 on_screen "left/renamed "
 
+if "$program" --version | grep -q archives && command -v python3 > /dev/null; then
+    echo "- an archive is a folder: in, out, and a file put inside"
+    mkdir -p "$work/zip/inner"
+    printf 'hello from the zip\n' > "$work/zip/inner/hello.txt"
+    (cd "$work/zip" && python3 -c "import zipfile; z = zipfile.ZipFile('$work/left/pack.zip', 'w'); z.write('inner/hello.txt'); z.close()")
+    key C-l; on_screen "Folder:"; type_text "$work/left"; key Enter
+    type_text "pack"; key Escape Enter
+    on_screen "left/pack.zip/ "
+    on_screen "inner/"
+    key Down Enter
+    on_screen "hello.txt"
+    key Down F3
+    on_screen "hello from the zip"
+    key Escape
+    key F5; on_screen "to:"; key Enter
+    wait_screen "Copied: 1"
+    [ "$(cat "$work/right/hello.txt" 2> /dev/null)" = "hello from the zip" ] || fail "the file did not come out of the archive"
+    key Tab
+    type_text "alpha"; key Escape
+    key F5; on_screen "to:"; key Enter
+    wait_screen "Copied: 1"
+    python3 -c "import zipfile, sys; sys.exit(0 if 'inner/alpha.txt' in zipfile.ZipFile('$work/left/pack.zip').namelist() else 1)" || fail "the file did not go into the archive"
+    key Tab BSpace BSpace
+    on_screen "pack.zip"
+    if command -v 7z > /dev/null; then
+        echo "- an archive with a password asks for it, and refuses a wrong one"
+        printf 'kept secret\n' > "$work/zip/secret.txt"
+        (cd "$work/zip" && 7z a -tzip -pright-one "$work/left/closed.zip" secret.txt > /dev/null)
+        key C-r
+        type_text "closed"; key Escape Enter
+        on_screen "asks for a password"
+        type_text "wrong-one"; key Enter
+        on_screen "[ OK ]"
+        key Enter
+        on_screen "asks for a password"
+        type_text "right-one"; key Enter
+        on_screen "secret.txt"
+        key Down F3
+        on_screen "kept secret"
+        key Escape BSpace
+    fi
+fi
+
+if "$program" --version | grep -q ssh && [ -n "${MC_TEST_SFTP_PASSWORD_URI:-}" ]; then
+    echo "- a server over SSH: its key, a wrong password, a file put there and deleted"
+    server=${MC_TEST_SFTP_PASSWORD_URI#sftp://}; server=${server%/}
+    key C-s
+    on_screen "New connection"
+    key Enter
+    on_screen "as for ssh"
+    type_text "$server"; key Enter
+    on_screen "is a server never seen before"
+    key Enter                 # Enter is on Cancel
+    on_screen "10Quit"
+    not_on_screen "asks for a password"
+    key C-s; on_screen "New connection"; key Enter; on_screen "as for ssh"
+    type_text "$server"; key Enter
+    on_screen "is a server never seen before"
+    key Right Enter
+    on_screen "asks for a password"
+    type_text "not-this"; key Enter
+    on_screen "The password is not right"
+    type_text "$MC_TEST_SFTP_PASSWORD"; key Enter
+    on_screen "Keep this connection"
+    key Enter                 # No
+    on_screen "$server"
+    on_screen "home/"
+    key C-l; on_screen "Folder:"; type_text "sftp://$server/tmp"; key Enter
+    on_screen "$server/tmp "
+    key Tab
+    type_text "gamma.pdf"; key Escape
+    key F5; on_screen "to:"; key Enter
+    wait_screen "Copied: 1"
+    cmp -s "$work/right/gamma.pdf" /tmp/gamma.pdf || fail "the file did not reach the server"
+    key Tab
+    type_text "gamma.pdf"; key Escape
+    key F8
+    on_screen "to the wastebasket?"
+    key Enter
+    on_screen "cannot go to the wastebasket. Delete it for good?"
+    key Left Enter
+    sleep 0.7
+    [ ! -e /tmp/gamma.pdf ] || fail "the file is still on the server"
+    key C-s
+    on_screen "Disconnect from the server"
+    key End Enter
+    on_screen "Disconnected from $server"
+fi
+
 echo "- F10 quits and the folders are remembered"
 key Tab F10
 for _ in $(seq 30); do t has-session 2> /dev/null || break; sleep 0.1; done

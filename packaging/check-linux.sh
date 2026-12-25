@@ -22,7 +22,7 @@ set -eu
 sh -c "$INSTALL" >/tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log >&2; exit 1; }
 
 test -x /usr/bin/manzolo-commander
-mcommander --version | grep -q '^mcommander [0-9]' ||
+mcommander --version | grep -q '^mcommander [0-9.]* archives ssh' ||
   { echo "mcommander does not start" >&2; exit 1; }
 test -f /usr/share/applications/it.manzolo.Commander.desktop
 test -f /usr/share/icons/hicolor/scalable/apps/it.manzolo.Commander.svg

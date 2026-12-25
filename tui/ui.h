@@ -5,7 +5,7 @@
 
 #define NCURSES_WIDECHAR 1
 #include <curses.h>
-#include <glib.h>
+#include <gio/gio.h>
 
 /* The pairs of colours. */
 enum {
@@ -63,6 +63,15 @@ gint ui_choice (const gchar *title, const gchar *text, const gchar *detail,
  * be freed, or NULL for Esc. */
 gchar *ui_input (const gchar *title, const gchar *label,
                  const gchar *initial);
+
+/* The same for a password: dots, and nothing to start from. */
+gchar *ui_password (const gchar *title, const gchar *label);
+
+/* Does `work` in another thread and waits for it, saying `line` if it lasts;
+ * Esc cancels `cancellable`, which the work is to heed. */
+typedef void (*UiWork) (gpointer data, GCancellable *cancellable);
+void ui_wait (const gchar *title, const gchar *line, UiWork work,
+              gpointer data);
 
 /* A list to choose from; `keys`, if not NULL, is shown at the right of each
  * item (may hold NULLs). The item, or -1 for Esc. */

@@ -5,7 +5,7 @@ set -eu
 
 name=manzolo-commander
 dnf -q -y install gcc meson ninja-build pkgconf-pkg-config gtk3-devel \
-  poppler-glib-devel libarchive-devel gstreamer1-devel git-core rpm-build \
+  poppler-glib-devel libarchive-devel libssh2-devel gstreamer1-devel git-core rpm-build \
   ncurses-devel tmux >/dev/null
 
 # A copy to work on: the source is mounted read-only.
