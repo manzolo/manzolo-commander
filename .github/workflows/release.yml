@@ -22,17 +22,17 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container: debian:13
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
       - name: Every test, the window test too
         run: mkdir -p /out && sh packaging/ci-test.sh "$GITHUB_WORKSPACE"
       - name: The window test's pictures, when it fails
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: snapshots
           path: /out/snapshots
@@ -40,12 +40,12 @@ jobs:
   windows:
     # The same sources built on Windows (MSYS2, UCRT64): the tests that
     # need no display, then the folder that runs anywhere, zipped.
-    runs-on: windows-latest
+    runs-on: windows-2025
     defaults:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
       - uses: msys2/setup-msys2@v2
@@ -73,7 +73,7 @@ jobs:
         run: |
           version=$(sed -n "s/^  version: '\(.*\)',$/\1/p" meson.build)
           packaging/windows/bundle.sh build "$version"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*.zip
@@ -81,18 +81,18 @@ jobs:
   linux:
     # The packages of the other Linuxes, each made and tried in a clean
     # container of its own.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
         system: [fedora, arch]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
       - name: Built, installed and started
         run: packaging/check-linux.sh "$(packaging/build-linux.sh ${{ matrix.system }})"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.system }}
           path: |
@@ -102,18 +102,18 @@ jobs:
   release:
     needs: [test, windows, linux]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
       - name: The package, built in a clean Debian 13
         run: packaging/build-deb.sh
       - name: The other packages, from the jobs above
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: '{windows,fedora,arch}'
           merge-multiple: true
