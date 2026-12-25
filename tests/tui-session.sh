@@ -156,6 +156,13 @@ key Enter
 on_screen "Delete the folder “dir1” and everything in it for good?"
 key Enter
 is_file "$work/left/dir1/inside.txt"
+# Without the function keys: Esc opens the menus, the arrows go from one to
+# the next, Esc closes them.
+on_screen "Esc or F9: the menus"
+key Escape; on_screen "Put back from the wastebasket"
+key Right; on_screen "Mark by name"; not_on_screen "Put back from the wastebasket"
+key Left; on_screen "Put back from the wastebasket"
+key Escape; not_on_screen "Put back from the wastebasket"
 key F9; on_screen "Put back from the wastebasket"; type_text "D"; key Enter
 on_screen "for good?"
 key Left Enter

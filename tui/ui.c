@@ -51,8 +51,12 @@ ui_init (const gchar *accent)
       init_pair (UI_FRAME, COLORS >= 256 ? accent_colour : COLOR_CYAN, -1);
       init_pair (UI_MARK, yellow, -1);
       init_pair (UI_MARK_BAR, yellow, accent_colour);
-      init_pair (UI_LINK, COLOR_CYAN, -1);
-      init_pair (UI_EXEC, COLOR_GREEN, -1);
+      init_pair (UI_LINK, COLORS >= 256 ? 80 : COLOR_CYAN, -1);
+      init_pair (UI_EXEC, COLORS >= 256 ? 114 : COLOR_GREEN, -1);
+      init_pair (UI_DIR, COLORS >= 256 ? 111 : -1, -1);
+      init_pair (UI_FAINT, COLORS >= 256 ? 245 : -1, -1);
+      init_pair (UI_OFF_BAR, -1, COLORS >= 256 ? 237 : -1);
+      init_pair (UI_ALERT, COLORS >= 256 ? 203 : COLOR_RED, -1);
       init_pair (UI_ERROR, white, COLOR_RED);
       init_pair (UI_HEAD, COLORS >= 256 ? accent_colour : COLOR_CYAN, -1);
       init_pair (UI_RULE, COLORS >= 256 ? 240 : -1, -1);
@@ -63,6 +67,19 @@ ui_init (const gchar *accent)
              | BUTTON5_PRESSED
 #endif
              , NULL);
+}
+
+attr_t
+ui_faint (void)
+{
+  return has_colors () && COLORS >= 256 ? COLOR_PAIR (UI_FAINT) : A_DIM;
+}
+
+attr_t
+ui_off_bar (void)
+{
+  return has_colors () && COLORS >= 256 ? COLOR_PAIR (UI_OFF_BAR)
+                                        : A_UNDERLINE;
 }
 
 void
@@ -144,15 +161,15 @@ ui_frame (WINDOW *window, gint y, gint x, gint height, gint width)
 
   if (height < 2 || width < 2)
     return;
-  mvwaddstr (window, y, x, "┌");
-  mvwaddstr (window, y + height - 1, x, "└");
+  mvwaddstr (window, y, x, "╭");
+  mvwaddstr (window, y + height - 1, x, "╰");
   for (i = 1; i < width - 1; i++)
     {
       mvwaddstr (window, y, x + i, "─");
       mvwaddstr (window, y + height - 1, x + i, "─");
     }
-  mvwaddstr (window, y, x + width - 1, "┐");
-  mvwaddstr (window, y + height - 1, x + width - 1, "┘");
+  mvwaddstr (window, y, x + width - 1, "╮");
+  mvwaddstr (window, y + height - 1, x + width - 1, "╯");
   for (i = 1; i < height - 1; i++)
     {
       mvwaddstr (window, y + i, x, "│");
@@ -592,14 +609,12 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
 {
   gint end = menu_x (menus, n_menus), i;
 
-  attron (COLOR_PAIR (UI_BAR));
   ui_put (stdscr, 0, 0, "", COLS);
-  attroff (COLOR_PAIR (UI_BAR));
   for (i = 0; i < n_menus; i++)
     {
       gchar *title = g_strdup_printf (" %s ", _(menus[i].title));
-      /* The open one: as the screen is, a tab cut out of the bar. */
-      attr_t look = i == open ? A_BOLD : (COLOR_PAIR (UI_BAR) | A_BOLD);
+      /* The open one wears the colour of the cursor. */
+      attr_t look = i == open ? (COLOR_PAIR (UI_BAR) | A_BOLD) : A_NORMAL;
 
       attron (look);
       if (menu_x (menus, i) + tui_width (title) <= COLS)
@@ -607,16 +622,23 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
       attroff (look);
       g_free (title);
     }
-  if (note != NULL && *note != '\0' && COLS - end - 3 > 8)
+  /* At the right: what was just done, or how to get in here. */
+  if (COLS - end - 3 > 8)
     {
-      gint    room = COLS - end - 3;
-      gchar  *text = g_strdup_printf (" %s ", note);
-      gint    cells = MIN (tui_width (text), room);
-      attr_t  look = COLOR_PAIR (note_is_error ? UI_ERROR : UI_BAR) | A_BOLD;
+      gboolean said = note != NULL && *note != '\0';
+      gint     room = COLS - end - 3;
+      gchar   *text = g_strdup_printf (" %s ", said ? note
+                                                    : _("Esc or F9: the menus"));
+      gint     cells = MIN (tui_width (text), room);
+      attr_t   look = !said ? ui_faint ()
+                    : COLOR_PAIR (note_is_error ? UI_ALERT : UI_FRAME) | A_BOLD;
 
-      attron (look);
-      ui_put (stdscr, 0, COLS - 1 - cells, text, cells);
-      attroff (look);
+      if (open < 0 || said)
+        {
+          attron (look);
+          ui_put (stdscr, 0, COLS - 1 - cells, text, cells);
+          attroff (look);
+        }
       g_free (text);
     }
 }
@@ -678,12 +700,12 @@ ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
             {
               gint j;
 
-              wattron (window, COLOR_PAIR (UI_FRAME));
-              mvwaddstr (window, 1 + i, 0, "├");
-              for (j = 1; j < width - 1; j++)
+              /* a light line, that does not reach the frame */
+              wattron (window, COLOR_PAIR (UI_RULE));
+              wmove (window, 1 + i, 2);
+              for (j = 2; j < width - 2; j++)
                 waddstr (window, "─");
-              waddstr (window, "┤");
-              wattroff (window, COLOR_PAIR (UI_FRAME));
+              wattroff (window, COLOR_PAIR (UI_RULE));
               continue;
             }
           if (i == chosen)

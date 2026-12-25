@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.27.0: the two panels, the file operations and the plugin
+This is version 0.28.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -427,7 +427,7 @@ mcommander ~/Documents /mnt # left and right
 | Alt+N, E, S, D, Alt+H | the order (again: the other way), hidden files |
 | Ctrl+U, Alt+I, Ctrl+R | swap the panels, the same folder in the other, read again |
 | Ctrl+O | a shell in the folder; `exit` comes back |
-| F9, F1, F10 | the menus at the top (File, Mark, Go, Panel, Tools, Help: every command with its key), the keys, quit |
+| F9 or Esc, F1, F10 | the menus at the top, with the arrows from one to the next (File, Mark, Go, Panel, Tools, Help: every command with its key), the keys, quit |
 
 The mouse works where the terminal passes it on: a click chooses, two open,
 the right button marks, the wheel moves, the bottom row is buttons and the

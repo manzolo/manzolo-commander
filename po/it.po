@@ -2153,9 +2153,6 @@ msgstr "Il comando che lo avvia. Vuoto: il terminale del desktop."
 msgid "Cannot open the folder"
 msgstr "Impossibile aprire la cartella"
 
-msgid "<DIR>"
-msgstr "<DIR>"
-
 msgid " %u marked, %s "
 msgstr " %u marcati, %s "
 
@@ -2348,8 +2345,11 @@ msgstr "I tasti"
 msgid "Quit"
 msgstr "Esci"
 
-msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 opens the menus, with every command and its key. F10 quits."
-msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 apre i menu, con tutti i comandi e il loro tasto. F10 esce."
+msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 or Esc opens the menus, with every command and its key: the arrows go from one to the next. F10 quits."
+msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 o Esc apre i menu, con tutti i comandi e il loro tasto: le frecce passano dall'uno all'altro. F10 esce."
+
+msgid "Esc or F9: the menus"
+msgstr "Esc o F9: i menu"
 
 msgid "OK"
 msgstr "OK"

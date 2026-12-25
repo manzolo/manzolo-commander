@@ -17,8 +17,17 @@ enum {
   UI_MARK_BAR,          /* a marked row under the cursor */
   UI_LINK,
   UI_EXEC,
-  UI_ERROR
+  UI_ERROR,
+  UI_DIR = 10,          /* a folder */
+  UI_FAINT,             /* what steps back: sizes, dates, hints */
+  UI_OFF_BAR,           /* the cursor of the panel one is not in */
+  UI_ALERT              /* something went wrong, said in the bar */
 };
+
+/* The looks that are a colour where there are 256 and something else where
+ * there are few. */
+attr_t ui_faint   (void);
+attr_t ui_off_bar (void);
 
 /* One key. `code` is one of curses' KEY_..., UI_KEY_ESC, or 0 for a letter,
  * which is then in `ch` (a control character too: 4 is Ctrl+D). `alt` when
