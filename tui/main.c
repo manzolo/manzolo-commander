@@ -43,6 +43,9 @@ typedef struct {
   gboolean    quit;
   gint64      click_time;     /* the last click, to tell a double one */
   gint        click_pane, click_row;
+  gint        menu_open;      /* the menu F9 opens: the last one used */
+  gchar      *free_uri[2];    /* the folder free_text[] was asked for */
+  gchar      *free_text[2];   /* "12.3 GB free", or NULL */
 } App;
 
 static volatile sig_atomic_t asked_to_end;
@@ -248,13 +251,18 @@ save_state (App *app)
 /* ---- drawing ------------------------------------------------------------- */
 
 /* Where a panel is on the screen: its left edge, its width, and how many
- * rows of files it shows. */
+ * rows of files it shows. Above it the menus; in it a frame, the names of
+ * the columns, the files, a line, and a row that tells of the file under the
+ * cursor; below, the keys. */
+#define PANE_TOP 1
+#define FIRST_ROW (PANE_TOP + 2)
+
 static void
 layout (gint which, gint *x, gint *width, gint *rows)
 {
   *x = which == 0 ? 0 : COLS / 2;
   *width = which == 0 ? COLS / 2 : COLS - COLS / 2;
-  *rows = LINES - 2 - 3;
+  *rows = LINES - 7;
 }
 
 static const gchar *
@@ -263,16 +271,72 @@ sort_arrow (const TuiPane *pane)
   return pane->descending ? "▼" : "▲";
 }
 
+/* The line between two columns; under the cursor a blank, so that the bar
+ * stays whole. `look` is what the row is being drawn with. */
+static void
+column_rule (gint y, gint x, attr_t look, gboolean under_cursor)
+{
+  if (under_cursor)
+    {
+      mvaddch (y, x, ' ');
+      return;
+    }
+  attroff (look);
+  attron (COLOR_PAIR (UI_RULE));
+  mvaddstr (y, x, "│");
+  attroff (COLOR_PAIR (UI_RULE));
+  attron (look);
+}
+
+/* How much room is left on the disk of a folder of this computer: asked for
+ * once for each folder. NULL where it cannot be told (a server, an archive). */
+static const gchar *
+free_room (App *app, gint which)
+{
+  const gchar *uri = app->pane[which]->uri;
+
+  if (uri == NULL)
+    return NULL;
+  if (g_strcmp0 (app->free_uri[which], uri) != 0)
+    {
+      g_free (app->free_uri[which]);
+      app->free_uri[which] = g_strdup (uri);
+      g_clear_pointer (&app->free_text[which], g_free);
+      if (g_str_has_prefix (uri, "file://"))
+        {
+          GFile     *file = g_file_new_for_uri (uri);
+          GFileInfo *info = g_file_query_filesystem_info (
+              file, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, NULL);
+
+          if (info != NULL &&
+              g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE))
+            {
+              gchar *size = tui_format_size (g_file_info_get_attribute_uint64 (
+                  info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE));
+
+              app->free_text[which] = g_strdup_printf (_("%s free"), size);
+              g_free (size);
+            }
+          g_clear_object (&info);
+          g_object_unref (file);
+        }
+    }
+  return app->free_text[which];
+}
+
 static void
 draw_pane (App *app, gint which)
 {
   TuiPane *pane = app->pane[which];
   gboolean active = which == app->active;
   gint     x, width, rows, inner, name_w, i;
-  gint     bottom = LINES - 3;
+  gint     bottom = LINES - 2, status = LINES - 3, head = PANE_TOP + 1;
+  gint     n_folders = 0, n_files = 0;
   gboolean with_size, with_date;
   gchar   *text, *location;
-  attr_t   frame = active ? (COLOR_PAIR (UI_FRAME) | A_BOLD) : A_DIM;
+  attr_t   frame = active ? (COLOR_PAIR (UI_FRAME) | A_BOLD)
+                          : COLOR_PAIR (UI_RULE);
+  attr_t   head_look = COLOR_PAIR (UI_HEAD) | A_BOLD;
 
   layout (which, &x, &width, &rows);
   inner = width - 2;
@@ -282,7 +346,11 @@ draw_pane (App *app, gint which)
   tui_pane_scroll (pane, rows);
 
   attron (frame);
-  ui_frame (stdscr, 0, x, bottom + 1, width);
+  ui_frame (stdscr, PANE_TOP, x, bottom - PANE_TOP + 1, width);
+  mvaddstr (status - 1, x, "├");
+  for (i = 1; i < width - 1; i++)
+    addstr ("─");
+  addstr ("┤");
   attroff (frame);
 
   /* Where one is, in the frame: the end of the path if it is long. */
@@ -295,57 +363,63 @@ draw_pane (App *app, gint which)
       g_free (text);
       text = cut;
     }
-  if (active)
-    attron (COLOR_PAIR (UI_BAR) | A_BOLD);
-  mvaddstr (0, x + 2, text);
-  if (active)
-    attroff (COLOR_PAIR (UI_BAR) | A_BOLD);
+  attron (active ? (COLOR_PAIR (UI_BAR) | A_BOLD) : A_BOLD);
+  mvaddstr (PANE_TOP, x + 2, text);
+  attroff (COLOR_PAIR (UI_BAR) | A_BOLD);
   g_free (text);
   g_free (location);
 
   /* The names of the columns: an arrow before the one the list is in the
    * order of (after it, for the names). */
-  attron (A_BOLD);
+  attron (head_look);
+  ui_put (stdscr, head, x + 1, "", inner);
   text = g_strdup_printf ("%s%s%s", _("Name"),
                           pane->sort == MC_SORT_EXT ? " · " : "",
                           pane->sort == MC_SORT_EXT ? _("Ext") : "");
-  ui_put (stdscr, 1, x + 1, text, name_w);
+  ui_put (stdscr, head, x + 1, text, name_w);
   if (pane->sort == MC_SORT_NAME || pane->sort == MC_SORT_EXT)
-    mvaddstr (1, x + 1 + MIN (tui_width (text) + 1, name_w - 1),
+    mvaddstr (head, x + 1 + MIN (tui_width (text) + 1, name_w - 1),
               sort_arrow (pane));
   g_free (text);
   if (with_size)
     {
       gchar *right = tui_fit_right (_("Size"), 10);
 
-      mvaddstr (1, x + 1 + name_w + 1, right);
+      column_rule (head, x + 1 + name_w, head_look, FALSE);
+      mvaddstr (head, x + 1 + name_w + 1, right);
       if (pane->sort == MC_SORT_SIZE)
-        mvaddstr (1, x + 1 + name_w + MAX (0, 10 - tui_width (_("Size")) - 1),
+        mvaddstr (head, x + 1 + name_w + MAX (1, 10 - tui_width (_("Size")) - 1),
                   sort_arrow (pane));
       g_free (right);
     }
   if (with_date)
     {
-      ui_put (stdscr, 1, x + 1 + name_w + 12, _("Date"), 16);
+      column_rule (head, x + 1 + name_w + 11, head_look, FALSE);
+      ui_put (stdscr, head, x + 1 + name_w + 12, _("Date"), 16);
       if (pane->sort == MC_SORT_DATE)
-        mvaddstr (1, x + 1 + name_w + 12 + tui_width (_("Date")) + 1,
+        mvaddstr (head, x + 1 + name_w + 12 + tui_width (_("Date")) + 1,
                   sort_arrow (pane));
     }
-  attroff (A_BOLD);
+  attroff (head_look);
 
   for (i = 0; i < rows; i++)
     {
-      gint           row = pane->top + i;
+      gint           row = pane->top + i, y = FIRST_ROW + i;
       const McEntry *entry = tui_pane_entry (pane, row);
       gboolean       up = entry == NULL && row < tui_pane_count (pane);
       gboolean       on = row == pane->cursor && row < tui_pane_count (pane);
       gboolean       marked = tui_pane_is_marked (pane, row);
+      gboolean       bar = on && active;
       attr_t         look = A_NORMAL;
       gchar         *name = NULL, *size = NULL, *date = NULL;
 
       if (entry == NULL && !up)
         {
-          ui_put (stdscr, 2 + i, x + 1, "", inner);
+          ui_put (stdscr, y, x + 1, "", inner);
+          if (with_size)
+            column_rule (y, x + 1 + name_w, look, FALSE);
+          if (with_date)
+            column_rule (y, x + 1 + name_w + 11, look, FALSE);
           continue;
         }
       if (up)
@@ -367,7 +441,7 @@ draw_pane (App *app, gint which)
           date = tui_format_date (entry->mtime);
         }
 
-      if (on && active)
+      if (bar)
         look = COLOR_PAIR (marked ? UI_MARK_BAR : UI_BAR) | A_BOLD;
       else if (marked)
         look = COLOR_PAIR (UI_MARK) | A_BOLD;
@@ -379,37 +453,53 @@ draw_pane (App *app, gint which)
         look = COLOR_PAIR (UI_EXEC);
 
       attron (look);
-      ui_put (stdscr, 2 + i, x + 1, name, name_w);
+      ui_put (stdscr, y, x + 1, name, name_w);
       /* Where the cursor of the other panel waits: a line under the name. */
       if (on && !active)
         {
           attron (A_UNDERLINE);
-          ui_put (stdscr, 2 + i, x + 1, name, MIN (tui_width (name), name_w));
+          ui_put (stdscr, y, x + 1, name, MIN (tui_width (name), name_w));
           attroff (A_UNDERLINE);
         }
       if (with_size)
         {
           gchar *right = tui_fit_right (size != NULL ? size : "", 10);
 
-          mvaddch (2 + i, x + 1 + name_w, ' ');
-          mvaddstr (2 + i, x + 1 + name_w + 1, right);
+          column_rule (y, x + 1 + name_w, look, bar);
+          /* Sizes and dates step back, beside the names. */
+          if (!bar && !marked)
+            attron (A_DIM);
+          mvaddstr (y, x + 1 + name_w + 1, right);
           g_free (right);
         }
       if (with_date)
         {
-          mvaddch (2 + i, x + 1 + name_w + 11, ' ');
-          ui_put (stdscr, 2 + i, x + 1 + name_w + 12, date != NULL ? date : "",
+          column_rule (y, x + 1 + name_w + 11, look, bar);
+          if (!bar && !marked)
+            attron (A_DIM);
+          ui_put (stdscr, y, x + 1 + name_w + 12, date != NULL ? date : "",
                   16);
         }
+      attroff (A_DIM);
       attroff (look);
       g_free (name);
       g_free (size);
       g_free (date);
     }
 
-  /* In the frame below: what is marked, or the whole name under the cursor,
-   * which the column may have cut. */
-  if (tui_pane_marked_count (pane) > 0)
+  /* The row of the file under the cursor: its rights and its whole name,
+   * which the column may have cut, its size and date; or what is marked; or
+   * the name being typed to find one. */
+  ui_put (stdscr, status, x + 1, "", inner);
+  if (active && app->search != NULL)
+    {
+      text = g_strdup_printf (_(" Name: %s"), app->search->str);
+      attron (A_BOLD);
+      ui_put (stdscr, status, x + 1, text, inner);
+      attroff (A_BOLD);
+      g_free (text);
+    }
+  else if (tui_pane_marked_count (pane) > 0)
     {
       gchar *size = tui_format_size (tui_pane_marked_size (pane));
 
@@ -417,6 +507,9 @@ draw_pane (App *app, gint which)
                               tui_pane_marked_count (pane), size);
       g_free (size);
       attron (COLOR_PAIR (UI_MARK) | A_BOLD);
+      ui_put (stdscr, status, x + 1, text, inner);
+      attroff (COLOR_PAIR (UI_MARK) | A_BOLD);
+      g_free (text);
     }
   else
     {
@@ -426,25 +519,53 @@ draw_pane (App *app, gint which)
         {
           gchar *shown = shown_name (entry);
           gchar *mode = mc_entry_format_mode (entry);
+          gchar *size = entry->is_dir ? g_strdup ("")
+                                      : tui_format_size (entry->size);
+          gchar *date = tui_format_date (entry->mtime);
+          gchar *right = g_strdup_printf ("%s%s%s ", size,
+                                          *size != '\0' ? "  " : "", date);
+          gint   right_w = inner >= 60 ? tui_width (right) : 0;
 
-          text = g_strdup_printf (" %s%s%s ", mode, *mode != '\0' ? "  " : "",
+          text = g_strdup_printf (" %s%s%s", mode, *mode != '\0' ? "  " : "",
                                   shown);
+          ui_put (stdscr, status, x + 1, text, inner - right_w - 1);
+          if (right_w > 0)
+            {
+              attron (A_DIM);
+              mvaddstr (status, x + 1 + inner - right_w, right);
+              attroff (A_DIM);
+            }
+          g_free (text);
+          g_free (right);
+          g_free (date);
+          g_free (size);
           g_free (mode);
           g_free (shown);
         }
-      else
-        text = g_strdup ("");
-      attron (frame);
     }
-  if (tui_width (text) > width - 4)
-    {
-      gchar *cut = tui_fit (text, width - 4);
 
-      g_free (text);
-      text = cut;
+  /* In the frame below: how many there are, and the room left on the disk. */
+  for (i = 0; i < tui_pane_count (pane); i++)
+    {
+      const McEntry *entry = tui_pane_entry (pane, i);
+
+      if (entry != NULL && entry->is_dir)
+        n_folders++;
+      else if (entry != NULL)
+        n_files++;
     }
-  mvaddstr (bottom, x + 2, text);
-  attroff (COLOR_PAIR (UI_MARK) | A_BOLD);
+  attron (frame);
+  text = g_strdup_printf (_(" Folders: %d  Files: %d "), n_folders, n_files);
+  if (tui_width (text) <= width - 4)
+    mvaddstr (bottom, x + 2, text);
+  if (free_room (app, which) != NULL)
+    {
+      gchar *room = g_strdup_printf (" %s ", free_room (app, which));
+
+      if (tui_width (text) + tui_width (room) <= width - 6)
+        mvaddstr (bottom, x + width - 2 - tui_width (room), room);
+      g_free (room);
+    }
   attroff (frame);
   g_free (text);
 }
@@ -479,46 +600,26 @@ draw_bar (void)
     }
 }
 
+static const UiMenu *menus (gint *n_menus);
+
 static void
 draw (App *app)
 {
+  const UiMenu *bar;
+  gint          n_bar;
+
   erase ();
-  if (LINES < 8 || COLS < 30)
+  if (LINES < 10 || COLS < 30)
     {
       mvaddstr (0, 0, _("The terminal is too small"));
       refresh ();
       return;
     }
+  bar = menus (&n_bar);
+  /* What was just done is told at the right of the menus. */
+  ui_menu_bar (bar, n_bar, -1, app->message, app->message_is_error);
   draw_pane (app, 0);
   draw_pane (app, 1);
-  if (app->search != NULL)
-    {
-      gchar *text = g_strdup_printf (_(" Name: %s"), app->search->str);
-
-      attron (A_BOLD);
-      ui_put (stdscr, LINES - 2, 0, text, COLS);
-      attroff (A_BOLD);
-      g_free (text);
-    }
-  else if (app->message != NULL)
-    {
-      gchar *text = g_strconcat (" ", app->message, NULL);
-
-      if (app->message_is_error)
-        attron (COLOR_PAIR (UI_ERROR) | A_BOLD);
-      ui_put (stdscr, LINES - 2, 0, text, COLS);
-      if (app->message_is_error)
-        attroff (COLOR_PAIR (UI_ERROR) | A_BOLD);
-      g_free (text);
-    }
-  else
-    {
-      attron (A_DIM);
-      ui_put (stdscr, LINES - 2, 0,
-              _(" Tab other panel   Ins marks   type a name to find it   F9 every command"),
-              COLS);
-      attroff (A_DIM);
-    }
   draw_bar ();
   refresh ();
 }
@@ -1742,59 +1843,81 @@ typedef enum {
   CMD_SERVERS, CMD_LANGUAGE
 } Command;
 
-static const struct {
-  Command      command;
-  const gchar *label;
-  const gchar *keys;
-} commands[] = {
-  { CMD_VIEW, N_("View"), "F3" },
-  { CMD_EDIT, N_("Edit"), "F4" },
-  { CMD_NEW_FILE, N_("New file…"), "Shift+F4" },
-  { CMD_COPY, N_("Copy…"), "F5" },
-  { CMD_MOVE, N_("Move…"), "F6" },
-  { CMD_RENAME, N_("Rename…"), "F2" },
-  { CMD_MAKE_FOLDER, N_("New Folder…"), "F7" },
-  { CMD_DELETE, N_("Move to Wastebasket"), "F8  Del" },
-  { CMD_DELETE_FOR_GOOD, N_("Delete for Good…"), "Shift+F8" },
-  { CMD_UNDO, N_("Put back from the wastebasket"), "Ctrl+Z" },
-  { CMD_MARK, N_("Mark by name…"), "+" },
-  { CMD_UNMARK, N_("Unmark by name…"), "-" },
-  { CMD_INVERT, N_("Turn the marks round"), "*" },
-  { CMD_FIND, N_("Find Files…"), "Ctrl+F" },
-  { CMD_SIZES, N_("Folder Size"), "Ctrl+Space" },
-  { CMD_GO_TO, N_("Go to Folder…"), "Ctrl+L" },
-  { CMD_PLACES, N_("Bookmarks and disks…"), "Ctrl+D" },
-  { CMD_SERVERS, N_("Servers (SSH)…"), "Ctrl+S" },
-  { CMD_HOME, N_("Home folder"), "~" },
-  { CMD_REFRESH, N_("Refresh"), "Ctrl+R" },
-  { CMD_HIDDEN, N_("Hidden files: show or not"), "Alt+H" },
-  { CMD_SORT_NAME, N_("Sort by name"), "Alt+N" },
-  { CMD_SORT_EXT, N_("Sort by extension"), "Alt+E" },
-  { CMD_SORT_SIZE, N_("Sort by size"), "Alt+S" },
-  { CMD_SORT_DATE, N_("Sort by date"), "Alt+D" },
-  { CMD_SWAP, N_("Swap the panels"), "Ctrl+U" },
-  { CMD_SAME, N_("Same folder in the other panel"), "Alt+I" },
-  { CMD_SHELL, N_("Shell in this folder"), "Ctrl+O" },
-  { CMD_LANGUAGE, N_("Language: English or Italiano"), "" },
-  { CMD_HELP, N_("The keys"), "F1" },
-  { CMD_QUIT, N_("Quit"), "F10  Ctrl+Q" },
+/* The menus at the top: every command, by what it is about. */
+static const UiMenuItem file_menu[] = {
+  { N_("View"), "F3", CMD_VIEW },
+  { N_("Edit"), "F4", CMD_EDIT },
+  { N_("New file…"), "Shift+F4", CMD_NEW_FILE },
+  { NULL, NULL, 0 },
+  { N_("Copy…"), "F5", CMD_COPY },
+  { N_("Move…"), "F6", CMD_MOVE },
+  { N_("Rename…"), "F2", CMD_RENAME },
+  { N_("New Folder…"), "F7", CMD_MAKE_FOLDER },
+  { NULL, NULL, 0 },
+  { N_("Move to Wastebasket"), "F8  Del", CMD_DELETE },
+  { N_("Delete for Good…"), "Shift+F8", CMD_DELETE_FOR_GOOD },
+  { N_("Put back from the wastebasket"), "Ctrl+Z", CMD_UNDO },
+  { NULL, NULL, 0 },
+  { N_("Quit"), "F10  Ctrl+Q", CMD_QUIT },
+};
+static const UiMenuItem mark_menu[] = {
+  { N_("Mark by name…"), "+", CMD_MARK },
+  { N_("Unmark by name…"), "-", CMD_UNMARK },
+  { N_("Turn the marks round"), "*", CMD_INVERT },
+  { NULL, NULL, 0 },
+  { N_("Folder Size"), "Ctrl+Space", CMD_SIZES },
+};
+static const UiMenuItem go_menu[] = {
+  { N_("Go to Folder…"), "Ctrl+L", CMD_GO_TO },
+  { N_("Home folder"), "~", CMD_HOME },
+  { N_("Bookmarks and disks…"), "Ctrl+D", CMD_PLACES },
+  { N_("Servers (SSH)…"), "Ctrl+S", CMD_SERVERS },
+  { NULL, NULL, 0 },
+  { N_("Same folder in the other panel"), "Alt+I", CMD_SAME },
+  { N_("Swap the panels"), "Ctrl+U", CMD_SWAP },
+  { N_("Refresh"), "Ctrl+R", CMD_REFRESH },
+};
+static const UiMenuItem view_menu[] = {
+  { N_("Sort by name"), "Alt+N", CMD_SORT_NAME },
+  { N_("Sort by extension"), "Alt+E", CMD_SORT_EXT },
+  { N_("Sort by size"), "Alt+S", CMD_SORT_SIZE },
+  { N_("Sort by date"), "Alt+D", CMD_SORT_DATE },
+  { NULL, NULL, 0 },
+  { N_("Hidden files: show or not"), "Alt+H", CMD_HIDDEN },
+};
+static const UiMenuItem tools_menu[] = {
+  { N_("Find Files…"), "Ctrl+F", CMD_FIND },
+  { N_("Shell in this folder"), "Ctrl+O", CMD_SHELL },
+  { NULL, NULL, 0 },
+  { N_("Language: English or Italiano"), NULL, CMD_LANGUAGE },
+};
+static const UiMenuItem help_menu[] = {
+  { N_("The keys"), "F1", CMD_HELP },
 };
 
-static Command
-menu (void)
+static const UiMenu *
+menus (gint *n_menus)
 {
-  const gchar *labels[G_N_ELEMENTS (commands)];
-  const gchar *keys[G_N_ELEMENTS (commands)];
-  gint         chosen;
-  guint        i;
+  static const UiMenu all[] = {
+    { N_("File"), file_menu, G_N_ELEMENTS (file_menu) },
+    { N_("Mark"), mark_menu, G_N_ELEMENTS (mark_menu) },
+    { N_("Go"), go_menu, G_N_ELEMENTS (go_menu) },
+    { N_("Panel"), view_menu, G_N_ELEMENTS (view_menu) },
+    { N_("Tools"), tools_menu, G_N_ELEMENTS (tools_menu) },
+    { N_("Help"), help_menu, G_N_ELEMENTS (help_menu) },
+  };
 
-  for (i = 0; i < G_N_ELEMENTS (commands); i++)
-    {
-      labels[i] = _(commands[i].label);
-      keys[i] = commands[i].keys;
-    }
-  chosen = ui_pick (_("Commands"), labels, keys, G_N_ELEMENTS (commands), 0);
-  return chosen >= 0 ? commands[chosen].command : CMD_NONE;
+  *n_menus = G_N_ELEMENTS (all);
+  return all;
+}
+
+static Command
+menu (App *app)
+{
+  gint          n;
+  const UiMenu *all = menus (&n);
+
+  return (Command) ui_menu_run (all, n, &app->menu_open);
 }
 
 static void
@@ -1810,7 +1933,7 @@ help (void)
         "Typing letters finds a name; Esc leaves the search.\n"
         "F3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\n"
         "F8 or Del moves to the wastebasket, Ctrl+Z puts back.\n"
-        "F9 lists every command with its key. F10 quits."));
+        "F9 opens the menus, with every command and its key. F10 quits."));
 }
 
 static void
@@ -1829,7 +1952,7 @@ run (App *app, Command command)
     case CMD_DELETE:          delete_items (app, FALSE); break;
     case CMD_DELETE_FOR_GOOD: delete_items (app, TRUE); break;
     case CMD_UNDO:            undo_delete (app); break;
-    case CMD_MENU:            run (app, menu ()); break;
+    case CMD_MENU:            run (app, menu (app)); break;
     case CMD_QUIT:            app->quit = TRUE; break;
     case CMD_MARK:            mark_by_name (app, TRUE); break;
     case CMD_UNMARK:          mark_by_name (app, FALSE); break;
@@ -1875,6 +1998,19 @@ on_mouse (App *app)
       run (app, of_slot[MIN (9, event.x / MAX (1, COLS / 10))]);
       return;
     }
+  if (event.y == 0 && (event.bstate & BUTTON1_PRESSED))
+    {
+      gint          n;
+      const UiMenu *all = menus (&n);
+      gint          over = ui_menu_at (all, n, event.x);
+
+      if (over >= 0)
+        {
+          app->menu_open = over;
+          run (app, CMD_MENU);
+        }
+      return;
+    }
   which = event.x >= COLS / 2;
   layout (which, &x, &width, &rows);
   if (event.bstate & BUTTON4_PRESSED)
@@ -1889,13 +2025,13 @@ on_mouse (App *app)
       return;
     }
 #endif
-  if (event.y < 2 || event.y >= 2 + rows)
+  if (event.y < FIRST_ROW || event.y >= FIRST_ROW + rows)
     {
       if (event.bstate & BUTTON1_PRESSED)
         app->active = which;
       return;
     }
-  row = app->pane[which]->top + event.y - 2;
+  row = app->pane[which]->top + event.y - FIRST_ROW;
   if (row >= tui_pane_count (app->pane[which]))
     {
       app->active = which;
@@ -2113,7 +2249,7 @@ main (int argc, char **argv)
                 "Manzolo Commander in a terminal: two panels of files.\n"
                 "The folders are those of the left and of the right panel;\n"
                 "without them, the ones of the last time.\n"
-                "F1 shows the keys, F9 every command, F10 quits.\n");
+                "F1 shows the keys, F9 the menus, F10 quits.\n");
         return 0;
       }
     else if (left == NULL)
@@ -2158,6 +2294,8 @@ main (int argc, char **argv)
     }
   ui_done ();
   save_state (&app);
+  g_free (app.free_uri[0]); g_free (app.free_uri[1]);
+  g_free (app.free_text[0]); g_free (app.free_text[1]);
   tui_places_leave (app.pane[0]->uri);
   tui_places_leave (app.pane[1]->uri);
 

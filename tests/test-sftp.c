@@ -584,6 +584,68 @@ with_key (const gchar *uri, const gchar *name, const gchar *password,
   return answer;
 }
 
+/* No key chosen and no agent, and the key of ~/.ssh is closed by a password:
+ * that is the password asked for, and it gets in. */
+static void
+test_locked_usual_key (void)
+{
+  gchar  *uri = remote ("tree");
+  gchar  *usual = g_build_filename (g_getenv ("MC_TEST_SSH_DIR"), "id_ed25519",
+                                    NULL);
+  gchar  *aside = g_strconcat (usual, ".aside", NULL);
+  gchar  *locked = g_build_filename (g_getenv ("MC_TEST_SFTP_KEYS"), "locked",
+                                     NULL);
+  gchar  *text = NULL;
+  GError *error = NULL;
+
+  sftp_disconnect (uri);
+  sftp_set_key (uri, "");
+  g_assert_cmpint (g_rename (usual, aside), ==, 0);
+  g_assert_true (g_file_get_contents (locked, &text, NULL, NULL));
+  g_assert_true (g_file_set_contents (usual, text, -1, NULL));
+  g_free (text);
+
+  /* As it always was, for who did not ask: the key is not tried. */
+  g_assert_cmpint (sftp_connect (uri, NULL, NULL, NULL, &error), ==,
+                   SFTP_FAILED);
+  g_clear_error (&error);
+  sftp_use_locked_keys (TRUE);
+  g_assert_cmpint (sftp_connect (uri, NULL, NULL, NULL, &error), ==,
+                   SFTP_ASKS_PASSWORD);
+  g_assert_cmpstr (error->message, ==,
+                   "The key “id_ed25519” asks for its password");
+  g_clear_error (&error);
+  g_assert_cmpint (sftp_connect (uri, "not this", NULL, NULL, &error), ==,
+                   SFTP_ASKS_PASSWORD);
+  g_assert_nonnull (strstr (error->message,
+                            "That is not the password of the key “id_ed25519”"));
+  g_clear_error (&error);
+  /* Nothing typed: not the key. This server takes no passwords. */
+  g_assert_cmpint (sftp_connect (uri, "", NULL, NULL, &error), ==, SFTP_FAILED);
+  g_assert_cmpstr (error->message, ==, "The server does not take passwords");
+  g_clear_error (&error);
+  /* Given up: the key is offered again. */
+  sftp_disconnect (uri);
+  g_assert_cmpint (sftp_connect (uri, NULL, NULL, NULL, &error), ==,
+                   SFTP_ASKS_PASSWORD);
+  g_clear_error (&error);
+  g_assert_false (sftp_is_connected (uri));
+  g_assert_cmpint (sftp_connect (uri, "made up", NULL, NULL, &error), ==,
+                   SFTP_CONNECTED);
+  g_assert_no_error (error);
+  g_assert_true (sftp_is_connected (uri));
+
+  sftp_disconnect (uri);
+  sftp_use_locked_keys (FALSE);
+  g_assert_cmpint (g_rename (aside, usual), ==, 0);
+  g_assert_cmpint (sftp_connect (uri, NULL, NULL, NULL, &error), ==,
+                   SFTP_CONNECTED);
+  g_free (locked);
+  g_free (aside);
+  g_free (usual);
+  g_free (uri);
+}
+
 /* A key that was chosen: that one, though those of ~/.ssh would do. */
 static void
 test_chosen_key (void)
@@ -768,6 +830,7 @@ main (int argc, char **argv)
       g_test_add_func ("/sftp/silent", test_silent);
       g_test_add_func ("/sftp/lost", test_lost);
       g_test_add_func ("/sftp/chosen-key", test_chosen_key);
+      g_test_add_func ("/sftp/locked-usual-key", test_locked_usual_key);
     }
   if (g_getenv ("MC_TEST_SFTP_PASSWORD_URI") != NULL)
     g_test_add_func ("/sftp/password", test_password);

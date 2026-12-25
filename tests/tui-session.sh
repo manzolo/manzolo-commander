@@ -69,8 +69,8 @@ if wait_screen "no-such-text-anywhere" 2> /dev/null; then fail "the check finds 
 echo "- typing a name finds it, F5 copies it"
 type_text "ga"
 on_screen "Name: ga"
-on_screen "rw-r--r--  gamma.pdf"
 key Escape
+on_screen "rw-r--r--  gamma.pdf"
 key F5
 on_screen "Copy “gamma.pdf” to:"
 key Enter
@@ -156,7 +156,7 @@ key Enter
 on_screen "Delete the folder “dir1” and everything in it for good?"
 key Enter
 is_file "$work/left/dir1/inside.txt"
-key F9; on_screen "Commands"; type_text "D"; key Enter
+key F9; on_screen "Put back from the wastebasket"; type_text "D"; key Enter
 on_screen "for good?"
 key Left Enter
 sleep 0.5
@@ -224,7 +224,7 @@ on_screen "Text written"; type_text "nothing-like-this"; key Enter
 on_screen "Nothing found"
 
 echo "- a new file goes to the editor; Ctrl+O gives a shell in the folder"
-key F9; on_screen "Commands"; type_text "N"; key Enter
+key F9; on_screen "Put back from the wastebasket"; type_text "N"; key Enter
 on_screen "Name of the new file:"
 type_text "note.txt"; key Enter
 sleep 0.5
@@ -292,6 +292,10 @@ fi
 if "$program" --version | grep -q ssh && [ -n "${MC_TEST_SFTP_PASSWORD_URI:-}" ]; then
     echo "- a server over SSH: its key, a wrong password, a file put there and deleted"
     server=${MC_TEST_SFTP_PASSWORD_URI#sftp://}; server=${server%/}
+    if command -v ssh-keygen > /dev/null; then
+        mkdir -p "$work/home/.ssh"
+        ssh-keygen -q -t ed25519 -N 'of the key' -f "$work/home/.ssh/id_ed25519"
+    fi
     key C-s
     on_screen "New connection"
     key Enter
@@ -306,6 +310,16 @@ if "$program" --version | grep -q ssh && [ -n "${MC_TEST_SFTP_PASSWORD_URI:-}" ]
     on_screen "is a server never seen before"
     key Right Enter
     on_screen "asks for a password"
+    if [ -f "$work/home/.ssh/id_ed25519" ]; then
+        # The key of ~/.ssh is closed by a password, and that is asked for
+        # first. What is typed there never goes to the server: not even the
+        # password of the server itself gets in from this question.
+        on_screen "The key “id_ed25519” asks for its password"
+        type_text "$MC_TEST_SFTP_PASSWORD"; key Enter
+        on_screen "That is not the password of the key"
+        key Enter             # nothing typed: not the key
+        on_screen "The server asks for a password"
+    fi
     type_text "not-this"; key Enter
     on_screen "The password is not right"
     type_text "$MC_TEST_SFTP_PASSWORD"; key Enter

@@ -42,6 +42,15 @@ SftpAnswer sftp_connect (const gchar *uri, const gchar *password,
  * agent and the usual ones. */
 void sftp_set_key (const gchar *uri, const gchar *path);
 
+/* For a program whose question can say what it asks for (the terminal one).
+ * With `use`, a key of ~/.ssh that is closed by a password is asked about
+ * before the password of the server: sftp_connect() then answers
+ * SFTP_ASKS_PASSWORD with "The key ... asks for its password", and what comes
+ * back is tried on the key alone, never sent to the server; an empty
+ * password means "not the key", and the next one is the server's. Without,
+ * as it always was: such keys are not tried, a password is the server's. */
+void sftp_use_locked_keys (gboolean use);
+
 /* The key last seen by sftp_connect(), if it has this fingerprint, goes among
  * the known ones. */
 gboolean sftp_trust (const gchar *uri, const gchar *fingerprint,

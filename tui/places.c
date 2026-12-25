@@ -36,6 +36,7 @@ tui_places_register (void)
     GPtrArray *places = ssh_places_load (path, NULL);
     guint      i;
 
+    sftp_use_locked_keys (TRUE);
     mc_vfs_register (sftp_vfs ());
     mc_vfs_register_lock (sftp_vfs (), sftp_lock ());
     mc_vfs_register_batch (sftp_vfs (), sftp_batch ());
@@ -212,10 +213,9 @@ connect_to (const gchar *uri)
           {
             gchar *title = g_strdup_printf (_("“%s” asks for a password"),
                                             name);
-            gchar *label = password == NULL
-                ? g_strdup (_("of the server or, where a key was chosen, of the key"))
-                : g_strdup_printf ("%s\n%s", c.error != NULL ? c.error->message : "",
-                                   _("of the server or, where a key was chosen, of the key"));
+            /* What is asked for, as the connection said it: the password of
+             * the server, of a key, or that the last one was not right. */
+            gchar *label = g_strdup (c.error != NULL ? c.error->message : "");
 
             if (password != NULL)
               {
@@ -224,6 +224,8 @@ connect_to (const gchar *uri)
               }
             password = ui_password (title, label);
             going = password != NULL;
+            if (!going)
+              sftp_disconnect (uri);
             g_free (label);
             g_free (title);
           }

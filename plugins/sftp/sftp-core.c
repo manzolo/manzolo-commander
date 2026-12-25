@@ -480,14 +480,125 @@ get_in_with (Conn *conn, const gchar *user, const gchar *path,
   return answer;
 }
 
+/* The name of the first key in ~/.ssh that is closed by a password, to be
+ * freed; NULL if none is. */
+static gchar *
+locked_file_name (void)
+{
+  static const gchar *const names[] = { "id_ed25519", "id_ecdsa", "id_rsa" };
+  gchar *known = known_hosts_path (), *folder = g_path_get_dirname (known);
+  gchar *found = NULL;
+  guint  i;
+
+  for (i = 0; i < G_N_ELEMENTS (names) && found == NULL; i++)
+    {
+      gchar *path = g_build_filename (folder, names[i], NULL);
+      gchar *text = NULL;
+      gsize  length = 0;
+
+      if (g_file_get_contents (path, &text, &length, NULL))
+        {
+          if (kind_of_key (text) == KEY_LOCKED)
+            found = g_strdup (names[i]);
+          memset (text, 0, length);
+          g_free (text);
+        }
+      g_free (path);
+    }
+  g_free (folder);
+  g_free (known);
+  return found;
+}
+
+/* Whether the keys of ~/.ssh closed by a password are asked about (see
+ * sftp_use_locked_keys()), and the servers where the person said no. */
+static gboolean    locked_keys_asked;
+static GHashTable *without_keys;      /* "user@host:port", under servers_lock */
+
+void
+sftp_use_locked_keys (gboolean use)
+{
+  locked_keys_asked = use;
+}
+
+static gboolean
+keys_declined (const gchar *who, gint change)
+{
+  gboolean declined;
+
+  g_mutex_lock (&servers_lock);
+  if (without_keys == NULL)
+    without_keys = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                          NULL);
+  if (change > 0)
+    g_hash_table_add (without_keys, g_strdup (who));
+  else if (change < 0)
+    g_hash_table_remove (without_keys, who);
+  declined = g_hash_table_contains (without_keys, who);
+  g_mutex_unlock (&servers_lock);
+  return declined;
+}
+
+typedef enum { LOCKED_IN, LOCKED_WRONG, LOCKED_REFUSED, LOCKED_BROKEN } Locked;
+
+/* The keys in ~/.ssh that are closed by a password, opened with the one
+ * just typed. A wrong one opens nothing, and the server sees no try: that
+ * password never leaves this computer. `refused` gets the name of a key
+ * that was opened and the server did not take. */
+static Locked
+try_locked_files (Conn *conn, const gchar *user, const gchar *password,
+                  gchar **refused, GCancellable *cancellable, GError **error)
+{
+  static const gchar *const names[] = { "id_ed25519", "id_ecdsa", "id_rsa" };
+  gchar   *known = known_hosts_path (), *folder = g_path_get_dirname (known);
+  gboolean in = FALSE, alive = TRUE;
+  guint    i;
+
+  *refused = NULL;
+  for (i = 0; i < G_N_ELEMENTS (names) && !in && alive; i++)
+    {
+      gchar *path = g_build_filename (folder, names[i], NULL);
+      gchar *text = NULL;
+      gsize  length = 0;
+      gint   rc;
+
+      if (g_file_get_contents (path, &text, &length, NULL))
+        {
+          if (kind_of_key (text) == KEY_LOCKED)
+            {
+              TO_THE_END (alive, rc, conn, cancellable, error,
+                          libssh2_userauth_publickey_frommemory (
+                              conn->session, user, strlen (user), NULL, 0,
+                              text, length, password));
+              in = alive && rc == 0;
+              if (alive && *refused == NULL &&
+                  (rc == LIBSSH2_ERROR_AUTHENTICATION_FAILED ||
+                   rc == LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED))
+                *refused = g_strdup (names[i]);
+            }
+          memset (text, 0, length);
+          g_free (text);
+        }
+      g_free (path);
+    }
+  g_free (folder);
+  g_free (known);
+  if (!alive)
+    g_clear_pointer (refused, g_free);
+  return !alive ? LOCKED_BROKEN : in ? LOCKED_IN
+         : *refused != NULL ? LOCKED_REFUSED : LOCKED_WRONG;
+}
+
 static SftpAnswer
-get_in (Conn *conn, const gchar *user, const gchar *key_file,
-        const gchar *password, GCancellable *cancellable, GError **error)
+get_in (Conn *conn, const gchar *who, const gchar *user,
+        const gchar *key_file, const gchar *password,
+        GCancellable *cancellable, GError **error)
 {
   const gchar *methods;
   gboolean     alive, in = FALSE;
   GError      *local = NULL;
-  gint         rc;
+  gchar       *locked = NULL;
+  gint         rc = LIBSSH2_ERROR_AUTHENTICATION_FAILED;
 
   TO_THE_POINTER (alive, methods, conn, cancellable, &local,
                   libssh2_userauth_list (conn->session, user,
@@ -517,6 +628,18 @@ get_in (Conn *conn, const gchar *user, const gchar *key_file,
             return SFTP_CONNECTED;
           goto broken;
         }
+      /* A key of ~/.ssh closed by a password: that is what to ask for,
+       * unless the person said to leave it. */
+      if (locked_keys_asked && has_method (list, "publickey") &&
+          !keys_declined (who, 0) &&
+          (locked = locked_file_name ()) != NULL)
+        {
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                       _("The key “%s” asks for its password"), locked);
+          g_free (locked);
+          g_free (list);
+          return SFTP_ASKS_PASSWORD;
+        }
       if (!has_method (list, "password") &&
           !has_method (list, "keyboard-interactive"))
         {
@@ -533,6 +656,50 @@ get_in (Conn *conn, const gchar *user, const gchar *key_file,
       return SFTP_ASKS_PASSWORD;
     }
 
+  /* What was typed after "The key ... asks for its password" is for the
+   * key alone: it is never sent to the server, right or wrong. Nothing
+   * typed: not the key, the password of the server then. */
+  if (locked_keys_asked && has_method (methods, "publickey") &&
+      !keys_declined (who, 0) && (locked = locked_file_name ()) != NULL)
+    {
+      gboolean takes = has_method (methods, "password") ||
+                       has_method (methods, "keyboard-interactive");
+      gchar   *refused = NULL;
+      Locked   how = LOCKED_WRONG;
+
+      if (*password != '\0')
+        how = try_locked_files (conn, user, password, &refused, cancellable,
+                                &local);
+      if (how == LOCKED_IN || how == LOCKED_BROKEN)
+        {
+          g_free (locked);
+          if (how == LOCKED_IN)
+            return SFTP_CONNECTED;
+          goto broken;
+        }
+      if (*password == '\0' || how == LOCKED_REFUSED)
+        {
+          keys_declined (who, 1);
+          if (how == LOCKED_REFUSED)
+            g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                         takes ? _("The server does not accept the key “%s”: it asks for its own password")
+                               : _("The server does not accept the key “%s”"),
+                         refused);
+          else
+            g_set_error_literal (error, G_IO_ERROR,
+                                 G_IO_ERROR_PERMISSION_DENIED,
+                                 takes ? _("The server asks for a password")
+                                       : _("The server does not take passwords"));
+          g_free (refused);
+          g_free (locked);
+          return takes ? SFTP_ASKS_PASSWORD : SFTP_FAILED;
+        }
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                   _("That is not the password of the key “%s”. To use the password of the server, leave this empty."),
+                   locked);
+      g_free (locked);
+      return SFTP_ASKS_PASSWORD;
+    }
   if (has_method (methods, "password"))
     {
       TO_THE_END (alive, rc, conn, cancellable, &local,
@@ -760,7 +927,8 @@ conn_new (Server *server, const SftpAddress *a, const gchar *key_file,
   *answer = check_server (conn, server, a, path, fingerprint, error);
   if (*answer != SFTP_CONNECTED)
     goto failed;
-  *answer = get_in (conn, a->user, key_file, password, cancellable, error);
+  *answer = get_in (conn, server->key, a->user, key_file, password,
+                    cancellable, error);
   if (*answer != SFTP_CONNECTED)
     goto failed;
   TO_THE_POINTER (alive, conn->sftp, conn, cancellable, error,
@@ -1014,6 +1182,8 @@ sftp_disconnect (const gchar *uri)
       g_clear_pointer (&server->password, g_free);
       server->asks = FALSE;
       g_mutex_unlock (&servers_lock);
+      /* The key of ~/.ssh is offered again the next time. */
+      keys_declined (server->key, -1);
     }
   conn_unref (conn);
   sftp_address_free (a);

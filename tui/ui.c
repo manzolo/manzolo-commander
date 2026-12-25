@@ -54,6 +54,8 @@ ui_init (const gchar *accent)
       init_pair (UI_LINK, COLOR_CYAN, -1);
       init_pair (UI_EXEC, COLOR_GREEN, -1);
       init_pair (UI_ERROR, white, COLOR_RED);
+      init_pair (UI_HEAD, COLORS >= 256 ? accent_colour : COLOR_CYAN, -1);
+      init_pair (UI_RULE, COLORS >= 256 ? 240 : -1, -1);
     }
   mouseinterval (0);
   mousemask (BUTTON1_PRESSED | BUTTON3_PRESSED | BUTTON4_PRESSED
@@ -550,6 +552,213 @@ ui_pick (const gchar *title, const gchar *const *items,
                   g_unichar_tolower (key.ch))
                 {
                   chosen = item;
+                  break;
+                }
+            }
+        }
+      delwin (window);
+      touchwin (stdscr);
+      wnoutrefresh (stdscr);
+    }
+  return result;
+}
+
+/* ---- the menus ------------------------------------------------------------ */
+
+static gint
+menu_x (const UiMenu *menus, gint index)
+{
+  gint x = 1, i;
+
+  for (i = 0; i < index; i++)
+    x += tui_width (_(menus[i].title)) + 2;
+  return x;
+}
+
+gint
+ui_menu_at (const UiMenu *menus, gint n_menus, gint x)
+{
+  gint i;
+
+  for (i = 0; i < n_menus; i++)
+    if (x >= menu_x (menus, i) && x < menu_x (menus, i + 1))
+      return i;
+  return -1;
+}
+
+void
+ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
+             gboolean note_is_error)
+{
+  gint end = menu_x (menus, n_menus), i;
+
+  attron (COLOR_PAIR (UI_BAR));
+  ui_put (stdscr, 0, 0, "", COLS);
+  attroff (COLOR_PAIR (UI_BAR));
+  for (i = 0; i < n_menus; i++)
+    {
+      gchar *title = g_strdup_printf (" %s ", _(menus[i].title));
+      /* The open one: as the screen is, a tab cut out of the bar. */
+      attr_t look = i == open ? A_BOLD : (COLOR_PAIR (UI_BAR) | A_BOLD);
+
+      attron (look);
+      if (menu_x (menus, i) + tui_width (title) <= COLS)
+        mvaddstr (0, menu_x (menus, i), title);
+      attroff (look);
+      g_free (title);
+    }
+  if (note != NULL && *note != '\0' && COLS - end - 3 > 8)
+    {
+      gint    room = COLS - end - 3;
+      gchar  *text = g_strdup_printf (" %s ", note);
+      gint    cells = MIN (tui_width (text), room);
+      attr_t  look = COLOR_PAIR (note_is_error ? UI_ERROR : UI_BAR) | A_BOLD;
+
+      attron (look);
+      ui_put (stdscr, 0, COLS - 1 - cells, text, cells);
+      attroff (look);
+      g_free (text);
+    }
+}
+
+/* The next item from `from`, `step` at a time, that is not a line. */
+static gint
+menu_next (const UiMenu *menu, gint from, gint step)
+{
+  gint i, at = from;
+
+  for (i = 0; i < menu->n_items; i++)
+    {
+      at = (at + step + menu->n_items) % menu->n_items;
+      if (menu->items[at].label != NULL)
+        return at;
+    }
+  return from;
+}
+
+gint
+ui_menu_run (const UiMenu *menus, gint n_menus, gint *open)
+{
+  gint result = -1, chosen = -1;
+
+  *open = CLAMP (*open, 0, n_menus - 1);
+  while (result == -1)
+    {
+      const UiMenu *menu = &menus[*open];
+      gint    widest = 0, key_cells = 0, width, height, x, i;
+      WINDOW *window;
+      UiKey   key;
+
+      if (chosen < 0 || chosen >= menu->n_items ||
+          menu->items[chosen].label == NULL)
+        chosen = menu_next (menu, -1, 1);
+      for (i = 0; i < menu->n_items; i++)
+        {
+          if (menu->items[i].label != NULL)
+            widest = MAX (widest, tui_width (_(menu->items[i].label)));
+          if (menu->items[i].keys != NULL)
+            key_cells = MAX (key_cells, tui_width (menu->items[i].keys));
+        }
+      width = MIN (COLS, widest + (key_cells > 0 ? key_cells + 3 : 0) + 4);
+      height = MIN (LINES - 1, menu->n_items + 2);
+      x = CLAMP (menu_x (menus, *open) - 1, 0, MAX (0, COLS - width));
+      ui_menu_bar (menus, n_menus, *open, NULL, FALSE);
+      wnoutrefresh (stdscr);
+      window = newwin (height, width, 1, x);
+      keypad (window, TRUE);
+      werase (window);
+      wattron (window, COLOR_PAIR (UI_FRAME));
+      ui_frame (window, 0, 0, height, width);
+      wattroff (window, COLOR_PAIR (UI_FRAME));
+      for (i = 0; i < height - 2; i++)
+        {
+          const UiMenuItem *item = &menu->items[i];
+
+          if (item->label == NULL)
+            {
+              gint j;
+
+              wattron (window, COLOR_PAIR (UI_FRAME));
+              mvwaddstr (window, 1 + i, 0, "├");
+              for (j = 1; j < width - 1; j++)
+                waddstr (window, "─");
+              waddstr (window, "┤");
+              wattroff (window, COLOR_PAIR (UI_FRAME));
+              continue;
+            }
+          if (i == chosen)
+            wattron (window, COLOR_PAIR (UI_BAR) | A_BOLD);
+          ui_put (window, 1 + i, 1, "", width - 2);
+          ui_put (window, 1 + i, 2, _(item->label),
+                  width - 4 - (key_cells > 0 ? key_cells + 3 : 0));
+          if (item->keys != NULL)
+            {
+              if (i != chosen)
+                wattron (window, A_DIM);
+              ui_put (window, 1 + i, width - 2 - key_cells, item->keys,
+                      key_cells);
+              if (i != chosen)
+                wattroff (window, A_DIM);
+            }
+          if (i == chosen)
+            wattroff (window, COLOR_PAIR (UI_BAR) | A_BOLD);
+        }
+      wrefresh (window);
+      ui_read_key (window, -1, &key);
+      if (key.code == UI_KEY_ESC || key.code == KEY_F (9) ||
+          key.code == KEY_F (10) || key.code == KEY_RESIZE)
+        result = 0;
+      else if (key.code == KEY_ENTER ||
+               (key.code == 0 && (key.ch == '\r' || key.ch == '\n')))
+        result = menu->items[chosen].id;
+      else if (key.code == KEY_UP)
+        chosen = menu_next (menu, chosen, -1);
+      else if (key.code == KEY_DOWN)
+        chosen = menu_next (menu, chosen, 1);
+      else if (key.code == KEY_HOME)
+        chosen = menu_next (menu, -1, 1);
+      else if (key.code == KEY_END)
+        chosen = menu_next (menu, 0, -1);
+      else if (key.code == KEY_LEFT || key.code == KEY_RIGHT)
+        {
+          *open = (*open + (key.code == KEY_LEFT ? -1 : 1) + n_menus) % n_menus;
+          chosen = -1;
+        }
+      else if (key.code == KEY_MOUSE)
+        {
+          MEVENT event;
+
+          if (getmouse (&event) == OK && (event.bstate & BUTTON1_PRESSED))
+            {
+              gint other = event.y == 0
+                  ? ui_menu_at (menus, n_menus, event.x) : -1;
+              gint row = event.y - 2;
+
+              if (other >= 0 && other != *open)
+                {
+                  *open = other;
+                  chosen = -1;
+                }
+              else if (event.y >= 2 && row < height - 2 && event.x > x &&
+                       event.x < x + width - 1 &&
+                       menu->items[row].label != NULL)
+                result = menu->items[row].id;
+              else
+                result = 0;
+            }
+        }
+      else if (key.code == 0 && !key.alt && g_unichar_isprint (key.ch))
+        {
+          /* A letter: the next item that begins with it. */
+          gint at = chosen;
+
+          for (i = 0; i < menu->n_items; i++)
+            {
+              at = menu_next (menu, at, 1);
+              if (g_unichar_tolower (g_utf8_get_char (_(menu->items[at].label))) ==
+                  g_unichar_tolower (key.ch))
+                {
+                  chosen = at;
                   break;
                 }
             }

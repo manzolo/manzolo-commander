@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.26.0: the two panels, the file operations and the plugin
+This is version 0.27.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -427,10 +427,12 @@ mcommander ~/Documents /mnt # left and right
 | Alt+N, E, S, D, Alt+H | the order (again: the other way), hidden files |
 | Ctrl+U, Alt+I, Ctrl+R | swap the panels, the same folder in the other, read again |
 | Ctrl+O | a shell in the folder; `exit` comes back |
-| F9, F1, F10 | every command with its key, the keys, quit |
+| F9, F1, F10 | the menus at the top (File, Mark, Go, Panel, Tools, Help: every command with its key), the keys, quit |
 
 The mouse works where the terminal passes it on: a click chooses, two open,
-the right button marks, the wheel moves, the bottom row is buttons. The
+the right button marks, the wheel moves, the bottom row is buttons and the
+top one opens the menus. Under the files a row tells of the one under the
+cursor; the frame below, how many there are and the room left on the disk. The
 language and the colour are those chosen in the window; the bookmarks are
 the same. What it keeps for itself (the folders of the two panels, the order)
 is in `~/.config/manzolo-commander/tui.ini`.
@@ -440,8 +442,9 @@ windows. **Archives are folders**: Enter on a zip, a tar, a 7z goes in; F5
 copies out of it and, where the kind of archive allows it, into it; one closed
 by a password asks for it. **Servers over SSH** (Ctrl+S, or `sftp://` typed
 with Ctrl+L) go through libssh2, with no GVfs and no desktop: the agent and
-the keys of `~/.ssh` first, then a password, asked for in the terminal and
-never kept; a server never seen shows its key and asks before it is trusted
+the keys of `~/.ssh` first (one closed by a password asks for its own, which
+is tried on the key and never sent to the server; left empty, it is not the
+key), then the password of the server, asked for in the terminal and never kept; a server never seen shows its key and asks before it is trusted
 (`~/.ssh/known_hosts` is the one of `ssh`). The connections kept are those of
 SSH Places in the window. Built without libarchive or libssh2 it leaves that
 half out: `mcommander --version` says what is there.

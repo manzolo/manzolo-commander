@@ -9,6 +9,8 @@
 
 /* The pairs of colours. */
 enum {
+  UI_HEAD = 8,          /* the names of the columns */
+  UI_RULE = 9,          /* the lines between the columns */
   UI_BAR = 1,           /* the cursor, the labels of the keys */
   UI_FRAME,             /* the frame of the panel one is in */
   UI_MARK,              /* a marked row */
@@ -72,6 +74,30 @@ gchar *ui_password (const gchar *title, const gchar *label);
 typedef void (*UiWork) (gpointer data, GCancellable *cancellable);
 void ui_wait (const gchar *title, const gchar *line, UiWork work,
               gpointer data);
+
+/* The menus at the top of the screen. An item with no label is a line
+ * between two groups. */
+typedef struct {
+  const gchar *label;           /* not translated yet; NULL: a line */
+  const gchar *keys;            /* "F5", shown at the right; or NULL */
+  gint         id;              /* what ui_menu_run() gives back: > 0 */
+} UiMenuItem;
+
+typedef struct {
+  const gchar      *title;      /* not translated yet */
+  const UiMenuItem *items;
+  gint              n_items;
+} UiMenu;
+
+/* The bar, in the first row: `open` is the menu shown as open, or -1.
+ * `note` is told at its right end, or NULL. */
+void ui_menu_bar (const UiMenu *menus, gint n_menus, gint open,
+                  const gchar *note, gboolean note_is_error);
+/* The menu whose title is at column `x` of the bar, or -1. */
+gint ui_menu_at (const UiMenu *menus, gint n_menus, gint x);
+/* Opens menu `*open` under the bar; Left and Right go to the others, and
+ * `*open` says which one was last. The id of the item chosen, or 0. */
+gint ui_menu_run (const UiMenu *menus, gint n_menus, gint *open);
 
 /* A list to choose from; `keys`, if not NULL, is shown at the right of each
  * item (may hold NULLs). The item, or -1 for Esc. */

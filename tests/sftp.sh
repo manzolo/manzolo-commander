@@ -64,6 +64,10 @@ UsePAM no
 StrictModes no
 Subsystem sftp internal-sftp
 CONFIG
+# A server of these years shuts the door for a while to who gets a password
+# wrong, and the tests do that on purpose. An older one does not know the word.
+echo "PerSourcePenalties no" >> "$root/config"
+"$sshd" -t -f "$root/config" 2>/dev/null || sed -i '/^PerSourcePenalties/d' "$root/config"
 "$sshd" -D -e -f "$root/config" 2>"$root/log" &
 server=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do

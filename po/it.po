@@ -2195,9 +2195,6 @@ msgstr "Il terminale è troppo piccolo"
 msgid " Name: %s"
 msgstr " Nome: %s"
 
-msgid " Tab other panel   Ins marks   type a name to find it   F9 every command"
-msgstr " Tab altro pannello   Ins marca   scrivi un nome per trovarlo   F9 tutti i comandi"
-
 msgid "Esc stops"
 msgstr "Esc ferma"
 
@@ -2351,11 +2348,8 @@ msgstr "I tasti"
 msgid "Quit"
 msgstr "Esci"
 
-msgid "Commands"
-msgstr "Comandi"
-
-msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 lists every command with its key. F10 quits."
-msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 elenca tutti i comandi col loro tasto. F10 esce."
+msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 opens the menus, with every command and its key. F10 quits."
+msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 apre i menu, con tutti i comandi e il loro tasto. F10 esce."
 
 msgid "OK"
 msgstr "OK"
@@ -2419,3 +2413,30 @@ msgstr "Conservare questa connessione per la prossima volta?"
 
 msgid "No password is kept: only the server, the user and the folder."
 msgstr "Non si conserva nessuna password: solo il server, l'utente e la cartella."
+
+msgid "%s free"
+msgstr "%s liberi"
+
+msgid " Folders: %d  Files: %d "
+msgstr " Cartelle: %d  File: %d "
+
+msgid "File"
+msgstr "File"
+
+msgid "Go"
+msgstr "Vai"
+
+msgid "Tools"
+msgstr "Strumenti"
+
+msgid "Help"
+msgstr "Aiuto"
+
+msgid "Panel"
+msgstr "Pannello"
+
+msgid "The server does not accept the key “%s”: it asks for its own password"
+msgstr "Il server non accetta la chiave «%s»: chiede la sua password"
+
+msgid "That is not the password of the key “%s”. To use the password of the server, leave this empty."
+msgstr "Non è la password della chiave «%s». Per usare la password del server, lascia vuoto."
