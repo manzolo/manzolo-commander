@@ -62,6 +62,7 @@ attr_t ui_off_bar (void);       /* where the other panel's cursor waits */
  * which is then in `ch` (a control character too: 4 is Ctrl+D). `alt` when
  * Alt was held, or Esc pressed before. */
 #define UI_KEY_ESC 0x1b
+/* Alt with an arrow or a page key comes as that key, with `alt`. */
 typedef struct {
   gint     code;
   gunichar ch;
@@ -80,6 +81,11 @@ gboolean ui_read_key (WINDOW *window, gint wait_ms, UiKey *key);
 
 /* Writes `text` in exactly `cells` cells at (y, x), cut or filled. */
 void ui_put (WINDOW *window, gint y, gint x, const gchar *text, gint cells);
+
+/* Over `text`, written at (y, x) from its cell `left` on in `cells` cells:
+ * every place where `wanted` is, in the colour of what was looked for. */
+void ui_show_found (WINDOW *window, gint y, gint x, const gchar *text,
+                    gint left, gint cells, const gchar *wanted);
 
 /* A frame of `height` rows and `width` cells whose corner is at (y, x). Its
  * lines are letters of UTF-8, not the terminal's own drawing set, which
@@ -136,6 +142,17 @@ gint ui_menu_at (const UiMenu *menus, gint n_menus, gint x);
 /* Opens menu `*open` under the bar; Left and Right go to the others, and
  * `*open` says which one was last. The id of the item chosen, or 0. */
 gint ui_menu_run (const UiMenu *menus, gint n_menus, gint *open);
+
+/* A list one searches by typing. */
+typedef struct {
+  const gchar *label;
+  const gchar *keys;          /* at the right; or NULL */
+  const gchar *group;         /* stepping back, before the keys; or NULL */
+  const gchar *others;        /* other words that find it; or NULL */
+  const gchar *note;          /* told below while it is the chosen one */
+} UiFindItem;
+/* The item, or -1 for Esc. */
+gint ui_find (const gchar *title, const UiFindItem *items, gint n_items);
 
 /* A list to choose from; `keys`, if not NULL, is shown at the right of each
  * item (may hold NULLs). The item, or -1 for Esc. */

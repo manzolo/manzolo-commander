@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.29.0',
+  version: '0.30.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -127,7 +127,7 @@ core_dep = declare_dependency(
 ncurses = dependency('ncursesw', required: false)
 if ncurses.found() and not on_windows
   tui_core = static_library('commander-tui',
-    'tui/pane.c', 'tui/text.c', 'tui/viewer.c', 'tui/ui.c',
+    'tui/pane.c', 'tui/preview.c', 'tui/text.c', 'tui/viewer.c', 'tui/ui.c',
     c_args: '-DMC_NO_GTK',
     dependencies: [engine_dep, ncurses],
   )
@@ -187,7 +187,7 @@ if ncurses.found() and not on_windows
   # where there is none.
   test('tui-session', find_program('tests' / 'tui-session.sh'),
     args: [mcommander],
-    timeout: 120,
+    timeout: 240,
     suite: 'core',
   )
 endif

@@ -158,7 +158,7 @@ key Enter
 is_file "$work/left/dir1/inside.txt"
 # Without the function keys: Esc opens the menus, the arrows go from one to
 # the next, Esc closes them.
-on_screen "Esc or F9: the menus"
+on_screen "Esc: menus   Ctrl+P: find a command"
 key Escape; on_screen "Put back from the wastebasket"
 key Right; on_screen "Mark by name"; not_on_screen "Put back from the wastebasket"
 key Left; on_screen "Put back from the wastebasket"
@@ -387,6 +387,70 @@ for _ in 1 2 3 4 5 6; do
 done
 type_text "C"; key Enter
 on_screen "Colours for a light terminal"
+key C-l; on_screen "Folder:"; type_text "$work/left"; key Enter
+on_screen "left "
+
+echo "- the filter: / shows only what matches, and nothing hidden is touched"
+mkdir "$work/many"
+for n in 1 2; do seq -f "report $n, line %g" 60 > "$work/many/report-$n.txt"; done
+echo "a note" > "$work/many/notes.txt"
+printf '\0\1\2' > "$work/many/raw.bin"
+key C-l; on_screen "Folder:"; type_text "$work/many"; key Enter
+on_screen "Files: 4"
+type_text "/"; on_screen "Filter:"; on_screen "4/4"
+type_text "REP"
+on_screen "2/4"
+on_screen "report-1.txt"
+not_on_screen "notes.txt"
+key IC IC                 # both marked
+on_screen "2 marked"
+key BSpace BSpace BSpace; type_text "note"
+on_screen "1/4"
+on_screen "marked behind the filter: 2"
+key F8                    # the cursor is on notes.txt, which is not marked
+on_screen "What is marked is hidden by the filter"
+not_on_screen "wastebasket?"
+is_file "$work/many/notes.txt"
+type_text "zz"; on_screen "No name like this here"
+key Enter; on_screen "0/4"        # and not ".."
+key Escape
+on_screen "2 marked"
+on_screen "raw.bin"
+type_text "*"; type_text "*"; type_text "-"; on_screen "Names ("; type_text "*"; key Enter
+
+echo "- the preview follows the cursor, and says where copies go"
+key M-p
+on_screen "F5 and F6 to:"
+type_text "report-1"; key Escape
+on_screen "report 1, line 1 "
+on_screen "of 60"
+key M-Down M-Down
+on_screen " 3–"
+not_on_screen "report 1, line 2 "
+key Down
+on_screen "report 2, line 1 "
+type_text "raw"; key Escape
+on_screen "Not a text."
+t resize-window -x 70 -y 30 2> /dev/null && {
+    on_screen "Not a text."; on_screen "notes.txt"; t resize-window -x 100 -y 30; }
+key Tab
+not_on_screen "F5 and F6 to:"
+key Tab
+
+echo "- Ctrl+P finds a command"
+key C-p
+on_screen "Find a command"
+type_text "hidden"
+on_screen "Alt+H"
+not_on_screen "Shift+F8"
+key C-u; type_text "copy"
+on_screen "On: raw.bin → "
+key Enter
+on_screen "Copy “raw.bin” to:"
+key Escape
+key C-p; type_text "no such thing"; on_screen "No command like this"
+key Enter Escape
+on_screen "F10 Quit"
 key C-l; on_screen "Folder:"; type_text "$work/left"; key Enter
 on_screen "left "
 

@@ -1,11 +1,13 @@
 /* test-tui.c - the terminal program without a terminal: the list of a panel,
  * the text cut to the cells of a screen, the file read to be looked at. */
 #include "pane.h"
+#include "preview.h"
 #include "text.h"
 #include "viewer.h"
 
 #include <glib/gstdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static gchar *
 make_tree (void)
@@ -358,6 +360,206 @@ test_document (void)
   tui_document_free (document);
 }
 
+/* The names of what a command would work on, "a b". */
+static void
+assert_targets (TuiPane *pane, const gchar *expected)
+{
+  GPtrArray *targets = tui_pane_targets (pane);
+  GString   *names = g_string_new (NULL);
+  guint      i;
+
+  for (i = 0; i < targets->len; i++)
+    g_string_append_printf (names, "%s%s", i > 0 ? " " : "",
+                            ((McEntry *) targets->pdata[i])->name);
+  g_assert_cmpstr (names->str, ==, expected);
+  g_string_free (names, TRUE);
+  g_ptr_array_unref (targets);
+}
+
+static void
+test_pane_filter (void)
+{
+  gchar   *dir = make_tree ();
+  gchar   *uri = g_filename_to_uri (dir, NULL, NULL);
+  gchar   *inside = g_strconcat (uri, "/zeta-folder", NULL);
+  TuiPane *pane = tui_pane_new ();
+
+  g_assert_true (tui_pane_load (pane, uri, NULL, NULL));
+  g_assert_cmpuint (tui_pane_unfiltered (pane), ==, 5);
+
+  /* A piece of the name, whatever the case; the cursor goes to the first
+   * that matches, not to "..", and stays on its file while it is there. */
+  tui_pane_set_filter (pane, "TA");
+  assert_names (pane, ".. zeta-folder beta.txt delta.PDF");
+  g_assert_cmpstr (tui_pane_current (pane)->name, ==, "zeta-folder");
+  g_assert_cmpuint (tui_pane_unfiltered (pane), ==, 5);
+  g_assert_true (tui_pane_move_to_name (pane, "delta.PDF"));
+  tui_pane_set_filter (pane, "lta");
+  assert_names (pane, ".. delta.PDF");
+  g_assert_cmpstr (tui_pane_current (pane)->name, ==, "delta.PDF");
+  /* A kind of file; hidden ones stay hidden. */
+  tui_pane_set_filter (pane, "*.pdf;*.txt");
+  assert_names (pane, ".. Alpha.txt beta.txt delta.PDF gamma.pdf");
+  tui_pane_set_filter (pane, "hidden");
+  assert_names (pane, "..");
+  assert_targets (pane, "");
+
+  /* Marked, then hidden by the filter: not counted, not given to a command,
+   * and the one under the cursor is not taken instead. */
+  tui_pane_set_filter (pane, NULL);
+  g_assert_cmpuint (tui_pane_mark_matching (pane, "*.pdf", TRUE), ==, 2);
+  tui_pane_set_filter (pane, "beta");
+  assert_names (pane, ".. beta.txt");
+  g_assert_cmpstr (tui_pane_current (pane)->name, ==, "beta.txt");
+  g_assert_cmpuint (tui_pane_marked_count (pane), ==, 0);
+  g_assert_cmpuint (tui_pane_marked_hidden (pane), ==, 2);
+  assert_targets (pane, "");
+  /* One that is seen is marked: that one alone. */
+  tui_pane_toggle_mark (pane, pane->cursor);
+  assert_targets (pane, "beta.txt");
+  g_assert_cmpuint (tui_pane_marked_size (pane), ==,
+                    tui_pane_current (pane)->size);
+  /* Read again it keeps the filter and all the marks; what clears the marks
+   * after a copy leaves those that were not part of it. */
+  tui_pane_reload (pane);
+  assert_names (pane, ".. *beta.txt");
+  g_assert_cmpuint (tui_pane_marked_hidden (pane), ==, 2);
+  tui_pane_clear_marks (pane);
+  tui_pane_set_filter (pane, NULL);
+  assert_names (pane, ".. zeta-folder Alpha.txt beta.txt *delta.PDF *gamma.pdf");
+  assert_targets (pane, "delta.PDF gamma.pdf");
+
+  /* Another folder begins without. */
+  tui_pane_set_filter (pane, "zeta");
+  g_assert_true (tui_pane_load (pane, inside, NULL, NULL));
+  g_assert_null (pane->filter);
+
+  tui_pane_free (pane);
+  remove_tree (dir);
+  g_free (inside);
+  g_free (uri);
+  g_free (dir);
+}
+
+static void
+test_match_rank (void)
+{
+  g_assert_cmpint (tui_match_rank ("Copia…", "Copia… File Copy…", "cop"), ==, 0);
+  g_assert_cmpint (tui_match_rank ("Nuova cartella…", "Nuova cartella… File",
+                                   "CART"), ==, 1);
+  g_assert_cmpint (tui_match_rank ("Copia…", "Copia… File Copy…", "copy"), ==, 2);
+  /* Every word, in any order. */
+  g_assert_cmpint (tui_match_rank ("Sort by size", "Sort by size Panel",
+                                   "size sort"), ==, 2);
+  g_assert_cmpint (tui_match_rank ("Sort by size", "Sort by size Panel",
+                                   "sort date"), ==, -1);
+  g_assert_cmpint (tui_match_rank ("Quit", "Quit File", ""), ==, 0);
+}
+
+/* Waits for what is being read. */
+static void
+settle (TuiPreview *preview)
+{
+  gint64 until = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+
+  while (tui_preview_tick (preview))
+    {
+      g_assert_cmpint (g_get_monotonic_time (), <, until);
+      g_usleep (5000);
+    }
+}
+
+static void
+test_preview (void)
+{
+  gchar      *dir = make_tree ();
+  gchar      *uri = g_filename_to_uri (dir, NULL, NULL);
+  gchar      *path = g_build_filename (dir, "long.txt", NULL);
+  gchar      *pipe_path = g_build_filename (dir, "pipe", NULL);
+  gchar      *bytes_path = g_build_filename (dir, "bytes.bin", NULL);
+  GString    *text = g_string_new (NULL);
+  TuiPane    *pane = tui_pane_new ();
+  TuiPreview *preview = tui_preview_new ();
+  McEntry    *remote;
+  gint        i;
+
+  for (i = 1; i <= 30000; i++)
+    g_string_append_printf (text, "line %d of it\n", i);
+  g_assert_cmpuint (text->len, >, TUI_PREVIEW_LIMIT);
+  g_assert_true (g_file_set_contents (path, text->str, -1, NULL));
+  g_assert_true (g_file_set_contents (bytes_path, "AB\0\1", 4, NULL));
+  g_assert_cmpint (mkfifo (pipe_path, 0600), ==, 0);
+  g_assert_true (tui_pane_load (pane, uri, NULL, NULL));
+
+  /* On "..": nothing. */
+  tui_preview_aim (preview, NULL, FALSE);
+  g_assert_false (tui_preview_tick (preview));
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_NOTHING);
+
+  /* A long text: its beginning, and that there is more. */
+  g_assert_true (tui_pane_move_to_name (pane, "long.txt"));
+  tui_preview_aim (preview, tui_pane_current (pane), FALSE);
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_LOADING);
+  settle (preview);
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_TEXT);
+  g_assert_true (preview->cut);
+  g_assert_cmpstr (preview->lines->pdata[0], ==, "line 1 of it");
+  g_assert_cmpuint (preview->lines->len, <, 30000);
+  /* Moved in it, never out of it; aimed again at the same, it stays. */
+  tui_preview_move (preview, 5, 10);
+  tui_preview_aim (preview, tui_pane_current (pane), FALSE);
+  g_assert_cmpint (preview->top, ==, 5);
+  tui_preview_move (preview, -50, 10);
+  g_assert_cmpint (preview->top, ==, 0);
+  tui_preview_move (preview, 1000000, 10);
+  g_assert_cmpint (preview->top, ==, (gint) preview->lines->len - 10);
+
+  /* Left while it is being read: what comes is of the last one. */
+  tui_preview_aim (preview, tui_pane_entry (pane, 1), FALSE);
+  while (preview->job == NULL && tui_preview_tick (preview))
+    g_usleep (5000);
+  g_assert_true (tui_pane_move_to_name (pane, "bytes.bin"));
+  tui_preview_aim (preview, tui_pane_current (pane), FALSE);
+  settle (preview);
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_FACTS);
+  g_assert_cmpstr (preview->entry->name, ==, "bytes.bin");
+  g_assert_null (preview->lines);
+
+  /* A pipe nobody writes to: told, not waited for. */
+  g_assert_true (tui_pane_move_to_name (pane, "pipe"));
+  tui_preview_aim (preview, tui_pane_current (pane), FALSE);
+  settle (preview);
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_SPECIAL);
+
+  /* A server is left alone. */
+  remote = mc_entry_copy (tui_pane_current (pane));
+  g_free (remote->uri);
+  remote->uri = g_strdup ("sftp://nobody@nowhere.invalid/file");
+  tui_preview_aim (preview, remote, FALSE);
+  g_assert_false (tui_preview_tick (preview));
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_REMOTE);
+  mc_entry_free (remote);
+
+  /* Gone in the meantime: the reason. */
+  g_assert_true (tui_pane_move_to_name (pane, "bytes.bin"));
+  g_assert_cmpint (g_unlink (bytes_path), ==, 0);
+  tui_preview_aim (preview, tui_pane_current (pane), FALSE);
+  settle (preview);
+  g_assert_cmpint (preview->kind, ==, TUI_PREVIEW_ERROR);
+  g_assert_nonnull (preview->error);
+
+  g_assert_cmpint (g_unlink (pipe_path), ==, 0);
+  tui_preview_free (preview);
+  tui_pane_free (pane);
+  g_string_free (text, TRUE);
+  remove_tree (dir);
+  g_free (bytes_path);
+  g_free (pipe_path);
+  g_free (path);
+  g_free (uri);
+  g_free (dir);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -365,6 +567,9 @@ main (int argc, char **argv)
   mc_vfs_init ();
   g_test_add_func ("/tui/pane/list", test_pane_list);
   g_test_add_func ("/tui/pane/marks", test_pane_marks);
+  g_test_add_func ("/tui/pane/filter", test_pane_filter);
+  g_test_add_func ("/tui/match", test_match_rank);
+  g_test_add_func ("/tui/preview", test_preview);
   g_test_add_func ("/tui/pane/move", test_pane_move);
   g_test_add_func ("/tui/text", test_text);
   g_test_add_func ("/tui/document", test_document);

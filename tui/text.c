@@ -215,6 +215,37 @@ tui_wrap (const gchar *text, gint cells)
   return (gchar **) g_ptr_array_free (lines, FALSE);
 }
 
+gint
+tui_match_rank (const gchar *label, const gchar *all, const gchar *typed)
+{
+  gchar  *in = g_utf8_casefold (all, -1);
+  gchar  *name = g_utf8_casefold (label, -1);
+  gchar  *folded = g_utf8_casefold (typed, -1);
+  gchar **words;
+  gint    rank = 2, i;
+
+  g_strstrip (folded);
+  words = g_strsplit (folded, " ", -1);
+  for (i = 0; words[i] != NULL; i++)
+    if (strstr (in, words[i]) == NULL)
+      rank = -1;
+  if (rank >= 0)
+    {
+      gchar *inside = g_strconcat (" ", folded, NULL);
+
+      if (g_str_has_prefix (name, folded))
+        rank = 0;
+      else if (strstr (name, inside) != NULL)
+        rank = 1;
+      g_free (inside);
+    }
+  g_strfreev (words);
+  g_free (folded);
+  g_free (name);
+  g_free (in);
+  return rank;
+}
+
 gchar *
 tui_format_size (guint64 bytes)
 {

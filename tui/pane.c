@@ -25,6 +25,7 @@ tui_pane_free (TuiPane *pane)
   g_ptr_array_unref (pane->all);
   g_hash_table_unref (pane->marked);
   g_free (pane->uri);
+  g_free (pane->filter);
   g_free (pane);
 }
 
@@ -41,17 +42,50 @@ compare_rows (gconstpointer a, gconstpointer b, gpointer user_data)
 static void
 arrange (TuiPane *pane)
 {
-  guint i;
+  McNameMatch *match = pane->filter != NULL ? mc_name_match_new (pane->filter)
+                                            : NULL;
+  guint        i;
 
   g_ptr_array_set_size (pane->rows, 0);
   for (i = 0; i < pane->all->len; i++)
     {
       McEntry *entry = g_ptr_array_index (pane->all, i);
 
-      if (pane->show_hidden || !entry->is_hidden)
+      if ((pane->show_hidden || !entry->is_hidden) &&
+          (match == NULL || mc_name_match_test (match, entry->name)))
         g_ptr_array_add (pane->rows, entry);
     }
+  if (match != NULL)
+    mc_name_match_free (match);
   g_ptr_array_sort_with_data (pane->rows, compare_rows, pane);
+}
+
+void
+tui_pane_set_filter (TuiPane *pane, const gchar *text)
+{
+  const McEntry *current = tui_pane_current (pane);
+  gchar         *name = current != NULL ? g_strdup (current->name) : NULL;
+  gchar         *copy = g_strdup (text);
+
+  g_free (pane->filter);
+  pane->filter = copy;
+  arrange (pane);
+  if (!tui_pane_move_to_name (pane, name))
+    tui_pane_move_to (pane, copy != NULL && *copy != '\0' && pane->has_parent
+                                ? 1 : 0);
+  g_free (name);
+}
+
+guint
+tui_pane_unfiltered (const TuiPane *pane)
+{
+  guint i, n = 0;
+
+  for (i = 0; i < pane->all->len; i++)
+    if (pane->show_hidden ||
+        !((McEntry *) g_ptr_array_index (pane->all, i))->is_hidden)
+      n++;
+  return n;
 }
 
 gint
@@ -133,6 +167,9 @@ set_contents (TuiPane *pane, const gchar *uri, GPtrArray *entries)
   g_ptr_array_set_size (pane->rows, 0);
   g_ptr_array_unref (pane->all);
   pane->all = entries;
+  /* Read again it keeps its filter; another folder has none. */
+  if (g_strcmp0 (pane->uri, copy) != 0)
+    g_clear_pointer (&pane->filter, g_free);
   g_free (pane->uri);
   pane->uri = copy;
   pane->has_parent = parent != NULL;
@@ -148,6 +185,7 @@ tui_pane_load (TuiPane *pane, const gchar *uri, const gchar *on,
 
   if (entries == NULL)
     return FALSE;
+  g_clear_pointer (&pane->filter, g_free);
   set_contents (pane, uri, entries);
   g_hash_table_remove_all (pane->marked);
   pane->cursor = 0;
@@ -197,9 +235,13 @@ tui_pane_reload (TuiPane *pane)
     {
       gboolean there = FALSE;
 
-      for (i = 0; i < pane->rows->len && !there; i++)
-        there = strcmp (((McEntry *) g_ptr_array_index (pane->rows, i))->name,
-                        key) == 0;
+      for (i = 0; i < pane->all->len && !there; i++)
+        {
+          const McEntry *entry = g_ptr_array_index (pane->all, i);
+
+          there = (pane->show_hidden || !entry->is_hidden) &&
+                  strcmp (entry->name, key) == 0;
+        }
       if (!there)
         g_hash_table_iter_remove (&iter);
     }
@@ -355,13 +397,28 @@ tui_pane_invert_marks (TuiPane *pane)
 void
 tui_pane_clear_marks (TuiPane *pane)
 {
-  g_hash_table_remove_all (pane->marked);
+  guint i;
+
+  for (i = 0; i < pane->rows->len; i++)
+    g_hash_table_remove (pane->marked,
+                         ((McEntry *) g_ptr_array_index (pane->rows, i))->name);
 }
 
 guint
 tui_pane_marked_count (const TuiPane *pane)
 {
-  return g_hash_table_size (pane->marked);
+  guint i, n = 0;
+
+  for (i = 0; i < pane->rows->len; i++)
+    n += g_hash_table_contains (
+        pane->marked, ((McEntry *) g_ptr_array_index (pane->rows, i))->name);
+  return n;
+}
+
+guint
+tui_pane_marked_hidden (const TuiPane *pane)
+{
+  return g_hash_table_size (pane->marked) - tui_pane_marked_count (pane);
 }
 
 guint64
@@ -394,7 +451,8 @@ tui_pane_targets (const TuiPane *pane)
       if (g_hash_table_contains (pane->marked, entry->name))
         g_ptr_array_add (targets, mc_entry_copy (entry));
     }
-  if (targets->len == 0 && tui_pane_current (pane) != NULL)
+  if (targets->len == 0 && tui_pane_marked_hidden (pane) == 0 &&
+      tui_pane_current (pane) != NULL)
     g_ptr_array_add (targets, mc_entry_copy (tui_pane_current (pane)));
   return targets;
 }

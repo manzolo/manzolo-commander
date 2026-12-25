@@ -23,6 +23,9 @@ colour_of (const gchar *hex)
 #undef STEP
 }
 
+/* Codes of our own, above those of curses. */
+enum { ALT_UP = 1000, ALT_DOWN, ALT_PPAGE, ALT_NPAGE };
+
 static gchar   *the_accent;
 static UiScheme the_scheme;
 
@@ -113,6 +116,12 @@ ui_init (const gchar *accent, UiScheme scheme)
       use_default_colors ();
       set_colours ();
     }
+  /* Not every terminal's description has these: without them the end of
+   * the sequence would be taken for letters. */
+  define_key ("\033[1;3A", ALT_UP);
+  define_key ("\033[1;3B", ALT_DOWN);
+  define_key ("\033[5;3~", ALT_PPAGE);
+  define_key ("\033[6;3~", ALT_NPAGE);
   mouseinterval (0);
   mousemask (BUTTON1_PRESSED | BUTTON3_PRESSED | BUTTON4_PRESSED
 #ifdef BUTTON5_PRESSED
@@ -215,7 +224,14 @@ ui_read_key (WINDOW *window, gint wait_ms, UiKey *key)
     return FALSE;
   if (result == KEY_CODE_YES)
     {
+      static const gint plain[] = { KEY_UP, KEY_DOWN, KEY_PPAGE, KEY_NPAGE };
+
       key->code = (gint) got;
+      if (got >= ALT_UP && got <= ALT_NPAGE)
+        {
+          key->code = plain[got - ALT_UP];
+          key->alt = TRUE;
+        }
       return TRUE;
     }
   if (got == 0x1b)
@@ -249,6 +265,49 @@ ui_put (WINDOW *window, gint y, gint x, const gchar *text, gint cells)
   fitted = tui_fit (text, cells);
   mvwaddstr (window, y, x, fitted);
   g_free (fitted);
+}
+
+void
+ui_show_found (WINDOW *window, gint y, gint x, const gchar *text, gint left,
+               gint cells, const gchar *wanted)
+{
+  gchar       *folded;
+  glong        n;
+  const gchar *p;
+
+  if (wanted == NULL || *wanted == '\0')
+    return;
+  folded = g_utf8_casefold (wanted, -1);
+  n = g_utf8_strlen (wanted, -1);
+  for (p = text; *p != '\0'; p = g_utf8_next_char (p))
+    {
+      const gchar *end = p;
+      gchar       *piece, *piece_folded;
+      glong        k;
+
+      for (k = 0; k < n && *end != '\0'; k++)
+        end = g_utf8_next_char (end);
+      if (k < n)
+        break;
+      piece = g_strndup (p, (gsize) (end - p));
+      piece_folded = g_utf8_casefold (piece, -1);
+      if (strcmp (piece_folded, folded) == 0)
+        {
+          gchar *before = g_strndup (text, (gsize) (p - text));
+          gint   at = tui_width (before) - left;
+
+          if (at >= 0 && at + tui_width (piece) <= cells)
+            {
+              wattrset (window, COLOR_PAIR (UI_FOUND));
+              mvwaddstr (window, y, x + at, piece);
+              wattrset (window, A_NORMAL);
+            }
+          g_free (before);
+        }
+      g_free (piece_folded);
+      g_free (piece);
+    }
+  g_free (folded);
 }
 
 void
@@ -612,6 +671,132 @@ ui_wait (const gchar *title, const gchar *line, UiWork work, gpointer data)
 }
 
 gint
+ui_find (const gchar *title, const UiFindItem *items, gint n_items)
+{
+  GString *typed = g_string_new (NULL);
+  gint    *found = g_new (gint, MAX (1, n_items));
+  gint     chosen = 0, top = 0, result = -2, i;
+
+  while (result == -2)
+    {
+      gint    n = 0, rank, inner, rows, key_cells = 0;
+      gint    width = MIN (COLS - 2, 68), height = MIN (LINES - 2, n_items + 6);
+      WINDOW *window;
+      UiKey   key;
+
+      height = MIN (height, 18);
+      /* Best first; those equally good as they are in the menus. */
+      for (rank = 0; rank <= 2; rank++)
+        for (i = 0; i < n_items; i++)
+          {
+            gchar *all = g_strjoin (" ", items[i].label,
+                                    items[i].group != NULL ? items[i].group : "",
+                                    items[i].others != NULL ? items[i].others : "",
+                                    NULL);
+
+            if (tui_match_rank (items[i].label, all, typed->str) == rank)
+              found[n++] = i;
+            g_free (all);
+          }
+      for (i = 0; i < n_items; i++)
+        if (items[i].keys != NULL)
+          key_cells = MAX (key_cells, tui_width (items[i].keys));
+      chosen = CLAMP (chosen, 0, MAX (0, n - 1));
+      window = ui_box (title, height, width, &inner);
+      rows = getmaxy (window) - 6;
+      if (chosen < top)
+        top = chosen;
+      if (chosen >= top + rows)
+        top = chosen - rows + 1;
+      top = CLAMP (top, 0, MAX (0, n - rows));
+
+      wattrset (window, A_UNDERLINE);
+      ui_put (window, 1, 2, "", inner);
+      {
+        gchar *shown = tui_width (typed->str) < inner
+            ? g_strdup (typed->str) : tui_fit_end (typed->str, inner - 1);
+
+        mvwaddstr (window, 1, 2, shown);
+        wattrset (window, COLOR_PAIR (UI_BAR));
+        waddstr (window, " ");              /* where the next letter goes */
+        g_free (shown);
+      }
+      wattrset (window, A_NORMAL);
+      for (i = 0; i < rows && top + i < n; i++)
+        {
+          const UiFindItem *item = &items[found[top + i]];
+          gboolean          on = top + i == chosen;
+          gint              group_w = item->group != NULL
+                                          ? tui_width (item->group) + 2 : 0;
+          gint              label_w = inner - key_cells - 2 - group_w;
+
+          wattrset (window, on ? COLOR_PAIR (UI_BAR) | A_BOLD : A_NORMAL);
+          ui_put (window, 3 + i, 1, "", inner + 2);
+          ui_put (window, 3 + i, 2, item->label, label_w);
+          if (!on)
+            {
+              gchar *fitted = tui_fit (item->label, label_w);
+
+              ui_show_found (window, 3 + i, 2, fitted, 0, label_w, typed->str);
+              g_free (fitted);
+            }
+          wattrset (window, on ? COLOR_PAIR (UI_BAR) : ui_faint ());
+          if (item->group != NULL)
+            mvwaddstr (window, 3 + i, 2 + label_w + 2, item->group);
+          if (item->keys != NULL)
+            mvwaddstr (window, 3 + i, 2 + inner - tui_width (item->keys),
+                       item->keys);
+          wattrset (window, A_NORMAL);
+        }
+      wattrset (window, ui_faint ());
+      if (n == 0)
+        ui_put (window, 3, 2, _("No command like this"), inner);
+      else if (items[found[chosen]].note != NULL)
+        ui_put (window, getmaxy (window) - 2, 2, items[found[chosen]].note,
+                inner);
+      wattrset (window, A_NORMAL);
+      wrefresh (window);
+
+      ui_read_key (window, -1, &key);
+      if (key.code == UI_KEY_ESC || key.code == KEY_F (10) ||
+          key.code == KEY_F (9))
+        result = -1;
+      else if (key.code == KEY_ENTER ||
+               (key.code == 0 && (key.ch == '\r' || key.ch == '\n')))
+        {
+          if (n > 0)
+            result = found[chosen];
+        }
+      else if (key.code == KEY_UP)
+        chosen--;
+      else if (key.code == KEY_DOWN)
+        chosen++;
+      else if (key.code == KEY_PPAGE)
+        chosen -= rows;
+      else if (key.code == KEY_NPAGE)
+        chosen += rows;
+      else if (key.code == KEY_BACKSPACE ||
+               (key.code == 0 && (key.ch == 127 || key.ch == 8)))
+        {
+          if (typed->len > 0)
+            g_string_truncate (typed, (gsize) (g_utf8_find_prev_char (
+                typed->str, typed->str + typed->len) - typed->str));
+          chosen = 0;
+        }
+      else if (key.code == 0 && key.ch == 21)     /* Ctrl+U */
+        g_string_truncate (typed, 0), chosen = 0;
+      else if (key.code == 0 && !key.alt && g_unichar_isprint (key.ch))
+        g_string_append_unichar (typed, key.ch), chosen = 0;
+      delwin (window);
+      touchwin (stdscr);
+      wnoutrefresh (stdscr);
+    }
+  g_free (found);
+  g_string_free (typed, TRUE);
+  return result;
+}
+
+gint
 ui_pick (const gchar *title, const gchar *const *items,
          const gchar *const *keys, gint n_items, gint preset)
 {
@@ -757,12 +942,17 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
     {
       gboolean said = note != NULL && *note != '\0';
       gint     room = COLS - end - 3;
-      gchar   *text = g_strdup_printf (" %s ", said ? note
-                                                    : _("Esc or F9: the menus"));
-      gint     cells = MIN (tui_width (text), room);
+      const gchar *hint = _("Esc: menus   Ctrl+P: find a command");
+      gchar   *text;
+      gint     cells;
       attr_t   look = !said ? ui_band (UI_MENU_FAINT)
                     : ui_band (note_is_error ? UI_MENU_ALERT : UI_MENU) | A_BOLD;
 
+      /* Whole, or the short one: half a hint tells nothing. */
+      if (tui_width (hint) + 2 > room)
+        hint = _("Esc: menus");
+      text = g_strdup_printf (" %s ", said ? note : hint);
+      cells = MIN (tui_width (text), room);
       if (open < 0 || said)
         {
           attrset (look);

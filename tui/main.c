@@ -4,6 +4,7 @@
 #include "ui.h"
 #include "pane.h"
 #include "places.h"
+#include "preview.h"
 #include "text.h"
 #include "viewer.h"
 
@@ -47,6 +48,7 @@ typedef struct {
   gint        menu_open;      /* the menu F9 opens: the last one used */
   gchar      *free_uri[2];    /* the folder free_text[] was asked for */
   gchar      *free_text[2];   /* "12.3 GB free", or NULL */
+  TuiPreview *preview;        /* in the place of the other panel, or NULL */
 } App;
 
 static volatile sig_atomic_t asked_to_end;
@@ -269,25 +271,59 @@ save_state (App *app)
 
 /* ---- drawing ------------------------------------------------------------- */
 
-/* Where a panel is on the screen: its left edge, its width, and how many
- * rows of files it shows. Above it the menus; in it a frame, the names of
- * the columns, the files, a line, and a row that tells of the file under the
- * cursor; below, the keys. */
+/* Where a panel is on the screen. Above the panels the menus; in each a
+ * frame, the names of the columns, the files, and two rows that tell of the
+ * file under the cursor and of what is marked; below, the keys. */
 #define PANE_TOP 1
-#define FIRST_ROW (PANE_TOP + 2)
 
-static void
-layout (gint which, gint *x, gint *width, gint *rows)
+typedef struct {
+  gint x, y, width, height;
+} Area;
+
+/* The rows of files, and where the first one is. */
+#define AREA_ROWS(area) ((area).height - 5)
+#define AREA_FIRST(area) ((area).y + 2)
+
+/* The preview takes the place of the panel one is not in; where two side by
+ * side would be too narrow to read, it goes under the list. */
+static Area
+area_of (const App *app, gint which)
 {
-  *x = which == 0 ? 0 : COLS / 2;
-  *width = which == 0 ? COLS / 2 : COLS - COLS / 2;
-  *rows = LINES - 7;
+  gint height = LINES - 2;
+  Area area = { which == 0 ? 0 : COLS / 2, PANE_TOP,
+                which == 0 ? COLS / 2 : COLS - COLS / 2, height };
+
+  if (app->preview != NULL && COLS < 80 && height >= 16)
+    {
+      area.x = 0;
+      area.width = COLS;
+      area.y = which == app->active ? PANE_TOP : PANE_TOP + height / 2;
+      area.height = which == app->active ? height / 2 : height - height / 2;
+    }
+  return area;
 }
 
-static const gchar *
-sort_arrow (const TuiPane *pane)
+/* After something was made or renamed: the cursor on it, also when the
+ * filter would hide it. */
+static void
+show_name (App *app, const gchar *name)
 {
-  return pane->descending ? "▼" : "▲";
+  TuiPane *pane = here (app);
+
+  if (tui_pane_move_to_name (pane, name) || pane->filter == NULL)
+    return;
+  tui_pane_set_filter (pane, NULL);
+  tui_pane_move_to_name (pane, name);
+}
+
+/* The marked files are all behind the filter: nothing is done, and it is
+ * said why. */
+static void
+say_marks_hidden (App *app)
+{
+  if (tui_pane_marked_hidden (here (app)) > 0)
+    say (app, TRUE, "%s",
+         _("What is marked is hidden by the filter: Esc shows it"));
 }
 
 /* How much room is left on the disk of a folder of this computer: asked for
@@ -387,14 +423,22 @@ marked_line (App *app, const TuiPane *pane)
   return text;
 }
 
+static const gchar *
+sort_arrow (const TuiPane *pane)
+{
+  return pane->descending ? "▼" : "▲";
+}
+
 static void
 draw_pane (App *app, gint which)
 {
   TuiPane *pane = app->pane[which];
   gboolean active = which == app->active;
-  gint     x, width, rows, inner, cx, cw, name_w, date_w, count, i;
-  gint     bottom = LINES - 2, detail = LINES - 4, summary = LINES - 3;
-  gint     head = PANE_TOP + 1;
+  Area     area = area_of (app, which);
+  gint     x = area.x, width = area.width, rows = AREA_ROWS (area);
+  gint     inner, cx, cw, name_w, date_w, count, i;
+  gint     head = area.y + 1, first = AREA_FIRST (area);
+  gint     detail = area.y + area.height - 3, summary = detail + 1;
   gint     n_folders = 0, n_files = 0;
   gboolean with_size;
   gchar   *text, *location;
@@ -403,7 +447,6 @@ draw_pane (App *app, gint which)
   attr_t   faint = ui_faint ();
   attr_t   band = ui_band (UI_BAND), sorted = ui_band (UI_BAND_TEXT);
 
-  layout (which, &x, &width, &rows);
   inner = width - 2;
   /* A cell of air at each side: the first one says which rows are marked. */
   cx = x + 2;
@@ -417,7 +460,7 @@ draw_pane (App *app, gint which)
   count = tui_pane_count (pane);
 
   attron (frame);
-  ui_frame (stdscr, PANE_TOP, x, bottom - PANE_TOP + 1, width);
+  ui_frame (stdscr, area.y, x, area.height, width);
   attroff (frame);
 
   /* Where one is, in the frame: the end of the path if it is long. */
@@ -431,7 +474,7 @@ draw_pane (App *app, gint which)
       text = cut;
     }
   attrset (active ? frame | A_BOLD : band);
-  mvaddstr (PANE_TOP, x + 3, text);
+  mvaddstr (area.y, x + 3, text);
   attrset (A_NORMAL);
   g_free (text);
   g_free (location);
@@ -479,7 +522,7 @@ draw_pane (App *app, gint which)
 
   for (i = 0; i < rows; i++)
     {
-      gint           row = pane->top + i, y = FIRST_ROW + i;
+      gint           row = pane->top + i, y = first + i;
       const McEntry *entry = tui_pane_entry (pane, row);
       gboolean       up = entry == NULL && row < count;
       gboolean       on = row == pane->cursor && row < count;
@@ -539,6 +582,14 @@ draw_pane (App *app, gint which)
       attron (look);
       ui_put (stdscr, y, cx, name, name_w);
       attroff (look);
+      /* Why it is here: the piece of the name the filter found. */
+      if (!up && pane->filter != NULL && strpbrk (pane->filter, "*?;") == NULL)
+        {
+          gchar *fitted = tui_fit (name, name_w);
+
+          ui_show_found (stdscr, y, cx, fitted, 0, name_w, pane->filter);
+          g_free (fitted);
+        }
       /* Sizes and dates step back, beside the names: also those of a marked
        * row, which its dot and its name already tell. */
       attron (painted ? back : faint | back);
@@ -570,13 +621,17 @@ draw_pane (App *app, gint which)
    * "nothing": where they are not shown, that is what is said. */
   if (n_folders + n_files == 0 && count + 1 < rows)
     {
+      gboolean filtered = pane->filter != NULL && *pane->filter != '\0';
+
       attron (faint);
-      ui_put (stdscr, FIRST_ROW + count + 1, cx,
-              pane->show_hidden ? _("This folder is empty")
-                                : _("Nothing to show"), cw);
-      if (!pane->show_hidden && count + 2 < rows)
-        ui_put (stdscr, FIRST_ROW + count + 2, cx,
-                _("Alt+H shows the hidden files"), cw);
+      ui_put (stdscr, first + count + 1, cx,
+              filtered            ? _("No name like this here")
+              : pane->show_hidden ? _("This folder is empty")
+                                  : _("Nothing to show"), cw);
+      if ((filtered || !pane->show_hidden) && count + 2 < rows)
+        ui_put (stdscr, first + count + 2, cx,
+                filtered ? _("Esc shows them all again")
+                         : _("Alt+H shows the hidden files"), cw);
       attroff (faint);
     }
 
@@ -588,14 +643,42 @@ draw_pane (App *app, gint which)
 
       attron (frame | A_BOLD);
       for (i = 0; i < thumb; i++)
-        mvaddstr (FIRST_ROW + at + i, x + width - 1, "┃");
+        mvaddstr (first + at + i, x + width - 1, "┃");
       attroff (frame | A_BOLD);
     }
 
   /* Two rows at the foot. The first is of the file under the cursor: its
    * rights and its whole name, which the column may have cut, its size and
    * date; or the name being typed to find one. */
-  if (active && app->search != NULL)
+  if (pane->filter != NULL)
+    {
+      gchar *found = g_strdup_printf (" %u/%u ", pane->rows->len,
+                                      tui_pane_unfiltered (pane));
+      gint   found_w = tui_width (found), typed_w = inner - found_w;
+      attr_t told = COLOR_PAIR (UI_FRAME) | (active ? A_BOLD : 0);
+
+      text = g_strdup_printf (_(" Filter: %s"), pane->filter);
+      if (tui_width (text) > typed_w - 1)
+        {
+          gchar *cut = tui_fit_end (text, typed_w - 1);
+
+          g_free (text);
+          text = cut;
+        }
+      attron (told);
+      ui_put (stdscr, detail, x + 1, text, typed_w);
+      mvaddstr (detail, x + 1 + typed_w, found);
+      attroff (told);
+      if (active)
+        {
+          attron (COLOR_PAIR (UI_BAR));
+          mvaddstr (detail, x + 1 + tui_width (text), " ");
+          attroff (COLOR_PAIR (UI_BAR));
+        }
+      g_free (found);
+      g_free (text);
+    }
+  else if (active && app->search != NULL)
     {
       text = g_strdup_printf (_(" Name: %s"), app->search->str);
       attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
@@ -648,13 +731,19 @@ draw_pane (App *app, gint which)
   {
     const gchar *room = free_room (app, which);
     gint         room_w = room != NULL ? tui_width (room) + 1 : 0;
-    gboolean     marks = tui_pane_marked_count (pane) > 0;
+    guint        behind = tui_pane_marked_hidden (pane);
+    gboolean     marks = tui_pane_marked_count (pane) > 0 || behind > 0;
 
     if (marks)
       {
-        gchar *line = marked_line (app, pane);
+        gchar *line = tui_pane_marked_count (pane) > 0
+                          ? marked_line (app, pane) : g_strdup (" ");
+        gchar *more = behind > 0
+            ? g_strdup_printf (_("(marked behind the filter: %u) "), behind)
+            : g_strdup ("");
 
-        text = g_strconcat (" •", line, NULL);
+        text = g_strconcat (" •", line, more, NULL);
+        g_free (more);
         g_free (line);
       }
     else
@@ -793,6 +882,150 @@ draw_bar (void)
     }
 }
 
+/* The preview, in the place of the panel one is not in. That panel is still
+ * where copies go, so its folder is always told at the foot. */
+static void
+draw_preview (App *app)
+{
+  TuiPreview    *preview = app->preview;
+  const McEntry *entry = preview->entry;
+  Area           area = area_of (app, 1 - app->active);
+  gint           x = area.x, width = area.width, rows = AREA_ROWS (area);
+  gint           inner = width - 2, cx = x + 2, cw = inner - 2, i;
+  gint           first = AREA_FIRST (area);
+  gint           detail = area.y + area.height - 3;
+  gint           count = preview->lines != NULL ? (gint) preview->lines->len : 0;
+  attr_t         frame = ui_band (UI_BAND_RULE), band = ui_band (UI_BAND);
+  attr_t         faint = ui_faint ();
+  gchar         *text, *told = NULL, *where;
+  gint           told_look = 0;
+
+  attron (frame);
+  ui_frame (stdscr, area.y, x, area.height, width);
+  attroff (frame);
+  if (entry != NULL)
+    {
+      gchar *shown = shown_name (entry);
+      gchar *cut;
+
+      text = g_strdup_printf (" %s%s ", shown, entry->is_dir ? "/" : "");
+      cut = tui_width (text) > width - 6 ? tui_fit (text, width - 6)
+                                         : g_strdup (text);
+      attrset (band);
+      mvaddstr (area.y, x + 3, cut);
+      attrset (A_NORMAL);
+      g_free (cut);
+      g_free (text);
+      g_free (shown);
+    }
+  attrset (band);
+  ui_put (stdscr, area.y + 1, x + 1, "", inner);
+  ui_put (stdscr, area.y + 1, cx, _("Preview"), cw);
+  attrset (A_NORMAL);
+
+  tui_preview_move (preview, 0, rows);
+  switch (preview->kind)
+    {
+    case TUI_PREVIEW_TEXT:
+    case TUI_PREVIEW_FOLDER:
+      for (i = 0; i < rows && preview->top + i < count; i++)
+        {
+          const gchar *line = g_ptr_array_index (preview->lines,
+                                                 preview->top + i);
+          attr_t       look = preview->kind == TUI_PREVIEW_FOLDER &&
+                                      g_str_has_suffix (line, "/")
+                                  ? ui_dir () : A_NORMAL;
+
+          attron (look);
+          ui_put (stdscr, first + i, cx, line, cw);
+          attroff (look);
+        }
+      if (count == 0)
+        told = g_strdup (_("This folder is empty"));
+      break;
+    case TUI_PREVIEW_FACTS:
+      {
+        gchar *type = mc_entry_get_mime_type (entry);
+        gchar *size = tui_format_size (entry->size);
+        gchar *date = tui_format_date (entry->mtime, TRUE);
+        gchar *mode = mc_entry_format_mode (entry);
+
+        told = g_strdup_printf (_("Not a text.\n\nKind: %s\nSize: %s\n"
+                                  "Date: %s\nRights: %s\n\n"
+                                  "F3 shows its bytes"),
+                                type, size, date, mode);
+        g_free (mode);
+        g_free (date);
+        g_free (size);
+        g_free (type);
+      }
+      break;
+    case TUI_PREVIEW_SPECIAL:
+      told = g_strdup (_("Not a file to read: a device, a pipe or the like"));
+      break;
+    case TUI_PREVIEW_REMOTE:
+      told = g_strdup (entry->is_dir
+                           ? _("On a server: Enter opens the folder")
+                           : _("On a server: it is not read unless asked. "
+                               "F3 shows it"));
+      break;
+    case TUI_PREVIEW_ERROR:
+      told = g_strdup (preview->error);
+      told_look = COLOR_PAIR (UI_ALERT);
+      break;
+    case TUI_PREVIEW_LOADING:
+      /* Said only when it lasts: a word that comes and goes at every step
+       * is worse than nothing. */
+      if (g_get_monotonic_time () - preview->since > 500 * 1000)
+        told = g_strdup (_("Reading…"));
+      break;
+    case TUI_PREVIEW_NOTHING:
+      break;
+    }
+  if (told != NULL)
+    {
+      gchar **lines = tui_wrap (told, cw);
+
+      attron (told_look != 0 ? (attr_t) told_look : faint);
+      for (i = 0; lines[i] != NULL && i + 1 < rows; i++)
+        ui_put (stdscr, first + 1 + i, cx, lines[i], cw);
+      attroff ((attr_t) told_look | faint);
+      g_strfreev (lines);
+      g_free (told);
+    }
+
+  /* How far in it one is, and with which keys one moves. */
+  if (count > rows || preview->cut)
+    {
+      text = g_strdup_printf (
+          preview->cut ? _(" %d–%d of the first %d   Alt+↑ Alt+↓")
+                       : _(" %d–%d of %d   Alt+↑ Alt+↓"),
+          MIN (preview->top + 1, count), MIN (preview->top + rows, count),
+          count);
+      attron (faint);
+      ui_put (stdscr, detail, x + 1, text, inner);
+      attroff (faint);
+      g_free (text);
+    }
+  where = shown_title (there (app)->uri);
+  text = g_strdup_printf (_(" F5 and F6 to: %s"), where);
+  if (tui_width (text) > inner)
+    {
+      gchar *head = g_strdup_printf (_(" F5 and F6 to: %s"), "");
+      gchar *end = tui_fit_end (where, MAX (1, inner - tui_width (head)));
+
+      g_free (text);
+      text = g_strconcat (head, end, NULL);
+      g_free (end);
+      g_free (head);
+    }
+  attron (COLOR_PAIR (UI_FRAME));
+  ui_put (stdscr, detail + 1, x + 1, text, inner);
+  attroff (COLOR_PAIR (UI_FRAME));
+  g_free (text);
+  g_free (where);
+}
+
 static const UiMenu *menus (gint *n_menus);
 
 static void
@@ -811,8 +1044,16 @@ draw (App *app)
   bar = menus (&n_bar);
   /* What was just done is told at the right of the menus. */
   ui_menu_bar (bar, n_bar, -1, app->message, app->message_is_error);
-  draw_pane (app, 0);
-  draw_pane (app, 1);
+  if (app->preview != NULL)
+    {
+      draw_pane (app, app->active);
+      draw_preview (app);
+    }
+  else
+    {
+      draw_pane (app, 0);
+      draw_pane (app, 1);
+    }
   draw_bar ();
   refresh ();
 }
@@ -1085,6 +1326,7 @@ transfer (App *app, gboolean move)
 
   if (items->len == 0)
     {
+      say_marks_hidden (app);
       g_ptr_array_unref (items);
       return;
     }
@@ -1220,6 +1462,7 @@ delete_items (App *app, gboolean for_good)
 
   if (items->len == 0)
     {
+      say_marks_hidden (app);
       g_ptr_array_unref (items);
       return;
     }
@@ -1374,7 +1617,7 @@ undo_delete (App *app)
       gchar *name = g_path_get_basename (first);
       gchar *plain = g_uri_unescape_string (name, NULL);
 
-      tui_pane_move_to_name (here (app), plain != NULL ? plain : name);
+      show_name (app, plain != NULL ? plain : name);
       g_free (plain);
       g_free (name);
     }
@@ -1402,7 +1645,7 @@ make_folder (App *app)
   if (mc_op_make_directory (here (app)->uri, name, &error))
     {
       reload_both (app);
-      tui_pane_move_to_name (here (app), name);
+      show_name (app, name);
     }
   else
     tell_error (_("Cannot create the folder"), error);
@@ -1432,7 +1675,7 @@ rename_item (App *app)
       else if (mc_op_rename (entry->uri, name, &error))
         {
           reload_both (app);
-          tui_pane_move_to_name (here (app), name);
+          show_name (app, name);
         }
       else
         tell_error (_("Cannot rename"), error);
@@ -1542,13 +1785,13 @@ new_file (App *app)
       gchar *folder = local_folder (here (app));
 
       reload_both (app);
-      tui_pane_move_to_name (here (app), name);
+      show_name (app, name);
       if (folder != NULL)
         {
           gchar *path = g_build_filename (folder, name, NULL);
 
           edit_path (app, path);
-          tui_pane_move_to_name (here (app), name);
+          show_name (app, name);
           g_free (path);
         }
       g_free (folder);
@@ -1791,7 +2034,9 @@ folder_sizes (App *app)
   work.items = tui_pane_targets (here (app));
   for (i = 0; i < work.items->len; i++)
     folders += ((McEntry *) g_ptr_array_index (work.items, i))->is_dir;
-  if (folders == 0)
+  if (work.items->len == 0 && tui_pane_marked_hidden (here (app)) > 0)
+    say_marks_hidden (app);
+  else if (folders == 0)
     say (app, FALSE, "%s",
          _("No folder to measure: put the cursor on one, or mark some"));
   else
@@ -2049,7 +2294,8 @@ typedef enum {
   CMD_MENU, CMD_QUIT, CMD_MARK, CMD_UNMARK, CMD_INVERT, CMD_FIND, CMD_SIZES,
   CMD_GO_TO, CMD_PLACES, CMD_HOME, CMD_REFRESH, CMD_HIDDEN, CMD_SORT_NAME,
   CMD_SORT_EXT, CMD_SORT_SIZE, CMD_SORT_DATE, CMD_SWAP, CMD_SAME, CMD_SHELL,
-  CMD_SERVERS, CMD_LANGUAGE, CMD_COLOURS
+  CMD_SERVERS, CMD_LANGUAGE, CMD_COLOURS, CMD_FILTER, CMD_PREVIEW,
+  CMD_COMMANDS
 } Command;
 
 /* The menus at the top: every command, by what it is about. */
@@ -2087,6 +2333,9 @@ static const UiMenuItem go_menu[] = {
   { N_("Refresh"), "Ctrl+R", CMD_REFRESH },
 };
 static const UiMenuItem view_menu[] = {
+  { N_("Filter the names…"), "/", CMD_FILTER },
+  { N_("Preview: show or not"), "Alt+P", CMD_PREVIEW },
+  { NULL, NULL, 0 },
   { N_("Sort by name"), "Alt+N", CMD_SORT_NAME },
   { N_("Sort by extension"), "Alt+E", CMD_SORT_EXT },
   { N_("Sort by size"), "Alt+S", CMD_SORT_SIZE },
@@ -2095,6 +2344,7 @@ static const UiMenuItem view_menu[] = {
   { N_("Hidden files: show or not"), "Alt+H", CMD_HIDDEN },
 };
 static const UiMenuItem tools_menu[] = {
+  { N_("Find a command…"), "Ctrl+P", CMD_COMMANDS },
   { N_("Find Files…"), "Ctrl+F", CMD_FIND },
   { N_("Shell in this folder"), "Ctrl+O", CMD_SHELL },
   { NULL, NULL, 0 },
@@ -2142,10 +2392,101 @@ help (void)
         "Ins or Space marks; + and - mark and unmark by name; * turns the "
         "marks round.\n"
         "Typing letters finds a name; Esc leaves the search.\n"
+        "/ shows only the names with what you type (or *.pdf); Esc shows "
+        "them all again.\n"
+        "Ctrl+P finds a command by typing a piece of its name.\n"
+        "Alt+P shows what the file under the cursor holds in the place of "
+        "the other panel; Tab gives the panel back.\n"
         "F3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\n"
         "F8 or Del moves to the wastebasket, Ctrl+Z puts back.\n"
         "F9 or Esc opens the menus, with every command and its key: the "
         "arrows go from one to the next. F10 quits."));
+}
+
+/* Every command of the menus, to be found by typing. */
+static Command
+find_command (App *app)
+{
+  gint          n_menus, m, i, chosen;
+  const UiMenu *all = menus (&n_menus);
+  GArray       *items = g_array_new (FALSE, FALSE, sizeof (UiFindItem));
+  GArray       *ids = g_array_new (FALSE, FALSE, sizeof (gint));
+  GPtrArray    *targets = tui_pane_targets (here (app));
+  gchar        *on = NULL, *to = NULL, *where = shown_title (there (app)->uri);
+  gint          id = CMD_NONE;
+
+  /* What a command on files would work on, told before it is chosen. */
+  if (targets->len == 1)
+    {
+      gchar *name = shown_name (g_ptr_array_index (targets, 0));
+
+      on = g_strdup_printf (_("On: %s"), name);
+      g_free (name);
+    }
+  else if (targets->len > 1)
+    on = g_strdup_printf (_("On the %u marked"), targets->len);
+  else
+    on = g_strdup (_("Nothing to work on here"));
+  to = targets->len > 0 ? g_strdup_printf ("%s → %s", on, where)
+                        : g_strdup (on);
+  for (m = 0; m < n_menus; m++)
+    for (i = 0; i < all[m].n_items; i++)
+      {
+        const UiMenuItem *from = &all[m].items[i];
+        UiFindItem        item = { 0 };
+
+        if (from->label == NULL || from->id == CMD_COMMANDS)
+          continue;
+        item.label = _(from->label);
+        item.keys = from->keys;
+        item.group = _(all[m].title);
+        item.others = from->label;      /* its English name finds it too */
+        switch (from->id)
+          {
+          case CMD_COPY:
+          case CMD_MOVE:
+            item.note = to;
+            break;
+          case CMD_DELETE:
+          case CMD_DELETE_FOR_GOOD:
+          case CMD_SIZES:
+            item.note = on;
+            break;
+          default:
+            break;
+          }
+        g_array_append_val (items, item);
+        g_array_append_val (ids, from->id);
+      }
+  chosen = ui_find (_("Find a command"), (const UiFindItem *) items->data,
+                    (gint) items->len);
+  if (chosen >= 0)
+    id = g_array_index (ids, gint, chosen);
+  g_array_unref (items);
+  g_array_unref (ids);
+  g_ptr_array_unref (targets);
+  g_free (where);
+  g_free (to);
+  g_free (on);
+  return (Command) id;
+}
+
+static void
+switch_preview (App *app)
+{
+  if (app->preview != NULL)
+    g_clear_pointer (&app->preview, tui_preview_free);
+  else
+    app->preview = tui_preview_new ();
+}
+
+/* To the other panel, which the preview gives back. */
+static void
+go_to_panel (App *app, gint which)
+{
+  if (which != app->active)
+    g_clear_pointer (&app->preview, tui_preview_free);
+  app->active = which;
 }
 
 static void
@@ -2187,6 +2528,9 @@ run (App *app, Command command)
     case CMD_SERVERS:         servers (app); break;
     case CMD_LANGUAGE:        switch_language (app); break;
     case CMD_COLOURS:         switch_colours (app); break;
+    case CMD_FILTER:          tui_pane_set_filter (here (app), ""); break;
+    case CMD_PREVIEW:         switch_preview (app); break;
+    case CMD_COMMANDS:        run (app, find_command (app)); break;
     case CMD_NONE:            break;
     }
 }
@@ -2197,7 +2541,8 @@ static void
 on_mouse (App *app)
 {
   MEVENT event;
-  gint   which, x, width, rows, row;
+  gint   which, first, rows, row;
+  Area   area;
 
   if (getmouse (&event) != OK)
     return;
@@ -2232,7 +2577,27 @@ on_mouse (App *app)
       return;
     }
   which = event.x >= COLS / 2;
-  layout (which, &x, &width, &rows);
+  if (app->preview != NULL)
+    {
+      Area seen = area_of (app, 1 - app->active);
+
+      which = app->active;
+      if (event.x >= seen.x && event.x < seen.x + seen.width &&
+          event.y >= seen.y && event.y < seen.y + seen.height)
+        {
+          /* The wheel moves in what is shown; there is nothing to click. */
+          if (event.bstate & BUTTON4_PRESSED)
+            tui_preview_move (app->preview, -3, AREA_ROWS (seen));
+#ifdef BUTTON5_PRESSED
+          if (event.bstate & BUTTON5_PRESSED)
+            tui_preview_move (app->preview, 3, AREA_ROWS (seen));
+#endif
+          return;
+        }
+    }
+  area = area_of (app, which);
+  first = AREA_FIRST (area);
+  rows = AREA_ROWS (area);
   if (event.bstate & BUTTON4_PRESSED)
     {
       tui_pane_move_to (app->pane[which], app->pane[which]->cursor - 3);
@@ -2245,13 +2610,13 @@ on_mouse (App *app)
       return;
     }
 #endif
-  if (event.y < FIRST_ROW || event.y >= FIRST_ROW + rows)
+  if (event.y < first || event.y >= first + rows)
     {
       if (event.bstate & BUTTON1_PRESSED)
         app->active = which;
       return;
     }
-  row = app->pane[which]->top + event.y - FIRST_ROW;
+  row = app->pane[which]->top + event.y - first;
   if (row >= tui_pane_count (app->pane[which]))
     {
       app->active = which;
@@ -2280,6 +2645,48 @@ on_mouse (App *app)
     }
 }
 
+/* While the panel is filtered, what is typed goes to the filter; the arrows,
+ * Ins and the F keys work on what is left. TRUE if the key was for it. */
+static gboolean
+filter_key (App *app, const UiKey *key)
+{
+  TuiPane *pane = here (app);
+  GString *text;
+
+  if (pane->filter == NULL)
+    return FALSE;
+  if (key->code == UI_KEY_ESC)
+    {
+      tui_pane_set_filter (pane, NULL);
+      return TRUE;
+    }
+  if (key->code == KEY_BACKSPACE ||
+      (key->code == 0 && (key->ch == 127 || key->ch == 8)))
+    {
+      if (*pane->filter == '\0')
+        {
+          tui_pane_set_filter (pane, NULL);
+          return TRUE;
+        }
+      text = g_string_new (pane->filter);
+      g_string_truncate (text, (gsize) (g_utf8_find_prev_char (
+          text->str, text->str + text->len) - text->str));
+    }
+  else if (key->code == 0 && !key->alt && g_unichar_isprint (key->ch))
+    {
+      text = g_string_new (pane->filter);
+      g_string_append_unichar (text, key->ch);
+    }
+  else
+    /* Nothing found: Enter would open "..", which is not what was typed. */
+    return pane->rows->len == 0 && *pane->filter != '\0' &&
+           (key->code == KEY_ENTER ||
+            (key->code == 0 && (key->ch == '\r' || key->ch == '\n')));
+  tui_pane_set_filter (pane, text->str);
+  g_string_free (text, TRUE);
+  return TRUE;
+}
+
 /* While a name is being typed. TRUE if the key was for the search. */
 static gboolean
 search_key (App *app, const UiKey *key)
@@ -2290,7 +2697,7 @@ search_key (App *app, const UiKey *key)
   if (key->code == 0 && !key->alt && g_unichar_isprint (key->ch) &&
       (app->search != NULL ||
        (key->ch != '+' && key->ch != '-' && key->ch != '*' &&
-        key->ch != ' ' && key->ch != '~')))
+        key->ch != ' ' && key->ch != '~' && key->ch != '/')))
     {
       gsize before;
 
@@ -2342,9 +2749,8 @@ static void
 on_key (App *app, const UiKey *key)
 {
   TuiPane *pane = here (app);
-  gint     x, width, rows;
+  gint     rows = AREA_ROWS (area_of (app, app->active));
 
-  layout (app->active, &x, &width, &rows);
   rows = MAX (rows, 1);
   if (key->code == KEY_RESIZE)
     return;
@@ -2354,8 +2760,21 @@ on_key (App *app, const UiKey *key)
       return;
     }
   g_clear_pointer (&app->message, g_free);
-  if (search_key (app, key))
+  if (filter_key (app, key) || search_key (app, key))
     return;
+  if (app->preview != NULL && key->alt)
+    {
+      gint seen = AREA_ROWS (area_of (app, 1 - app->active));
+      gint by = key->code == KEY_UP ? -1 : key->code == KEY_DOWN ? 1
+                : key->code == KEY_PPAGE ? 1 - seen
+                : key->code == KEY_NPAGE ? seen - 1 : 0;
+
+      if (by != 0)
+        {
+          tui_preview_move (app->preview, by, seen);
+          return;
+        }
+    }
 
   if (key->alt && key->code == 0)
     switch (g_unichar_tolower (key->ch))
@@ -2366,6 +2785,7 @@ on_key (App *app, const UiKey *key)
       case 's': run (app, CMD_SORT_SIZE); return;
       case 'd': run (app, CMD_SORT_DATE); return;
       case 'i': run (app, CMD_SAME); return;
+      case 'p': run (app, CMD_PREVIEW); return;
       default: return;
       }
 
@@ -2379,8 +2799,8 @@ on_key (App *app, const UiKey *key)
     case KEY_END:       tui_pane_move_to (pane, tui_pane_count (pane) - 1); return;
     case KEY_LEFT:
     case KEY_RIGHT:
-    case KEY_BTAB:      app->active = key->code == KEY_LEFT ? 0
-                            : key->code == KEY_RIGHT ? 1 : 1 - app->active;
+    case KEY_BTAB:      go_to_panel (app, key->code == KEY_LEFT ? 0
+                            : key->code == KEY_RIGHT ? 1 : 1 - app->active);
                         return;
     case KEY_ENTER:     enter_item (app); return;
     case KEY_BACKSPACE: if (pane->has_parent) tui_pane_go_up (pane, NULL);
@@ -2411,7 +2831,7 @@ on_key (App *app, const UiKey *key)
     return;
   switch (key->ch)
     {
-    case '\t':          app->active = 1 - app->active; break;
+    case '\t':          go_to_panel (app, 1 - app->active); break;
     case '\r':
     case '\n':          enter_item (app); break;
     case 127:
@@ -2423,11 +2843,13 @@ on_key (App *app, const UiKey *key)
     case '-':           run (app, CMD_UNMARK); break;
     case '*':           run (app, CMD_INVERT); break;
     case '~':           run (app, CMD_HOME); break;
+    case '/':           run (app, CMD_FILTER); break;
     case 0:             run (app, CMD_SIZES); break;        /* Ctrl+Space */
     case 4:             run (app, CMD_PLACES); break;       /* Ctrl+D */
     case 6:             run (app, CMD_FIND); break;         /* Ctrl+F */
     case 12:            run (app, CMD_GO_TO); break;        /* Ctrl+L */
     case 15:            run (app, CMD_SHELL); break;        /* Ctrl+O */
+    case 16:            run (app, CMD_COMMANDS); break;     /* Ctrl+P */
     case 17:            run (app, CMD_QUIT); break;         /* Ctrl+Q */
     case 18:            run (app, CMD_REFRESH); break;      /* Ctrl+R */
     case 19:            run (app, CMD_SERVERS); break;      /* Ctrl+S */
@@ -2507,10 +2929,17 @@ main (int argc, char **argv)
 
   while (!app.quit && !asked_to_end)
     {
-      UiKey key;
+      UiKey    key;
+      gboolean waiting = FALSE;
 
+      if (app.preview != NULL)
+        {
+          tui_preview_aim (app.preview, tui_pane_current (here (&app)),
+                           here (&app)->show_hidden);
+          waiting = tui_preview_tick (app.preview);
+        }
       draw (&app);
-      if (ui_read_key (stdscr, 500, &key))
+      if (ui_read_key (stdscr, waiting ? 40 : 500, &key))
         on_key (&app, &key);
     }
   ui_done ();
@@ -2522,6 +2951,7 @@ main (int argc, char **argv)
 
   g_queue_clear_full (&app.undos, undo_free);
   g_hash_table_unref (app.sizes);
+  tui_preview_free (app.preview);
   tui_pane_free (app.pane[0]);
   tui_pane_free (app.pane[1]);
   if (app.search != NULL)

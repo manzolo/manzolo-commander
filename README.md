@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.29.0: the two panels, the file operations and the plugin
+This is version 0.30.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -417,6 +417,9 @@ mcommander ~/Documents /mnt # left and right
 | Enter, Backspace | open; the folder above |
 | Ins, Space | mark; `+` and `-` mark and unmark by name (`*.jpg`), `*` turns the marks round |
 | letters | find a name as it is typed; Down goes to the next, Esc ends |
+| `/` | shows only the names with what one types (`report`, or `*.pdf;*.odt`); the arrows, Ins and F3–F8 work on what is left, Esc shows them all again |
+| Ctrl+P | finds a command by a piece of its name, in either language, and tells its key |
+| Alt+P | the preview, in the place of the other panel; Alt+Up, Down, PgUp, PgDn move in it, Tab gives the panel back |
 | F3, F4, Shift+F4 | view (text, or bytes: `h`), edit with `$VISUAL`, `$EDITOR` or nano, a new file |
 | F5, F6, F2 | copy, move (to the other panel, or where one types), rename |
 | F7, F8 or Del, Shift+F8 | new folder, to the wastebasket, delete for good |
@@ -439,6 +442,19 @@ in the window; the bookmarks are the same. What it keeps for itself (the
 folders of the two panels, the order, the colours) is in
 `~/.config/manzolo-commander/tui.ini`.
 
+A filter never works behind one's back: what is marked and then hidden by it
+keeps its mark, is counted apart at the foot of the panel, and is neither
+copied nor deleted until it is seen again. When all that is marked is hidden
+a command does nothing and says so, instead of taking the file under the
+cursor. Another folder starts without a filter.
+
+The preview follows the cursor once it rests: the text of a file (its first
+256 KB), the names in a folder or an archive, the kind and size of what is no
+text. It reads in another thread, so a slow disk stops nothing; pipes and
+devices are not opened, and files on a server are not read unless asked (F3).
+Copies still go to the other panel, whose folder is told under the preview.
+Below 80 columns it is under the list and not beside it.
+
 The background is always the terminal's own. The colours beside it are made
 for a dark one or for a light one, or are only what the terminal itself
 calls blue and green, with its own text for all one has to read: *Tools ›
@@ -459,7 +475,7 @@ key), then the password of the server, asked for in the terminal and never kept;
 SSH Places in the window. Built without libarchive or libssh2 it leaves that
 half out: `mcommander --version` says what is there.
 
-Not there: making archives (Compress), the other plugins. Tabs, the preview pane, renaming many files and comparing
+Not there: making archives (Compress), the other plugins. Tabs, previews of pictures and PDF, renaming many files and comparing
 folders are of the window only.
 
 ## Download
@@ -760,6 +776,7 @@ GUI_DISPLAY=:94 make test
 ```
 include/mc-plugin.h   the interface with the plugins: the only public header
 src/main.c            starts the application
+tui/preview.c         mcommander: what the file under the cursor holds, read in a thread
 tui/main.c            mcommander: the two panels in a terminal, keys and commands
 tui/pane.c            one of its lists: order, cursor, marks (no curses: tested)
 tui/ui.c, tui/text.c  its small windows; text measured in the cells of a screen

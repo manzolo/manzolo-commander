@@ -18,6 +18,9 @@ typedef struct {
 
 /* Reads the file through its provider. NULL with `error`. */
 TuiDocument *tui_document_load (const McEntry *entry, GError **error);
+/* At most `limit` bytes of it; from any thread. */
+TuiDocument *tui_document_read (const McEntry *entry, gsize limit,
+                                GCancellable *cancellable, GError **error);
 /* The same, from bytes that are taken. */
 TuiDocument *tui_document_new  (guint8 *bytes, gsize length, gboolean cut);
 void         tui_document_free (TuiDocument *document);

@@ -31,6 +31,12 @@ gchar *tui_slice (const gchar *text, gint skip, gint cells);
  * freed with g_strfreev(). */
 gchar **tui_wrap (const gchar *text, gint cells);
 
+/* How well what one typed finds a command: every word of it must be in `all`
+ * (whatever the case). 0 when `label` begins with it, 1 when a word of the
+ * label does, 2 for the rest; -1 when it is not found. */
+gint tui_match_rank (const gchar *label, const gchar *all,
+                     const gchar *typed);
+
 /* "1.4 MB", "2 MB", in at most 9 cells. To be freed. */
 gchar *tui_format_size (guint64 bytes);
 

@@ -17,6 +17,7 @@ typedef struct {
   McSortColumn sort;
   gboolean     descending;
   gboolean     show_hidden;
+  gchar       *filter;        /* only the names that match; NULL: all */
 } TuiPane;
 
 TuiPane *tui_pane_new  (void);
@@ -52,7 +53,17 @@ void tui_pane_set_sort   (TuiPane *pane, McSortColumn column,
                           gboolean descending);
 void tui_pane_set_hidden (TuiPane *pane, gboolean show_hidden);
 
-/* Marks. ".." is never marked. */
+/* Shows only the names that match (as in namematch.h; "" matches all), or
+ * all of them again with NULL. The cursor stays on its item if it is still
+ * there, else it goes to the first that matches. Another folder has no
+ * filter. */
+void  tui_pane_set_filter (TuiPane *pane, const gchar *text);
+/* How many there would be without the filter, ".." not counted. */
+guint tui_pane_unfiltered (const TuiPane *pane);
+
+/* Marks. ".." is never marked. What the filter hides keeps its mark, but
+ * nothing here counts it, changes it or gives it to a command: only
+ * tui_pane_marked_hidden() tells that it is there. */
 gboolean tui_pane_is_marked   (const TuiPane *pane, gint row);
 void     tui_pane_toggle_mark (TuiPane *pane, gint row);
 /* Marks (or unmarks) the names that match, as in namematch.h; how many
@@ -62,11 +73,13 @@ guint    tui_pane_mark_matching (TuiPane *pane, const gchar *pattern,
 void     tui_pane_invert_marks (TuiPane *pane);
 void     tui_pane_clear_marks  (TuiPane *pane);
 guint    tui_pane_marked_count (const TuiPane *pane);
+guint    tui_pane_marked_hidden (const TuiPane *pane);
 /* The bytes of the marked files; folders count nothing. */
 guint64  tui_pane_marked_size  (const TuiPane *pane);
 
 /* What a command works on: the marked items in the order shown, or the one
- * under the cursor when nothing is marked. Copies (McEntry*), in an array
+ * under the cursor when nothing is marked, not even behind the filter: then
+ * there is nothing to work on. Copies (McEntry*), in an array
  * that frees them; empty on ".." with nothing marked. */
 GPtrArray *tui_pane_targets (const TuiPane *pane);
 

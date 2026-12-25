@@ -2345,11 +2345,11 @@ msgstr "I tasti"
 msgid "Quit"
 msgstr "Esci"
 
-msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 or Esc opens the menus, with every command and its key: the arrows go from one to the next. F10 quits."
-msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 o Esc apre i menu, con tutti i comandi e il loro tasto: le frecce passano dall'uno all'altro. F10 esce."
+msgid "Arrows, PgUp, PgDn, Home, End move the cursor; Tab goes to the other panel.\nEnter opens; Backspace goes to the folder above.\nIns or Space marks; + and - mark and unmark by name; * turns the marks round.\nTyping letters finds a name; Esc leaves the search.\n/ shows only the names with what you type (or *.pdf); Esc shows them all again.\nCtrl+P finds a command by typing a piece of its name.\nAlt+P shows what the file under the cursor holds in the place of the other panel; Tab gives the panel back.\nF3 view, F4 edit, F5 copy, F6 move, F2 rename, F7 new folder.\nF8 or Del moves to the wastebasket, Ctrl+Z puts back.\nF9 or Esc opens the menus, with every command and its key: the arrows go from one to the next. F10 quits."
+msgstr "Frecce, PagSu, PagGiù, Home, Fine muovono il cursore; Tab passa all'altro pannello.\nInvio apre; Backspace va alla cartella sopra.\nIns o Spazio marca; + e - marcano e tolgono la marca per nome; * inverte le marche.\nScrivendo lettere si trova un nome; Esc lascia la ricerca.\n/ mostra solo i nomi con quello che si scrive (o *.pdf); Esc li mostra di nuovo tutti.\nCtrl+P trova un comando scrivendo un pezzo del suo nome.\nAlt+P mostra cosa c'è nel file sotto il cursore al posto dell'altro pannello; Tab lo restituisce.\nF3 visualizza, F4 modifica, F5 copia, F6 sposta, F2 rinomina, F7 nuova cartella.\nF8 o Canc sposta nel cestino, Ctrl+Z riprende.\nF9 o Esc apre i menu, con tutti i comandi e il loro tasto: le frecce passano dall'uno all'altro. F10 esce."
 
-msgid "Esc or F9: the menus"
-msgstr "Esc o F9: i menu"
+msgid "Esc: menus   Ctrl+P: find a command"
+msgstr "Esc: menu   Ctrl+P: trova un comando"
 
 msgid "OK"
 msgstr "OK"
@@ -2518,3 +2518,66 @@ msgstr "conferma"
 
 msgid "cancel"
 msgstr "annulla"
+
+msgid "What is marked is hidden by the filter: Esc shows it"
+msgstr "I file marcati sono nascosti dal filtro: Esc li mostra"
+
+msgid "No name like this here"
+msgstr "Nessun nome così, qui"
+
+msgid "Esc shows them all again"
+msgstr "Esc li mostra di nuovo tutti"
+
+msgid " Filter: %s"
+msgstr " Filtro: %s"
+
+msgid "(marked behind the filter: %u) "
+msgstr "(marcati nascosti dal filtro: %u) "
+
+msgid "Not a text.\n\nKind: %s\nSize: %s\nDate: %s\nRights: %s\n\nF3 shows its bytes"
+msgstr "Non è un testo.\n\nTipo: %s\nDimensione: %s\nData: %s\nPermessi: %s\n\nF3 mostra i suoi byte"
+
+msgid "Not a file to read: a device, a pipe or the like"
+msgstr "Non è un file da leggere: un dispositivo, una pipe o simili"
+
+msgid "On a server: Enter opens the folder"
+msgstr "Su un server: Invio apre la cartella"
+
+msgid "On a server: it is not read unless asked. F3 shows it"
+msgstr "Su un server: non si legge se non lo si chiede. F3 lo mostra"
+
+msgid " %d–%d of the first %d   Alt+↑ Alt+↓"
+msgstr " %d–%d delle prime %d   Alt+↑ Alt+↓"
+
+msgid " %d–%d of %d   Alt+↑ Alt+↓"
+msgstr " %d–%d di %d   Alt+↑ Alt+↓"
+
+msgid " F5 and F6 to: %s"
+msgstr " F5 e F6 verso: %s"
+
+msgid "Filter the names…"
+msgstr "Filtra i nomi…"
+
+msgid "Preview: show or not"
+msgstr "Anteprima: mostra o no"
+
+msgid "Find a command…"
+msgstr "Trova un comando…"
+
+msgid "On: %s"
+msgstr "Su: %s"
+
+msgid "On the %u marked"
+msgstr "Sui %u marcati"
+
+msgid "Nothing to work on here"
+msgstr "Qui non c'è niente su cui agire"
+
+msgid "Find a command"
+msgstr "Trova un comando"
+
+msgid "No command like this"
+msgstr "Nessun comando così"
+
+msgid "Esc: menus"
+msgstr "Esc: menu"

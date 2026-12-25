@@ -90,31 +90,38 @@ tui_document_new (guint8 *bytes, gsize length, gboolean cut)
 }
 
 TuiDocument *
-tui_document_load (const McEntry *entry, GError **error)
+tui_document_read (const McEntry *entry, gsize limit, GCancellable *cancellable,
+                   GError **error)
 {
   GInputStream *stream = mc_vfs_for_uri (entry->uri)->open_read (
-      entry->uri, NULL, error);
+      entry->uri, cancellable, error);
   guint8       *bytes;
   gsize         length = 0;
   gboolean      cut = FALSE;
 
   if (stream == NULL)
     return NULL;
-  bytes = g_malloc (TUI_VIEW_LIMIT + 1);
-  if (!g_input_stream_read_all (stream, bytes, TUI_VIEW_LIMIT + 1, &length,
-                                NULL, error))
+  bytes = g_malloc (limit + 1);
+  if (!g_input_stream_read_all (stream, bytes, limit + 1, &length,
+                                cancellable, error))
     {
       g_object_unref (stream);
       g_free (bytes);
       return NULL;
     }
   g_object_unref (stream);
-  if (length > TUI_VIEW_LIMIT)
+  if (length > limit)
     {
-      length = TUI_VIEW_LIMIT;
+      length = limit;
       cut = TRUE;
     }
   return tui_document_new (g_realloc (bytes, MAX (length, 1)), length, cut);
+}
+
+TuiDocument *
+tui_document_load (const McEntry *entry, GError **error)
+{
+  return tui_document_read (entry, TUI_VIEW_LIMIT, NULL, error);
 }
 
 void
@@ -256,43 +263,9 @@ tui_view (const McEntry *entry)
           mvaddstr (1 + i, margin, shown);
           g_free (shown);
           /* What was looked for, where it is in the rows on the screen. */
-          if (!hex && wanted != NULL && *wanted != '\0')
-            {
-              gchar       *folded = g_utf8_casefold (wanted, -1);
-              glong        n = g_utf8_strlen (wanted, -1);
-              const gchar *p;
-
-              for (p = line; *p != '\0'; p = g_utf8_next_char (p))
-                {
-                  const gchar *end = p;
-                  glong        k;
-                  gchar       *piece, *piece_folded;
-
-                  for (k = 0; k < n && *end != '\0'; k++)
-                    end = g_utf8_next_char (end);
-                  if (k < n)
-                    break;
-                  piece = g_strndup (p, end - p);
-                  piece_folded = g_utf8_casefold (piece, -1);
-                  if (g_str_equal (piece_folded, folded))
-                    {
-                      gchar *before = g_strndup (line, p - line);
-                      gint   col = tui_width (before) - left;
-
-                      if (col >= 0 &&
-                          col + tui_width (piece) <= COLS - 2 * margin)
-                        {
-                          attron (COLOR_PAIR (UI_FOUND));
-                          mvaddstr (1 + i, margin + col, piece);
-                          attroff (COLOR_PAIR (UI_FOUND));
-                        }
-                      g_free (before);
-                    }
-                  g_free (piece_folded);
-                  g_free (piece);
-                }
-              g_free (folded);
-            }
+          if (!hex && wanted != NULL)
+            ui_show_found (stdscr, 1 + i, margin, line, left,
+                           COLS - 2 * margin, wanted);
           g_free (row);
         }
       /* The keys, as in the row at the foot of the panels. */
