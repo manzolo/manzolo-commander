@@ -23,15 +23,19 @@ enum {
   UI_OFF_BAR,           /* the cursor of the panel one is not in */
   UI_ALERT,             /* something went wrong, said in the bar */
   UI_FOUND,             /* what was looked for, in a text */
-  UI_BAND,              /* the band around a list: the names of the columns */
+  UI_BAND,              /* the names of the columns, over a list */
   UI_BAND_TEXT,         /* what stands out on it */
-  UI_BAND_FRAME,        /* the frame on it, of the panel one is in */
-  UI_BAND_RULE,         /* and of the other */
-  UI_MENU,              /* the menus: the bar, and the one that is open */
-  UI_MENU_FAINT,        /* its keys, and the hint in the bar */
+  UI_TITLE_OFF,         /* the head of the panel one is not in (UI_BAR is
+                         * that of the other) */
+  UI_MENU,              /* the menu that is open */
+  UI_MENU_FAINT,        /* its keys */
   UI_MENU_FRAME,
   UI_MENU_RULE,
-  UI_MENU_ALERT
+  UI_DESK,              /* all that is around the panels: the menus, the
+                         * room between, the keys at the bottom */
+  UI_DESK_FAINT,
+  UI_DESK_KEY,          /* what one presses, on it */
+  UI_DESK_ALERT
 };
 
 /* Which colours go beside the terminal's own background, which is never
@@ -53,8 +57,8 @@ void     ui_set_scheme   (UiScheme scheme);
 attr_t ui_faint   (void);       /* sizes, dates, hints */
 attr_t ui_rule    (void);       /* a light line, the frame one is not in */
 attr_t ui_dir     (void);       /* the name of a folder */
-/* UI_BAND... and UI_MENU...: other grounds, that set the frame of a list and
- * the menus apart from the list itself. */
+/* UI_BAND..., UI_TITLE_OFF, UI_MENU... and UI_DESK...: other grounds, that set
+ * what is around a list apart from the list itself. */
 attr_t ui_band    (gint pair);
 attr_t ui_off_bar (void);       /* where the other panel's cursor waits */
 

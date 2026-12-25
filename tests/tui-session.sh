@@ -392,7 +392,7 @@ on_screen "left "
 
 echo "- the filter: / shows only what matches, and nothing hidden is touched"
 mkdir "$work/many"
-for n in 1 2; do seq -f "report $n, line %g" 60 > "$work/many/report-$n.txt"; done
+for n in 1 2; do seq -f "report $n, line %g." 60 > "$work/many/report-$n.txt"; done
 echo "a note" > "$work/many/notes.txt"
 printf '\0\1\2' > "$work/many/raw.bin"
 key C-l; on_screen "Folder:"; type_text "$work/many"; key Enter
@@ -422,13 +422,13 @@ echo "- the preview follows the cursor, and says where copies go"
 key M-p
 on_screen "F5 and F6 to:"
 type_text "report-1"; key Escape
-on_screen "report 1, line 1 "
+on_screen "report 1, line 1."
 on_screen "of 60"
 key M-Down M-Down
 on_screen " 3–"
-not_on_screen "report 1, line 2 "
+not_on_screen "report 1, line 2."
 key Down
-on_screen "report 2, line 1 "
+on_screen "report 2, line 1."
 type_text "raw"; key Escape
 on_screen "Not a text."
 t resize-window -x 70 -y 30 2> /dev/null && {

@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.30.0: the two panels, the file operations and the plugin
+This is version 0.31.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -455,7 +455,9 @@ devices are not opened, and files on a server are not read unless asked (F3).
 Copies still go to the other panel, whose folder is told under the preview.
 Below 80 columns it is under the list and not beside it.
 
-The background is always the terminal's own. The colours beside it are made
+The panels are two sheets on the terminal's own background, and all that is
+around them (menus, keys, the room between) is one ground of its own; the
+accent is on the head of the panel one is in. The colours are made
 for a dark one or for a light one, or are only what the terminal itself
 calls blue and green, with its own text for all one has to read: *Tools ›
 Colours* goes from one to the next. Before one chooses, a terminal that

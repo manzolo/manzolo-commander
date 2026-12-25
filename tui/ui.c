@@ -29,6 +29,21 @@ enum { ALT_UP = 1000, ALT_DOWN, ALT_PPAGE, ALT_NPAGE };
 static gchar   *the_accent;
 static UiScheme the_scheme;
 
+/* The accent as one can read it on the dark desk: half way to white. */
+static short
+soft_accent (void)
+{
+  guint r, g, b;
+  gchar mixed[8];
+
+  if (the_accent == NULL ||
+      sscanf (the_accent, "#%2x%2x%2x", &r, &g, &b) != 3)
+    return 111;
+  g_snprintf (mixed, sizeof mixed, "#%02x%02x%02x", (r + 255) / 2 & 0xff,
+              (g + 255) / 2 & 0xff, (b + 255) / 2 & 0xff);
+  return colour_of (mixed);
+}
+
 /* Is a colour of the 256 a light one, to be written on in black? */
 static gboolean
 is_light (short colour)
@@ -83,13 +98,18 @@ set_colours (void)
   init_pair (UI_ALERT, own ? COLOR_RED : light ? 160 : 203, -1);
   init_pair (UI_BAND, light ? 240 : 250, light ? 254 : 236);
   init_pair (UI_BAND_TEXT, -1, light ? 254 : 236);
-  init_pair (UI_BAND_FRAME, accent, light ? 254 : 236);
-  init_pair (UI_BAND_RULE, light ? 248 : 242, light ? 254 : 236);
+  init_pair (UI_TITLE_OFF, light ? 238 : 252, light ? 248 : 241);
   init_pair (UI_MENU, -1, light ? 252 : 238);
   init_pair (UI_MENU_FAINT, light ? 240 : 249, light ? 252 : 238);
   init_pair (UI_MENU_FRAME, accent, light ? 252 : 238);
   init_pair (UI_MENU_RULE, light ? 246 : 244, light ? 252 : 238);
-  init_pair (UI_MENU_ALERT, light ? 124 : 210, light ? 252 : 238);
+  /* One ground for all that is around the panels: the colour is left to
+   * the head of the panel one is in. */
+  init_pair (UI_DESK, -1, light ? 252 : 237);
+  init_pair (UI_DESK_FAINT, light ? 240 : 248, light ? 252 : 237);
+  init_pair (UI_DESK_KEY, light ? accent : many ? soft_accent () : COLOR_CYAN,
+             light ? 252 : 237);
+  init_pair (UI_DESK_ALERT, light ? 124 : 210, light ? 252 : 237);
   init_pair (UI_FOUND, own ? COLOR_BLACK : 16, own ? COLOR_YELLOW : 221);
 }
 
@@ -174,10 +194,11 @@ ui_band (gint pair)
     {
     case UI_BAND:       return A_UNDERLINE;
     case UI_BAND_TEXT:  return A_UNDERLINE | A_BOLD;
-    case UI_BAND_FRAME:
+    case UI_DESK_KEY:
     case UI_MENU_FRAME: return COLOR_PAIR (UI_FRAME);
+    case UI_DESK:
     case UI_MENU:       return A_NORMAL;
-    case UI_MENU_ALERT: return COLOR_PAIR (UI_ALERT);
+    case UI_DESK_ALERT: return COLOR_PAIR (UI_ALERT);
     default:            return A_DIM;
     }
 }
@@ -920,8 +941,7 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
 {
   gint end = menu_x (menus, n_menus), i;
 
-  /* A ground of its own, from side to side. */
-  attrset (ui_band (UI_MENU));
+  attrset (ui_band (UI_DESK));
   ui_put (stdscr, 0, 0, "", COLS);
   attrset (A_NORMAL);
   for (i = 0; i < n_menus; i++)
@@ -929,7 +949,7 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
       gchar *title = g_strdup_printf (" %s ", _(menus[i].title));
       /* The open one wears the colour of the cursor. */
       attr_t look = i == open ? (COLOR_PAIR (UI_BAR) | A_BOLD)
-                                : ui_band (UI_MENU);
+                                : ui_band (UI_DESK);
 
       attrset (look);
       if (menu_x (menus, i) + tui_width (title) <= COLS)
@@ -945,8 +965,8 @@ ui_menu_bar (const UiMenu *menus, gint n_menus, gint open, const gchar *note,
       const gchar *hint = _("Esc: menus   Ctrl+P: find a command");
       gchar   *text;
       gint     cells;
-      attr_t   look = !said ? ui_band (UI_MENU_FAINT)
-                    : ui_band (note_is_error ? UI_MENU_ALERT : UI_MENU) | A_BOLD;
+      attr_t   look = !said ? ui_band (UI_DESK_FAINT)
+                    : ui_band (note_is_error ? UI_DESK_ALERT : UI_DESK) | A_BOLD;
 
       /* Whole, or the short one: half a hint tells nothing. */
       if (tui_width (hint) + 2 > room)

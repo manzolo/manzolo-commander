@@ -271,17 +271,17 @@ save_state (App *app)
 
 /* ---- drawing ------------------------------------------------------------- */
 
-/* Where a panel is on the screen. Above the panels the menus; in each a
- * frame, the names of the columns, the files, and two rows that tell of the
- * file under the cursor and of what is marked; below, the keys. */
-#define PANE_TOP 1
-
+/* Where a panel is on the screen. Around the panels a ground of its own, the
+ * desk: the menus above, some room between, the keys below. A panel is a
+ * sheet on it: a head with where one is, the names of the columns, the
+ * files, and two rows that tell of the file under the cursor and of what is
+ * marked. */
 typedef struct {
   gint x, y, width, height;
 } Area;
 
 /* The rows of files, and where the first one is. */
-#define AREA_ROWS(area) ((area).height - 5)
+#define AREA_ROWS(area) ((area).height - 4)
 #define AREA_FIRST(area) ((area).y + 2)
 
 /* The preview takes the place of the panel one is not in; where two side by
@@ -289,18 +289,45 @@ typedef struct {
 static Area
 area_of (const App *app, gint which)
 {
-  gint height = LINES - 2;
-  Area area = { which == 0 ? 0 : COLS / 2, PANE_TOP,
-                which == 0 ? COLS / 2 : COLS - COLS / 2, height };
+  /* Room around the panels where there is some to spare; between them
+   * always. */
+  gint side = COLS >= 80 ? 1 : 0, gap = 1 + side;
+  gint air = LINES >= 20 ? 1 : 0;
+  gint left = (COLS - 2 * side - gap) / 2, height = LINES - 2 - 2 * air;
+  Area area = { which == 0 ? side : side + left + gap, 1 + air,
+                which == 0 ? left : COLS - 2 * side - gap - left, height };
 
   if (app->preview != NULL && COLS < 80 && height >= 16)
     {
+      gint upper = (height - 1) / 2;
+
       area.x = 0;
       area.width = COLS;
-      area.y = which == app->active ? PANE_TOP : PANE_TOP + height / 2;
-      area.height = which == app->active ? height / 2 : height - height / 2;
+      if (which == app->active)
+        area.height = upper;
+      else
+        {
+          area.y += upper + 1;
+          area.height = height - upper - 1;
+        }
     }
   return area;
+}
+
+/* The sheet of a panel, on the terminal's own ground, and its head. */
+static void
+draw_sheet (Area area, const gchar *title, gboolean active)
+{
+  attr_t look = active ? COLOR_PAIR (UI_BAR) | A_BOLD : ui_band (UI_TITLE_OFF);
+  gint   y;
+
+  attrset (A_NORMAL);
+  for (y = area.y + 1; y < area.y + area.height; y++)
+    ui_put (stdscr, y, area.x, "", area.width);
+  attrset (look);
+  ui_put (stdscr, area.y, area.x, "", area.width);
+  mvaddstr (area.y, area.x + 1, title);
+  attrset (A_NORMAL);
 }
 
 /* After something was made or renamed: the cursor on it, also when the
@@ -438,18 +465,16 @@ draw_pane (App *app, gint which)
   gint     x = area.x, width = area.width, rows = AREA_ROWS (area);
   gint     inner, cx, cw, name_w, date_w, count, i;
   gint     head = area.y + 1, first = AREA_FIRST (area);
-  gint     detail = area.y + area.height - 3, summary = detail + 1;
+  gint     detail = area.y + area.height - 2, summary = detail + 1;
   gint     n_folders = 0, n_files = 0;
   gboolean with_size;
   gchar   *text, *location;
-  /* The frame and the names of the columns are on a ground of their own. */
-  attr_t   frame = ui_band (active ? UI_BAND_FRAME : UI_BAND_RULE);
   attr_t   faint = ui_faint ();
   attr_t   band = ui_band (UI_BAND), sorted = ui_band (UI_BAND_TEXT);
 
-  inner = width - 2;
+  inner = width;
   /* A cell of air at each side: the first one says which rows are marked. */
-  cx = x + 2;
+  cx = x + 1;
   cw = inner - 2;
   /* The names first: the size where there is room, then the day, then the
    * hour too. */
@@ -459,23 +484,11 @@ draw_pane (App *app, gint which)
   tui_pane_scroll (pane, rows);
   count = tui_pane_count (pane);
 
-  attron (frame);
-  ui_frame (stdscr, area.y, x, area.height, width);
-  attroff (frame);
-
-  /* Where one is, in the frame: the end of the path if it is long. */
+  /* Where one is, at the head: the end of the path if it is long. */
   location = shown_title (pane->uri);
-  text = g_strdup_printf (" %s ", location);
-  if (tui_width (text) > width - 6)
-    {
-      gchar *cut = tui_fit_end (text, width - 6);
-
-      g_free (text);
-      text = cut;
-    }
-  attrset (active ? frame | A_BOLD : band);
-  mvaddstr (area.y, x + 3, text);
-  attrset (A_NORMAL);
+  text = tui_width (location) > cw ? tui_fit_end (location, cw)
+                                   : g_strdup (location);
+  draw_sheet (area, text, active);
   g_free (text);
   g_free (location);
 
@@ -487,7 +500,7 @@ draw_pane (App *app, gint which)
     gboolean by_date = pane->sort == MC_SORT_DATE;
 
     attrset (band);
-    ui_put (stdscr, head, x + 1, "", inner);
+    ui_put (stdscr, head, x, "", inner);
     attrset (A_NORMAL);
     text = g_strdup_printf ("%s%s%s%s%s", _("Name"),
                             pane->sort == MC_SORT_EXT ? " · " : "",
@@ -571,12 +584,12 @@ draw_pane (App *app, gint which)
         look |= back;
 
       attron (back);
-      ui_put (stdscr, y, x + 1, "", inner);
+      ui_put (stdscr, y, x, "", inner);
       attroff (back);
       if (marked)
         {
           attron (painted ? back : COLOR_PAIR (UI_MARK));
-          mvaddstr (y, x + 1, "•");
+          mvaddstr (y, x, "•");
           attroff (back | COLOR_PAIR (UI_MARK));
         }
       attron (look);
@@ -635,16 +648,16 @@ draw_pane (App *app, gint which)
       attroff (faint);
     }
 
-  /* How far down the list one is: a thicker piece of the frame. */
+  /* How far down the list one is: a line at the edge. */
   if (count > rows && rows > 2)
     {
       gint thumb = MAX (1, rows * rows / count);
       gint at = (gint) ((gint64) pane->top * (rows - thumb) / (count - rows));
 
-      attron (frame | A_BOLD);
+      attron (active ? COLOR_PAIR (UI_FRAME) | A_BOLD : faint);
       for (i = 0; i < thumb; i++)
         mvaddstr (first + at + i, x + width - 1, "┃");
-      attroff (frame | A_BOLD);
+      attrset (A_NORMAL);
     }
 
   /* Two rows at the foot. The first is of the file under the cursor: its
@@ -666,13 +679,13 @@ draw_pane (App *app, gint which)
           text = cut;
         }
       attron (told);
-      ui_put (stdscr, detail, x + 1, text, typed_w);
-      mvaddstr (detail, x + 1 + typed_w, found);
+      ui_put (stdscr, detail, x, text, typed_w);
+      mvaddstr (detail, x + typed_w, found);
       attroff (told);
       if (active)
         {
           attron (COLOR_PAIR (UI_BAR));
-          mvaddstr (detail, x + 1 + tui_width (text), " ");
+          mvaddstr (detail, x + tui_width (text), " ");
           attroff (COLOR_PAIR (UI_BAR));
         }
       g_free (found);
@@ -682,7 +695,7 @@ draw_pane (App *app, gint which)
     {
       text = g_strdup_printf (_(" Name: %s"), app->search->str);
       attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
-      ui_put (stdscr, detail, x + 1, text, inner);
+      ui_put (stdscr, detail, x, text, inner);
       attroff (COLOR_PAIR (UI_FRAME) | A_BOLD);
       g_free (text);
     }
@@ -708,14 +721,14 @@ draw_pane (App *app, gint which)
             {
               mode_w = MIN (tui_width (text), inner);
               attron (faint);
-              ui_put (stdscr, detail, x + 1, text, mode_w);
+              ui_put (stdscr, detail, x, text, mode_w);
               attroff (faint);
             }
           attron (faint);
           if (right_w > 0)
-            mvaddstr (detail, x + 1 + inner - right_w, right);
+            mvaddstr (detail, x + inner - right_w, right);
           attroff (faint);
-          ui_put (stdscr, detail, x + 1 + mode_w, shown,
+          ui_put (stdscr, detail, x + mode_w, shown,
                   inner - right_w - 1 - mode_w);
           g_free (text);
           g_free (right);
@@ -752,12 +765,12 @@ draw_pane (App *app, gint which)
     if (tui_width (text) + room_w > inner)
       room_w = 0;
     attron (marks ? COLOR_PAIR (UI_MARK) : faint);
-    ui_put (stdscr, summary, x + 1, text, inner - room_w);
+    ui_put (stdscr, summary, x, text, inner - room_w);
     attroff (COLOR_PAIR (UI_MARK) | faint);
     if (room_w > 0)
       {
         attron (faint);
-        mvaddstr (summary, x + 1 + inner - room_w, room);
+        mvaddstr (summary, x + inner - room_w, room);
         attroff (faint);
       }
     g_free (text);
@@ -863,6 +876,8 @@ draw_bar (void)
   gint                at[11], i;
 
   bar_layout (at, &set, &with_f, &spaced);
+  attrset (ui_band (UI_DESK));
+  ui_put (stdscr, LINES - 1, 0, "", COLS);
   for (i = 0; i < 10; i++)
     {
       gchar *number, *word, *key;
@@ -871,15 +886,16 @@ draw_bar (void)
       bar_key (set, i, &number, &word);
       key = g_strdup_printf ("%s%s%s", with_f ? "F" : "", number,
                              spaced ? " " : "");
-      attron (COLOR_PAIR (UI_FRAME) | A_BOLD);
+      attrset (ui_band (UI_DESK_KEY) | A_BOLD);
       ui_put (stdscr, LINES - 1, at[i], key, MIN (cells, tui_width (key)));
-      attroff (COLOR_PAIR (UI_FRAME) | A_BOLD);
+      attrset (ui_band (UI_DESK));
       ui_put (stdscr, LINES - 1, at[i] + tui_width (key), word,
               cells - tui_width (key));
       g_free (key);
       g_free (number);
       g_free (word);
     }
+  attrset (A_NORMAL);
 }
 
 /* The preview, in the place of the panel one is not in. That panel is still
@@ -891,35 +907,30 @@ draw_preview (App *app)
   const McEntry *entry = preview->entry;
   Area           area = area_of (app, 1 - app->active);
   gint           x = area.x, width = area.width, rows = AREA_ROWS (area);
-  gint           inner = width - 2, cx = x + 2, cw = inner - 2, i;
+  gint           inner = width, cx = x + 1, cw = inner - 2, i;
   gint           first = AREA_FIRST (area);
-  gint           detail = area.y + area.height - 3;
+  gint           detail = area.y + area.height - 2;
   gint           count = preview->lines != NULL ? (gint) preview->lines->len : 0;
-  attr_t         frame = ui_band (UI_BAND_RULE), band = ui_band (UI_BAND);
+  attr_t         band = ui_band (UI_BAND);
   attr_t         faint = ui_faint ();
   gchar         *text, *told = NULL, *where;
   gint           told_look = 0;
 
-  attron (frame);
-  ui_frame (stdscr, area.y, x, area.height, width);
-  attroff (frame);
   if (entry != NULL)
     {
       gchar *shown = shown_name (entry);
-      gchar *cut;
+      gchar *whole = g_strconcat (shown, entry->is_dir ? "/" : "", NULL);
 
-      text = g_strdup_printf (" %s%s ", shown, entry->is_dir ? "/" : "");
-      cut = tui_width (text) > width - 6 ? tui_fit (text, width - 6)
-                                         : g_strdup (text);
-      attrset (band);
-      mvaddstr (area.y, x + 3, cut);
-      attrset (A_NORMAL);
-      g_free (cut);
-      g_free (text);
+      text = tui_fit (whole, cw);
+      g_free (whole);
       g_free (shown);
     }
+  else
+    text = g_strdup ("");
+  draw_sheet (area, text, FALSE);
+  g_free (text);
   attrset (band);
-  ui_put (stdscr, area.y + 1, x + 1, "", inner);
+  ui_put (stdscr, area.y + 1, x, "", inner);
   ui_put (stdscr, area.y + 1, cx, _("Preview"), cw);
   attrset (A_NORMAL);
 
@@ -1003,7 +1014,7 @@ draw_preview (App *app)
           MIN (preview->top + 1, count), MIN (preview->top + rows, count),
           count);
       attron (faint);
-      ui_put (stdscr, detail, x + 1, text, inner);
+      ui_put (stdscr, detail, x, text, inner);
       attroff (faint);
       g_free (text);
     }
@@ -1020,7 +1031,7 @@ draw_preview (App *app)
       g_free (head);
     }
   attron (COLOR_PAIR (UI_FRAME));
-  ui_put (stdscr, detail + 1, x + 1, text, inner);
+  ui_put (stdscr, detail + 1, x, text, inner);
   attroff (COLOR_PAIR (UI_FRAME));
   g_free (text);
   g_free (where);
@@ -1032,7 +1043,7 @@ static void
 draw (App *app)
 {
   const UiMenu *bar;
-  gint          n_bar;
+  gint          n_bar, y;
 
   erase ();
   if (LINES < 10 || COLS < 30)
@@ -1041,6 +1052,10 @@ draw (App *app)
       refresh ();
       return;
     }
+  attrset (ui_band (UI_DESK));
+  for (y = 1; y < LINES - 1; y++)
+    ui_put (stdscr, y, 0, "", COLS);
+  attrset (A_NORMAL);
   bar = menus (&n_bar);
   /* What was just done is told at the right of the menus. */
   ui_menu_bar (bar, n_bar, -1, app->message, app->message_is_error);
