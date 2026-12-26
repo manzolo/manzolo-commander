@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.31.0',
+  version: '0.31.1',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
