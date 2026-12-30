@@ -20,27 +20,23 @@ the function keys at the bottom and bookmarks on top. The preview box,
 below both panels, shows the file under the cursor while both stay usable;
 drag its edge to make it taller.
 
-![The preview of a tar.gz: its files and folders](docs/screenshots/archive-preview.png)
+![The dark theme and the activity log](docs/screenshots/dark-activity-log.png)
 
-**Inside an archive (F9).** The F9 preview takes the other panel's place.
-For zip, tar.gz and the other tars, 7z, rar, iso, deb: how many files and
-folders, their size unpacked, and the names, without unpacking anything.
+**Dark theme and Activity Log.** In *Edit › Preferences…*, Dark Theme (the
+icons of the bar follow it), the colours, and Manzolo Icons (when the
+[icon theme](https://github.com/manzolo/manzolo-icons) is installed).
+*View › Activity Log* lists what was copied, moved, deleted, renamed or
+compressed, and what failed.
 
-![The preview of a video: a small player, on the first frame](docs/screenshots/video-preview.png)
+![One panel, with the places at its side](docs/screenshots/single-panel.png)
 
-**A video, in a small player (F9).** On its first frame until Play, with a
-bar to move through it, the time and the volume; songs too. Fonts, e-books
-and comics show a picture drawn by the thumbnailers the system already has,
-the same a file manager uses, made in the background and kept for the next
-time. PDFs show their first page, images and text are shown by the program
-itself.
+**One panel (Ctrl+P).** For those who want it as an ordinary file manager:
+the places at the side, and F5 and F6 that ask where to.
 
-![The dark theme with the Manzolo icons and the activity log](docs/screenshots/dark-activity-log.png)
-
-**Dark theme, Manzolo icons, Activity Log.** In *Edit › Preferences…*, Dark
-Theme (the icons of the bar follow it) and Manzolo Icons (when the [icon theme](https://github.com/manzolo/manzolo-icons)
-is installed) and View › Activity Log, which lists what was copied, moved,
-deleted, renamed or compressed, and what failed.
+The plugins have their pictures further down, each in its part of
+[The plugins](#the-plugins). All of them come from the program as packaged,
+in a container: [`docs/screenshots/make.sh`](docs/screenshots/make.sh) takes
+them again.
 
 ## What it does
 
@@ -93,19 +89,8 @@ deleted, renamed or compressed, and what failed.
   text also when the name says nothing (`.profile`, `fstab`, `LICENSE`): the
   first 4 KB are looked at, and without zero bytes or control characters
   they are text, Latin-1 included;
-  a PDF, a page at a time, with its arrows or the wheel, by the
-  `pdf-preview` plugin; what an archive
-  holds (zip, tar.gz and the other tars, 7z, rar, iso, deb...: how many
-  files and folders, their size unpacked, the first 200 names) by
-  `archive-preview`; songs and videos in a small player by `media-preview`
-  (GStreamer: paused on the first frame until Play, with a bar to move
-  through it, the time, the volume, and a song's title and cover; only
-  where `gstreamer1.0-gtk3` is installed, which the package recommends;
-  mp3 and H.264 need `gstreamer1.0-libav` too); fonts, e-books, comics, and
-  videos where there is no player, by `thumbnail-preview`, which runs the thumbnailers the system has (the
-  freedesktop convention file managers use; a picture the desktop already
-  made is shown at once, the others are drawn in the background and kept
-  in `~/.cache/manzolo-commander/thumbnails`). Archives and pictures are
+  PDFs, archives, songs, videos, fonts and e-books by
+  [the plugins of the preview](#the-preview-pdf-archives-songs-and-videos-thumbnails). Archives and pictures are
   read in the background: moving on stops them. Anything else gets a
   card with its icon, kind, size and date. Tab swaps the sides. Plugins can
   add previewers for other kinds of file
@@ -191,20 +176,6 @@ deleted, renamed or compressed, and what failed.
   then the size, and the total of the marked rows includes it. Links are
   counted as links, never followed; folders that cannot be read are left
   out and said so. Kept while the panel stays in that folder
-- Disk Usage (the `disk-usage` plugin): *Tools › Disk Usage of This
-  Folder…*, or *Disk Usage…* on a folder in the context menu, opens a
-  window that shows what takes the room in it. At the left what the folder
-  holds, the largest first, each with its share; at the right a drawing, as
-  *Rings* (the folder in the middle, what it holds round it, each ring one
-  level further in) or as a *Map* (every rectangle as large as what it
-  stands for, the folders open with theirs inside). A click goes into a
-  folder, a click in the middle or Backspace comes back, *Show in the
-  Panel* takes the program there. It counts the room taken on the disk, as
-  `du` does: links are never followed, a file with several names is counted
-  once, folders on another disk are left out and said so, and so are those
-  that cannot be read. Counting can be stopped: what was counted till then
-  is shown. Of the files of each folder the 64 largest are drawn one by
-  one, the others together. Only for the folders of this computer
 - Find Files (Alt+F7 or Ctrl+Shift+F, *Tools › Find Files…*): under the
   folder of the active panel, by name (`report`, or `*.pdf;*.odt`), by what
   is written in the file, or both. It works in the background and can be
@@ -258,10 +229,6 @@ deleted, renamed or compressed, and what failed.
   whether it matches and which one. On Linux the *Permissions* tab changes
   them, with nine boxes or the number, for what is yours: that file or folder
   only, not what a folder holds
-- *Create Link in the Other Panel…* in the context menu (the `links` plugin,
-  on Linux): symbolic links to what is selected, with the whole path or a
-  relative one. A name that is taken is never written over. With one panel,
-  or the same folder on both sides, it is *Create Link Here…*
 - On Windows, *Go › Wastebasket* opens the Recycle Bin, and *Windows
   Properties* in the context menu the window that Explorer shows
 - Back to the window, the local folders shown are read again: what other
@@ -292,30 +259,6 @@ deleted, renamed or compressed, and what failed.
   one chooses. Folders, tabs and what Ctrl+Z can take back stay; the activity
   log starts again. Not while a copy is running. The translations are part of
   the program: nothing to install, on Windows neither
-- *Go › SSH Places…* connects to an SSH folder by host, port, user and remote
-  folder. Save keeps named connections in `~/.config/manzolo-commander/ssh-places.ini`
-  (or under `$XDG_CONFIG_HOME`), without passwords. It uses GVfs SFTP when
-  available and falls back to `sshfs`, mounted under
-  `$XDG_RUNTIME_DIR/manzolo-commander/ssh/<name>`. Disconnect moves both panels
-  out before unmounting. Once connected the dialog closes; a connection
-  already open shows *Open* instead of *Connect*, which only shows it.
-  Keys and the SSH agent are tried first; GVfs or an
-  SSH askpass helper handles any password. For sshfs password prompts, install
-  an askpass helper and set `SSH_ASKPASS` to its executable, or provide
-  `ssh-askpass` in `PATH`. Removing a saved connection does not disconnect it.
-  A server seen for the first time asks to accept its key (GVfs's dialog);
-  with sshfs and no askpass helper the message says to do it once from a
-  terminal, and a key that changed is told apart from a wrong login.
-  On Windows the program speaks SFTP itself (libssh2), with nothing to
-  install: a new server shows its key and asks if it is trusted, the known ones
-  are in `.ssh\known_hosts`, the same list as `ssh`; one whose key
-  has changed is refused. The agent of Windows and the keys in `.ssh` without a
-  password are tried first, then the password is asked for in the window and
-  kept in memory until Disconnect.
-  *Private key* chooses one key file, used alone; it is saved with the
-  connection, its password never. On Linux a connection with a chosen key goes
-  through `sshfs`, as GVfs cannot be told which key; a key in
-  `~/.ssh/config` works with both. Keys of PuTTY must be exported for OpenSSH
 - Leaving a server: the plug at the end of the path, there only on a server,
   or *Go › Disconnect from the Server*; the panels on it go home. Changing
   folder does not disconnect. Closing the program does, but only from what it
@@ -330,41 +273,11 @@ deleted, renamed or compressed, and what failed.
   or iso goes inside (read-only)
 - F4 opens the file in an editor, [manzolo-notepad](https://github.com/manzolo/manzolo-notepad) by
   default
-- In a git repository (the `git-status` plugin, not on Windows): a sign beside
-  what changed (`M` modified, `?` new, `!` in conflict, green what is ready
-  to be committed, a folder the most serious of those inside), and at the end
-  of the status line the branch with how far it is from the remote's. git is
-  only asked, in the background: nothing is written and no program named by
-  the repository is run
-- Archives are folders (the `archives` plugin, built where libarchive is
-  installed; on Windows too): Enter goes in, F5 and F6 take out and put in,
-  F7, F2, F8 and Rename Many work in there, and `/home/me/a.zip/folder` can
-  be typed as a path. zip, tar (plain, gz, bz2, xz, zst) and 7z can be
-  changed; rar, iso, cpio, jar and any archive that could not be written
-  again exactly as it was (with a password, with files that share their
-  contents, with names that lead out of it) are only read, and say why.
-  A change writes a new archive that takes the place of the old one at the
-  end: stopped or failed, the old one is untouched, and what F6 was moving
-  in is still where it was. A file opened from in there (Enter, F3, F4) is a
-  copy that can only be read
-- Archives with a password: going into one it is asked for, and kept in
-  memory until the program ends, never on the disk. zip (AES-256 and the old
-  one) by libarchive; 7z, also with the names hidden, by the program `7z`
-  (package `7zip`), where it is installed. They are only read
-- *Extract Here*, *Extract to the Other Panel* and *Check Archive* in the
-  context menu: an archive with one thing in it gives that thing, any other
-  a folder with its name; nothing there is written over, and one that would
-  write elsewhere is refused. The check reads all of it, and says if a part
-  is damaged
-- *Compress…* in the context menu (the `compress` plugin, built where
-  libarchive is installed): the selection into a zip, 7z, tar.zst,
-  tar.xz, tar.gz or tar.bz2 next to it, fast, normal or as small as it gets,
-  in the background with a progress bar and Cancel. The name is
-  proposed, and a file already there is never written over. A zip can have a
-  password (AES-256: the names, and where links lead, can still be read), and so can a 7z where the
-  program `7z` is installed (names hidden too)
-- Plugins: shared libraries loaded at start, which can add kinds of location
-  (protocols, archives) and entries of the context menu
+- What the plugins that come with it add, each in its own part of
+  [The plugins](#the-plugins): what takes the room in a folder, drawn (Disk
+  Usage); archives as folders, and making them (Compress); the preview of
+  PDFs, archives, songs and videos, fonts and e-books; the state of a git
+  repository beside the names; servers over SSH kept by name; symbolic links
 
 | Keys | Action |
 |---|---|
@@ -425,6 +338,170 @@ completes, Alt+Down lists the recent folders and the bookmarks, the last
 three folders are a click away); *Name*, for a single item, is the name it
 will have there. A whole path that ends with a new name works too. What is
 wrong is said in the sheet, in red, and it stays open to be corrected.
+
+## The plugins
+
+What follows is not in the program itself. Each is a plugin: a library beside
+it, which the packages install and *Help › Loaded Plugins* lists. Without one
+of them the program works as before, less that. To write one of your own,
+see [Writing a plugin](#writing-a-plugin).
+
+| Plugin | What it adds | Where it is |
+|---|---|---|
+| [Disk Usage](#disk-usage) | What takes the room in a folder, drawn | *Tools*, and the context menu of a folder |
+| [Archives](#archives-as-folders) | Archives are folders; Extract, Check | Enter on an archive; the context menu |
+| [Compress](#compress) | The selection into a zip, 7z or tar | The context menu |
+| [Previews](#the-preview-pdf-archives-songs-and-videos-thumbnails) | PDFs, archives, songs and videos, fonts, e-books | F9 and Shift+F9 |
+| [Git Status](#git-status) | What changed, beside the names | In a repository, by itself |
+| [SSH Places](#ssh-places) | Servers over SSH, kept by name | *Go › SSH Places…* |
+| [Links](#links) | Symbolic links | The context menu |
+
+### Disk Usage
+
+![Disk Usage as rings: the folder in the middle, what it holds round it](docs/screenshots/disk-usage-rings.png)
+
+*Tools › Disk Usage of This Folder…*, or *Disk Usage…* on a folder in the context menu, opens a
+window that shows what takes the room in it. At the left what the folder
+holds, the largest first, each with its share; at the right a drawing, as
+*Rings* (the folder in the middle, what it holds round it, each ring one
+level further in) or as a *Map* (every rectangle as large as what it
+stands for, the folders open with theirs inside). A click goes into a
+folder, a click in the middle or Backspace comes back, *Show in the
+Panel* takes the program there. It counts the room taken on the disk, as
+`du` does: links are never followed, a file with several names is counted
+once, folders on another disk are left out and said so, and so are those
+that cannot be read. Counting can be stopped: what was counted till then
+is shown. Of the files of each folder the 64 largest are drawn one by
+one, the others together. Only for the folders of this computer.
+
+![Disk Usage as a map: every rectangle as large as what it stands for](docs/screenshots/disk-usage-map.png)
+
+The same folder as a *Map*. Linux and Windows.
+
+### Archives as folders
+
+![A zip opened with Enter: its folders and files in the panel](docs/screenshots/archive-folder.png)
+
+Enter goes in, F5 and F6 take out and put in,
+F7, F2, F8 and Rename Many work in there, and `/home/me/a.zip/folder` can
+be typed as a path. zip, tar (plain, gz, bz2, xz, zst) and 7z can be
+changed; rar, iso, cpio, jar and any archive that could not be written
+again exactly as it was (with a password, with files that share their
+contents, with names that lead out of it) are only read, and say why.
+A change writes a new archive that takes the place of the old one at the
+end: stopped or failed, the old one is untouched, and what F6 was moving
+in is still where it was. A file opened from in there (Enter, F3, F4) is a
+copy that can only be read.
+
+With a password: going into one it is asked for, and kept in
+memory until the program ends, never on the disk. zip (AES-256 and the old
+one) by libarchive; 7z, also with the names hidden, by the program `7z`
+(package `7zip`), where it is installed. They are only read.
+
+*Extract Here*, *Extract to the Other Panel* and *Check Archive* in the
+context menu: an archive with one thing in it gives that thing, any other
+a folder with its name; nothing there is written over, and one that would
+write elsewhere is refused. The check reads all of it, and says if a part
+is damaged.
+
+Built where libarchive is installed; on Windows too.
+
+### Compress
+
+![Compress: the name, the format, how small, a password](docs/screenshots/compress.png)
+
+*Compress…* in the context menu: the selection into a zip, 7z, tar.zst,
+tar.xz, tar.gz or tar.bz2 next to it, fast, normal or as small as it gets,
+in the background with a progress bar and Cancel. The name is
+proposed, and a file already there is never written over. A zip can have a
+password (AES-256: the names, and where links lead, can still be read), and so can a 7z where the
+program `7z` is installed (names hidden too).
+
+Built where libarchive is installed; on Windows too.
+
+### The preview: PDF, archives, songs and videos, thumbnails
+
+Four plugins give the preview (F9 beside the panel, Shift+F9 below both) the
+kinds of file the program does not draw itself.
+
+![The preview of a PDF: its first page](docs/screenshots/pdf-preview.png)
+
+**`pdf-preview`** shows a PDF a page at a time, with its arrows or the
+wheel. Built where poppler is installed; on Windows too.
+
+![The preview of a tar.gz: its files and folders](docs/screenshots/archive-preview.png)
+
+**`archive-preview`** shows what an archive holds without unpacking
+anything: zip, tar.gz and the other tars, 7z, rar, iso, deb... How many files
+and folders, their size unpacked, the first 200 names.
+
+![The preview of a video: a small player, on the first frame](docs/screenshots/video-preview.png)
+
+**`media-preview`** plays songs and videos in a small player (GStreamer):
+paused on the first frame until Play, with a bar to move through it, the
+time, the volume, and a song's title and cover. On Linux, and only where
+`gstreamer1.0-gtk3` is installed, which the package recommends; mp3 and
+H.264 need `gstreamer1.0-libav` too.
+
+![The preview of a font: the picture its thumbnailer drew](docs/screenshots/thumbnail-preview.png)
+
+**`thumbnail-preview`** shows fonts, e-books, comics, and videos where there
+is no player, by running the thumbnailers the system has (the freedesktop
+convention file managers use). A picture the desktop already made is shown
+at once, the others are drawn in the background and kept in
+`~/.cache/manzolo-commander/thumbnails`. On Linux.
+
+### Git Status
+
+![A git repository: M and ? beside the names, the branch in the status line](docs/screenshots/git-status.png)
+
+In a git repository: a sign beside
+what changed (`M` modified, `?` new, `!` in conflict, green what is ready
+to be committed, a folder the most serious of those inside), and at the end
+of the status line the branch with how far it is from the remote's. git is
+only asked, in the background: nothing is written and no program named by
+the repository is run.
+
+On Linux.
+
+### SSH Places
+
+![SSH Places: the connections kept, and the form of one](docs/screenshots/ssh-places.png)
+
+*Go › SSH Places…* connects to an SSH folder by host, port, user and remote
+folder. Save keeps named connections in `~/.config/manzolo-commander/ssh-places.ini`
+(or under `$XDG_CONFIG_HOME`), without passwords. It uses GVfs SFTP when
+available and falls back to `sshfs`, mounted under
+`$XDG_RUNTIME_DIR/manzolo-commander/ssh/<name>`. Disconnect moves both panels
+out before unmounting. Once connected the dialog closes; a connection
+already open shows *Open* instead of *Connect*, which only shows it.
+Keys and the SSH agent are tried first; GVfs or an
+SSH askpass helper handles any password. For sshfs password prompts, install
+an askpass helper and set `SSH_ASKPASS` to its executable, or provide
+`ssh-askpass` in `PATH`. Removing a saved connection does not disconnect it.
+A server seen for the first time asks to accept its key (GVfs's dialog);
+with sshfs and no askpass helper the message says to do it once from a
+terminal, and a key that changed is told apart from a wrong login.
+On Windows the program speaks SFTP itself (libssh2), with nothing to
+install: a new server shows its key and asks if it is trusted, the known ones
+are in `.ssh\known_hosts`, the same list as `ssh`; one whose key
+has changed is refused. The agent of Windows and the keys in `.ssh` without a
+password are tried first, then the password is asked for in the window and
+kept in memory until Disconnect.
+*Private key* chooses one key file, used alone; it is saved with the
+connection, its password never. On Linux a connection with a chosen key goes
+through `sshfs`, as GVfs cannot be told which key; a key in
+`~/.ssh/config` works with both. Keys of PuTTY must be exported for OpenSSH.
+
+### Links
+
+![Create Link: the name, and a relative path or the whole one](docs/screenshots/links.png)
+
+*Create Link in the Other Panel…* in the context menu: symbolic links to what is selected, with the whole path or a
+relative one. A name that is taken is never written over. With one panel,
+or the same folder on both sides, it is *Create Link Here…*.
+
+On Linux.
 
 ## In a terminal: mcommander
 
@@ -580,7 +657,7 @@ packaging/windows/bundle.sh build 0.0.0     # dist/manzolo-commander-0.0.0-windo
 The `window` suite needs Broadway and a session bus, the `unix` one folders
 made of symbolic links and file modes: Linux only.
 
-## Plugins
+## Writing a plugin
 
 A plugin is a shared library with two symbols, both declared by one macro.
 This is a complete one, which adds an entry to the context menu:
