@@ -6,6 +6,8 @@
 
 #include "fake-drives.h"
 
+#define ICONS_SRC SOURCE_ICONS_DIR
+
 /* ---- the tests ------------------------------------------------------------ */
 
 static const McDrive *
@@ -79,10 +81,71 @@ test_collect (void)
   g_list_free (mounts);
 }
 
+/* The kind of a disk, from the very answers GIO gives on a PC with an NVMe
+ * disk, SATA ones and USB ones (gio mount -li). */
+static void
+test_kind (void)
+{
+  static const gchar *const ssd[] = { "drive-harddisk-solidstate", "drive-harddisk", "drive", NULL };
+  static const gchar *const usb_ssd[] = { "drive-harddisk-solidstate-usb", "drive-harddisk-solidstate", "drive-harddisk", NULL };
+  static const gchar *const stick[] = { "drive-removable-media-usb", "drive-removable-media", NULL };
+  static const gchar *const disk[] = { "drive-harddisk", "drive", NULL };
+  static const gchar *const disc[] = { "drive-optical", "drive", NULL };
+  static const gchar *const flash[] = { "media-flash-sd", "media-flash", NULL };
+  static const gchar *const share[] = { "folder-remote", "folder", NULL };
+  static const gchar *const phone[] = { "phone", NULL };
+  static const gchar *const odd[] = { "drive-removable-media", NULL };
+
+  g_assert_cmpint (mc_drive_kind_from (ssd, "/dev/nvme0n1p2", "file:///mnt/a"), ==, MC_DRIVE_NVME);
+  g_assert_cmpint (mc_drive_kind_from (ssd, "/dev/sda2", "file:///mnt/a"), ==, MC_DRIVE_SSD);
+  g_assert_cmpint (mc_drive_kind_from (usb_ssd, "/dev/sdd3", NULL), ==, MC_DRIVE_USB);
+  g_assert_cmpint (mc_drive_kind_from (stick, "/dev/sdf1", NULL), ==, MC_DRIVE_USB);
+  g_assert_cmpint (mc_drive_kind_from (disk, "/dev/sdb1", NULL), ==, MC_DRIVE_HDD);
+  g_assert_cmpint (mc_drive_kind_from (disc, "/dev/sr0", NULL), ==, MC_DRIVE_OPTICAL);
+  g_assert_cmpint (mc_drive_kind_from (odd, "/dev/sr0", NULL), ==, MC_DRIVE_OPTICAL);
+  g_assert_cmpint (mc_drive_kind_from (flash, "/dev/mmcblk0p1", NULL), ==, MC_DRIVE_CARD);
+  g_assert_cmpint (mc_drive_kind_from (share, NULL, "smb://nas/share"), ==, MC_DRIVE_NETWORK);
+  g_assert_cmpint (mc_drive_kind_from (disk, NULL, "sftp://host/"), ==, MC_DRIVE_NETWORK);
+  g_assert_cmpint (mc_drive_kind_from (phone, NULL, NULL), ==, MC_DRIVE_PHONE);
+  g_assert_cmpint (mc_drive_kind_from (odd, "/dev/sdz1", "file:///media/x"), ==, MC_DRIVE_OTHER);
+  g_assert_cmpint (mc_drive_kind_from (NULL, NULL, NULL), ==, MC_DRIVE_OTHER);
+
+  /* every kind but the unknown one has its own icon, and the file is there */
+  {
+    gint k;
+
+    g_assert_null (mc_drive_kind_icon_name (MC_DRIVE_OTHER));
+    for (k = MC_DRIVE_USB; k <= MC_DRIVE_PHONE; k++)
+      {
+        gchar *file = g_strconcat (ICONS_SRC, "/", mc_drive_kind_icon_name (k), ".svg", NULL);
+
+        g_assert_true (g_file_test (file, G_FILE_TEST_IS_REGULAR));
+        g_free (file);
+      }
+  }
+}
+
+/* A disk made from a volume knows its kind. */
+static void
+test_kind_of_volume (void)
+{
+  GVolume  *v = fake_volume ("Backup disk", NULL, FALSE);   /* "drive-harddisk" */
+  GList    *volumes = g_list_append (NULL, v);
+  GPtrArray *d = mc_drives_collect (volumes, NULL);
+
+  g_assert_cmpint (at (d, 0)->kind, ==, MC_DRIVE_HDD);
+  g_assert_cmpstr (mc_drive_kind_icon_name (at (d, 0)->kind), ==,
+                   "mc-drive-hdd-symbolic");
+  g_ptr_array_unref (d);
+  g_list_free (volumes);
+}
+
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/drives/collect", test_collect);
+  g_test_add_func ("/drives/kind", test_kind);
+  g_test_add_func ("/drives/kind-of-volume", test_kind_of_volume);
   return g_test_run ();
 }

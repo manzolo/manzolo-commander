@@ -2581,3 +2581,45 @@ msgstr "Nessun comando così"
 
 msgid "Esc: menus"
 msgstr "Esc: menu"
+
+msgid "Cu_t"
+msgstr "_Taglia"
+
+msgid "_Copy"
+msgstr "_Copia"
+
+msgid "_Paste Here"
+msgstr "I_ncolla qui"
+
+msgid "Cut"
+msgstr "Taglia"
+
+msgid "Paste Here"
+msgstr "Incolla qui"
+
+msgid "%u item cut: Ctrl+V moves it to the folder you paste it in"
+msgstr "%u elemento tagliato: Ctrl+V lo sposta nella cartella in cui lo incolli"
+
+msgid "%u items cut: Ctrl+V moves them to the folder you paste them in"
+msgstr "%u elementi tagliati: Ctrl+V li sposta nella cartella in cui li incolli"
+
+msgid "%u item copied: Ctrl+V pastes it in the folder you are in"
+msgstr "%u elemento copiato: Ctrl+V lo incolla nella cartella in cui sei"
+
+msgid "%u items copied: Ctrl+V pastes them in the folder you are in"
+msgstr "%u elementi copiati: Ctrl+V li incolla nella cartella in cui sei"
+
+msgid "Nothing to paste: copy some files first (Ctrl+C), here or in another file manager"
+msgstr "Niente da incollare: copia prima dei file (Ctrl+C), qui o in un altro gestore di file"
+
+msgid "_One Panel, Places at the Side"
+msgstr "_Un pannello, luoghi a lato"
+
+msgid "Disks"
+msgstr "Dischi"
+
+msgid "Move _Up"
+msgstr "Sposta _su"
+
+msgid "Move _Down"
+msgstr "Sposta _giù"

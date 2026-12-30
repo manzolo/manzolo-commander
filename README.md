@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.31.2: the two panels, the file operations and the plugin
+This is version 0.32.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -139,6 +139,13 @@ deleted, renamed or compressed, and what failed.
   scrolls sideways with the wheel, or with the ‹ › arrows at its sides that
   show when there is more on that side, and *View › Bookmarks Bar* and *Disks Bar* hide them; the
   disks follow the bookmarks, with no gap when those are hidden
+- Each disk with the picture of what it is: USB, NVMe, SSD, hard disk,
+  disc, memory card, network place, phone
+- *View › One Panel, Places at the Side*: the other panel goes, and the
+  bookmarks and the disks stand in a column at the left, each disk with a
+  thin bar of how full it is; with Ctrl+C, Ctrl+X and Ctrl+V it works like a
+  file manager with one panel. The preview (F9) takes the place of the
+  other panel; the same item brings the two panels back
 - A folder that may wait on the network (sftp, smb, an sshfs or NFS mount)
   is opened in the background, at start or from the panel: the panel stays
   where it is saying *Connecting…*, and gives up after 15 seconds without
@@ -357,6 +364,7 @@ deleted, renamed or compressed, and what failed.
 | F7 | New folder |
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
 | Ctrl+Z | Put back what was last moved to the wastebasket, or renamed all at once |
+| Ctrl+C / Ctrl+X, Ctrl+V | Copy or cut to the clipboard, and paste in the folder one is in, whichever panel that is; also from and to other file managers |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | Ctrl+F | Show only the names that contain… (Esc ends it) |
 | Ctrl+M | Rename many files |

@@ -18,6 +18,8 @@ typedef struct {
   const gchar *colours;   /* the id of one of mc_accents, never NULL */
   gboolean bookmark_bar;  /* the bookmarks under the toolbar */
   gboolean drive_bar;     /* the disks, after the bookmarks */
+  gboolean single_panel;  /* one panel, bookmarks and disks in a column */
+  gint     places_width;  /* of that column */
   gboolean column_ext;    /* the panels' columns besides the name */
   gboolean column_size;
   gboolean column_date;

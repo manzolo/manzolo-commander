@@ -159,6 +159,25 @@ static const gchar STYLE[] =
     "  background-color: alpha(@theme_selected_bg_color, 0.25); }"
     ".mc-bookmarks button:active { "
     "  background-color: alpha(@theme_selected_bg_color, 0.40); }"
+    /* one panel: the same bookmarks and disks, in a column at its left */
+    "#places, #places viewport { "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.16); }"
+    "#places { border-right: 1px solid alpha(@theme_selected_bg_color, 0.40); }"
+    ".mc-places { padding: 2px 0 8px 0; }"
+    ".mc-places button { padding: 4px 10px; margin: 0; min-height: 24px; "
+    "  border-radius: 0; background-image: none; "
+    "  background-color: transparent; border: none; box-shadow: none; "
+    "  color: alpha(@theme_fg_color, 0.90); }"
+    ".mc-places button image { margin-right: 4px; }"
+    ".mc-places button:hover { color: @theme_fg_color; "
+    "  background-color: alpha(@theme_selected_bg_color, 0.25); }"
+    ".mc-places button:active { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.40); }"
+    ".mc-places-title { padding: 9px 10px 3px 10px; font-size: 0.80em; "
+    "  font-weight: bold; color: alpha(@theme_fg_color, 0.55); }"
+    ".mc-places progressbar { margin: 0 12px 5px 36px; }"
+    ".mc-places progressbar trough, .mc-places progressbar progress { "
+    "  min-height: 3px; }"
     ".mc-bar-arrow { min-width: 26px; min-height: 22px; padding: 0; "
     "  margin: 0; border-radius: 4px; opacity: 0.75; }"
     ".mc-bar-arrow:hover { opacity: 1; "
@@ -478,6 +497,8 @@ toggle_setting (const gchar *action_name)
     return &s->bookmark_bar;
   if (g_str_equal (action_name, "drive-bar"))
     return &s->drive_bar;
+  if (g_str_equal (action_name, "single-panel"))
+    return &s->single_panel;
   if (g_str_equal (action_name, "column-ext"))
     return &s->column_ext;
   if (g_str_equal (action_name, "column-size"))
@@ -649,6 +670,7 @@ static const GActionEntry app_actions[] = {
   { "colours", NULL, "s", "'indigo'", on_colours_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
+  { "single-panel", NULL, NULL, "false", on_toggle_changed },
   { "column-ext", NULL, NULL, "true", on_toggle_changed },
   { "column-size", NULL, NULL, "true", on_toggle_changed },
   { "column-modified", NULL, NULL, "true", on_toggle_changed },
@@ -785,6 +807,10 @@ setup_menubar (GtkApplication *app)
   static const MenuItem edit_items[] = {
     { N_ ("_Undo Delete or Rename"), "win.undo-delete", "<Primary>z" },
     { NULL },
+    { N_ ("Cu_t"), "win.clip-cut", "<Primary>x" },
+    { N_ ("_Copy"), "win.clip-copy", "<Primary>c" },
+    { N_ ("_Paste Here"), "win.clip-paste", "<Primary>v" },
+    { NULL },
     { N_ ("Select _All"), "win.select-all" },
     { N_ ("F_ilter…"), "win.filter" },
     { NULL },
@@ -825,6 +851,7 @@ setup_menubar (GtkApplication *app)
     { N_ ("Preview _Below the Panels"), "app.preview-box" },
     { N_ ("Preview on the _Whole Screen"), "win.full-preview" },
     { NULL },
+    { N_ ("_One Panel, Places at the Side"), "app.single-panel" },
     { N_ ("Book_marks Bar"), "app.bookmark-bar" },
     { N_ ("Dis_ks Bar"), "app.drive-bar" },
     { N_ ("Activity _Log"), "app.activity-log" },
@@ -931,7 +958,8 @@ on_startup (GApplication *app, gpointer user_data)
                                           "preview", "preview-box", "activity-log",
                                           "manzolo-icons",
                                           "bookmark-bar",
-                                          "drive-bar", "column-ext",
+                                          "drive-bar", "single-panel",
+                                          "column-ext",
                                           "column-size",
                                           "column-modified",
                                           "column-permissions" };

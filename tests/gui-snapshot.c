@@ -31,6 +31,8 @@ static void test_open_from_outside (void);
 static void test_drives (void);
 static void test_auto_refresh (void);
 static void test_drag_and_drop (void);
+static void test_clipboard (void);
+static void test_single_panel (void);
 static void test_copy_progress (void);
 static void test_bars (void);
 static const gchar    *out_dir;
@@ -3915,6 +3917,7 @@ next_step (gpointer user_data)
       test_drives ();
       test_auto_refresh ();
       test_drag_and_drop ();
+      test_clipboard ();
       test_copy_progress ();
       check_path_strip ();
       check_preview_fits ();
@@ -4111,7 +4114,8 @@ test_menus (void)
     "app.column-modified", "app.column-permissions", "win.select-all",
     "win.filter", "win.refresh", "win.fullscreen", "win.find",
     "win.multi-rename", "win.compare", "win.terminal", "app.plugins",
-    "app.about", "app.preferences",
+    "app.about", "app.preferences", "win.clip-cut", "win.clip-copy",
+    "win.clip-paste", "app.single-panel",
   };
   GHashTable *seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   GString    *keys = g_string_new (NULL);
@@ -4637,6 +4641,8 @@ test_bars (void)
       gtk_widget_set_size_request (content, 4000, -1);
       wait_ms (300);
       CHECK (!arrow_on (left) && arrow_on (right));
+      /* at the start of the bar: no arrow at all before the first button */
+      CHECK (!gtk_widget_get_visible (left));
       CHECK (!arrow_on (find_widget (window (), is_named,
                                                    "drive-left")));
       take_snapshot ("24-bar-arrows.png");
@@ -4647,6 +4653,7 @@ test_bars (void)
       gtk_adjustment_set_value (bh, gtk_adjustment_get_upper (bh));
       wait_ms (300);
       CHECK (arrow_on (left) && !arrow_on (right));
+      CHECK (!gtk_widget_get_visible (right));
       gtk_button_clicked (GTK_BUTTON (left));
       wait_ms (300);
       CHECK (arrow_on (right));
@@ -4689,6 +4696,19 @@ test_drives (void)
   stick = bar != NULL ? find_widget (bar, is_button_labelled, "STICK") : NULL;
   CHECK (stick != NULL);
   CHECK (bar != NULL && find_widget (bar, is_button_labelled, "Backup disk") != NULL);
+  /* beside its name the picture of its kind, the program's own: the
+   * theme draws a USB disk, an NVMe one and a SATA one all alike */
+  if (stick != NULL)
+    {
+      GtkWidget *image = gtk_button_get_image (GTK_BUTTON (stick));
+      GIcon     *icon = NULL;
+
+      if (image != NULL)
+        gtk_image_get_gicon (GTK_IMAGE (image), &icon, NULL);
+      CHECK (icon != NULL && G_IS_THEMED_ICON (icon) &&
+             g_str_equal (g_themed_icon_get_names (G_THEMED_ICON (icon))[0],
+                          "mc-drive-hdd-symbolic"));
+    }
 
   /* a click: the active panel shows the stick */
   mc_panel_grab_focus (panel (1));
@@ -4699,6 +4719,7 @@ test_drives (void)
   test_menus ();
   test_preferences ();
   test_bars ();
+  test_single_panel ();
 
   /* Eject, from the stick's menu: a panel inside it goes home first */
   mc_panel_set_location (panel (0), inside);
@@ -4853,6 +4874,150 @@ test_drag_and_drop (void)
   g_free (moved);
   g_free (here);
   g_free (there);
+}
+
+/* Ctrl+C, Ctrl+X and Ctrl+V: what is copied goes where it is pasted,
+ * whichever panel that is, and the other panel has no say. */
+static void
+test_clipboard (void)
+{
+  gchar *here = uri_of ("clip");
+  gchar *there = uri_of ("clip2");
+  gchar *third = uri_of ("clip3");
+
+  write_file ("clip/a.txt", "a\n");
+  write_file ("clip/b.txt", "b\n");
+  write_file ("clip2/.keep", "");
+  write_file ("clip3/.keep", "");
+  mc_panel_set_location (panel (0), here);
+  mc_panel_set_location (panel (1), there);
+  /* Through the other panel: a list that has the focus already does not
+   * become the active one by being asked again. */
+  send_window_focus (TRUE);
+  mc_panel_grab_focus (panel (1));
+  wait_ms (200);
+  mc_panel_grab_focus (panel (0));
+  wait_ms (200);
+
+  /* copied in one folder, pasted in the same panel after going elsewhere:
+   * not in the other panel */
+  mc_panel_select_name (panel (0), "a.txt");
+  wait_ms (200);     /* the commands follow the cursor a moment later */
+  press_modified_key (0, GDK_KEY_c, GDK_CONTROL_MASK);
+  CHECK (notice_says ("1 item copied"));
+  mc_panel_set_location (panel (0), third);
+  wait_ms (300);
+  press_modified_key (0, GDK_KEY_v, GDK_CONTROL_MASK);
+  wait_ms (800);
+  CHECK (has_content ("clip3/a.txt", "a\n"));
+  CHECK (has_content ("clip/a.txt", "a\n"));
+  CHECK (!exists ("clip2/a.txt"));
+
+  /* pasted where the original is: a copy beside it */
+  mc_panel_set_location (panel (0), here);
+  wait_ms (300);
+  press_modified_key (0, GDK_KEY_v, GDK_CONTROL_MASK);
+  wait_ms (800);
+  CHECK (has_content ("clip/a (copy).txt", "a\n"));
+  CHECK (has_content ("clip/a.txt", "a\n"));
+
+  /* cut, and pasted in the other panel: moved, once */
+  mc_panel_select_name (panel (0), "b.txt");
+  wait_ms (200);
+  press_modified_key (0, GDK_KEY_x, GDK_CONTROL_MASK);
+  CHECK (notice_says ("1 item cut"));
+  mc_panel_grab_focus (panel (1));
+  wait_ms (200);
+  press_modified_key (1, GDK_KEY_v, GDK_CONTROL_MASK);
+  wait_ms (800);
+  CHECK (has_content ("clip2/b.txt", "b\n"));
+  CHECK (!exists ("clip/b.txt"));
+  /* the clipboard is empty after the move: nothing more comes */
+  mc_panel_set_location (panel (1), third);
+  wait_ms (300);
+  press_modified_key (1, GDK_KEY_v, GDK_CONTROL_MASK);
+  wait_ms (800);
+  CHECK (!exists ("clip3/b.txt"));
+  CHECK (has_content ("clip2/b.txt", "b\n"));
+
+  /* on "..": nothing to copy, and the key says why */
+  mc_panel_grab_focus (panel (0));
+  press_key (0, GDK_KEY_Home);
+  wait_ms (200);
+  CHECK (!command_on ("clip-copy"));
+  press_modified_key (0, GDK_KEY_c, GDK_CONTROL_MASK);
+  CHECK (notice_says ("Nothing to act on"));
+
+  g_free (here);
+  g_free (there);
+  g_free (third);
+}
+
+/* View > One Panel: the other panel goes, and the bookmarks and the disks
+ * of the bars stand in a column at the left of the one that stays. */
+static void
+test_single_panel (void)
+{
+  GtkWidget *places = find_widget (window (), is_named, "places");
+  GtkWidget *box = find_widget (window (), is_named, "places-box");
+  GtkWidget *bars = find_widget (window (), is_named, "bars");
+  GtkWidget *stick;
+  gchar     *stick_uri = uri_of ("stick");
+  gchar     *elsewhere = uri_of ("sinistra");
+
+  CHECK (places != NULL && box != NULL && bars != NULL);
+  if (places == NULL || box == NULL || bars == NULL)
+    return;
+  CHECK (!gtk_widget_get_visible (places) && gtk_widget_get_visible (bars));
+  send_window_focus (TRUE);
+  mc_panel_grab_focus (panel (1));
+  wait_ms (200);
+  mc_panel_grab_focus (panel (0));
+  wait_ms (200);
+  mc_panel_set_location (panel (0), elsewhere);
+
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (400);
+  CHECK (settings_get ()->single_panel);
+  CHECK (gtk_widget_get_visible (places) && !gtk_widget_get_visible (bars));
+  CHECK (gtk_widget_get_mapped (list_of (0)) && !gtk_widget_get_mapped (list_of (1)));
+  CHECK (find_widget (box, is_button_labelled, "Home") != NULL);
+  stick = find_widget (box, is_button_labelled, "STICK");
+  CHECK (stick != NULL);
+  CHECK (find_widget (box, is_button_labelled, "Backup disk") != NULL);
+  take_snapshot ("32-single-panel.png");
+
+  /* a click on a disk of the column: the panel shows it */
+  if (stick != NULL)
+    gtk_button_clicked (GTK_BUTTON (stick));
+  wait_ms (200);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), stick_uri) == 0);
+
+  /* Tab has nowhere to go */
+  press_key (0, GDK_KEY_Tab);
+  wait_ms (200);
+  CHECK (gtk_widget_get_mapped (list_of (0)) && !gtk_widget_get_mapped (list_of (1)));
+
+  /* without the bookmarks: only the disks are left in the column */
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "bookmark-bar",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (300);
+  box = find_widget (window (), is_named, "places-box");
+  CHECK (box != NULL && find_widget (box, is_button_labelled, "Home") == NULL);
+  CHECK (box != NULL && find_widget (box, is_button_labelled, "STICK") != NULL);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "bookmark-bar",
+                                      g_variant_new_boolean (TRUE));
+
+  /* and back to two panels, with the bars */
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (400);
+  CHECK (!gtk_widget_get_visible (places) && gtk_widget_get_visible (bars));
+  CHECK (gtk_widget_get_mapped (list_of (0)) && gtk_widget_get_mapped (list_of (1)));
+
+  g_free (stick_uri);
+  g_free (elsewhere);
 }
 
 /* A copy that lasts: the bar says how many bytes, and never goes back. */

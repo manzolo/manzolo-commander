@@ -33,6 +33,83 @@ is_system_root (GMount *mount)
 #endif
 }
 
+static gboolean
+any_name_has (const gchar *const *names, const gchar *word)
+{
+  guint i;
+
+  for (i = 0; names != NULL && names[i] != NULL; i++)
+    if (strstr (names[i], word) != NULL)
+      return TRUE;
+  return FALSE;
+}
+
+McDriveKind
+mc_drive_kind_from (const gchar *const *icon_names, const gchar *device,
+                    const gchar *uri)
+{
+  if (device == NULL)
+    device = "";
+  if (g_str_has_prefix (device, "/dev/sr") ||
+      any_name_has (icon_names, "optical") || any_name_has (icon_names, "cdrom"))
+    return MC_DRIVE_OPTICAL;
+  /* Mounted somewhere that is not a file of this computer. */
+  if ((uri != NULL && !g_str_has_prefix (uri, "file:")) ||
+      any_name_has (icon_names, "network") || any_name_has (icon_names, "remote"))
+    return MC_DRIVE_NETWORK;
+  if (any_name_has (icon_names, "phone") || any_name_has (icon_names, "player") ||
+      any_name_has (icon_names, "camera"))
+    return MC_DRIVE_PHONE;
+  if (g_str_has_prefix (device, "/dev/mmcblk") || any_name_has (icon_names, "flash"))
+    return MC_DRIVE_CARD;
+  /* Before the rest: an SSD in a USB box is, to who plugs it, a USB disk. */
+  if (any_name_has (icon_names, "usb"))
+    return MC_DRIVE_USB;
+  if (g_str_has_prefix (device, "/dev/nvme"))
+    return MC_DRIVE_NVME;
+  if (any_name_has (icon_names, "solidstate"))
+    return MC_DRIVE_SSD;
+  if (any_name_has (icon_names, "harddisk"))
+    return MC_DRIVE_HDD;
+  return MC_DRIVE_OTHER;
+}
+
+const gchar *
+mc_drive_kind_icon_name (McDriveKind kind)
+{
+  switch (kind)
+    {
+    case MC_DRIVE_USB:     return "mc-drive-usb-symbolic";
+    case MC_DRIVE_NVME:    return "mc-drive-nvme-symbolic";
+    case MC_DRIVE_SSD:     return "mc-drive-ssd-symbolic";
+    case MC_DRIVE_HDD:     return "mc-drive-hdd-symbolic";
+    case MC_DRIVE_OPTICAL: return "mc-drive-optical-symbolic";
+    case MC_DRIVE_CARD:    return "mc-drive-card-symbolic";
+    case MC_DRIVE_NETWORK: return "mc-drive-network-symbolic";
+    case MC_DRIVE_PHONE:   return "mc-drive-phone-symbolic";
+    case MC_DRIVE_OTHER:
+    default:               return NULL;
+    }
+}
+
+static McDriveKind
+kind_of (const McDrive *drive)
+{
+  const gchar *const *names = NULL;
+  gchar      *device = NULL, *uri = mc_drive_get_uri (drive);
+  McDriveKind kind;
+
+  if (drive->icon != NULL && G_IS_THEMED_ICON (drive->icon))
+    names = g_themed_icon_get_names (G_THEMED_ICON (drive->icon));
+  if (drive->volume != NULL)
+    device = g_volume_get_identifier (drive->volume,
+                                      G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+  kind = mc_drive_kind_from (names, device, uri);
+  g_free (device);
+  g_free (uri);
+  return kind;
+}
+
 GPtrArray *
 mc_drives_collect (GList *volumes, GList *mounts)
 {
@@ -55,6 +132,7 @@ mc_drives_collect (GList *volumes, GList *mounts)
       drive->mount = mount;
       drive->name = g_volume_get_name (volume);
       drive->icon = g_volume_get_icon (volume);
+      drive->kind = kind_of (drive);
       g_ptr_array_add (drives, drive);
     }
   for (l = mounts; l != NULL; l = l->next)
@@ -74,6 +152,7 @@ mc_drives_collect (GList *volumes, GList *mounts)
       drive->mount = g_object_ref (mount);
       drive->name = g_mount_get_name (mount);
       drive->icon = g_mount_get_icon (mount);
+      drive->kind = kind_of (drive);
       g_ptr_array_add (drives, drive);
     }
   return drives;

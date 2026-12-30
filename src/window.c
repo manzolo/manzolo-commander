@@ -101,6 +101,10 @@ typedef struct {
   GtkWidget      *drive_scroller;
   GtkWidget      *bookmark_strip;   /* each scroller between its two arrows */
   GtkWidget      *drive_strip;
+  /* With one panel only: the same bookmarks and disks in a column. */
+  GtkWidget      *places;         /* its scroller */
+  GtkWidget      *places_box;
+  GtkWidget      *places_split;   /* the column | the panels */
 
   /* A short notice at the bottom, gone by itself after a few seconds. */
   GtkWidget *notice;          /* GtkRevealer */
@@ -1758,6 +1762,272 @@ on_dropped (McPanel *panel, const gchar *const *uris, const gchar *dest_uri,
       return;
     }
   start_transfer (w, items, dest_uri, NULL, move);
+}
+
+/* ---- the clipboard ------------------------------------------------------ */
+
+/* Ctrl+C, Ctrl+X and Ctrl+V, as in the file managers with one panel: what
+ * is copied goes where one pastes it, whichever panel that is, in this
+ * program or in another. The files are on the clipboard the way Nautilus
+ * and the others put them: "x-special/gnome-copied-files" ("copy" or "cut",
+ * then a location per line), a list of locations, and their paths as
+ * text. */
+#define CLIP_FILES "x-special/gnome-copied-files"
+#define CLIP_KEY   "mc-clip"
+
+enum { CLIP_AS_FILES, CLIP_AS_URIS, CLIP_AS_TEXT };
+
+typedef struct {
+  gchar  **uris;
+  gboolean cut;
+} ClipFiles;
+
+static void
+clip_files_free (gpointer data)
+{
+  ClipFiles *files = data;
+
+  g_strfreev (files->uris);
+  g_free (files);
+}
+
+static void
+on_clip_get (GtkClipboard *clipboard, GtkSelectionData *selection,
+             guint info, gpointer owner)
+{
+  ClipFiles *files = g_object_get_data (owner, CLIP_KEY);
+  GString   *text;
+  guint      i;
+
+  if (files == NULL)
+    return;
+  switch (info)
+    {
+    case CLIP_AS_FILES:
+      text = g_string_new (files->cut ? "cut" : "copy");
+      for (i = 0; files->uris[i] != NULL; i++)
+        g_string_append_printf (text, "\n%s", files->uris[i]);
+      gtk_selection_data_set (selection, gdk_atom_intern_static_string (CLIP_FILES),
+                              8, (const guchar *) text->str, text->len);
+      g_string_free (text, TRUE);
+      break;
+
+    case CLIP_AS_URIS:
+      gtk_selection_data_set_uris (selection, files->uris);
+      break;
+
+    default:
+      text = g_string_new (NULL);
+      for (i = 0; files->uris[i] != NULL; i++)
+        {
+          gchar *path = g_filename_from_uri (files->uris[i], NULL, NULL);
+
+          if (i > 0)
+            g_string_append_c (text, '\n');
+          g_string_append (text, path != NULL ? path : files->uris[i]);
+          g_free (path);
+        }
+      gtk_selection_data_set_text (selection, text->str, text->len);
+      g_string_free (text, TRUE);
+      break;
+    }
+}
+
+static void
+on_clip_clear (GtkClipboard *clipboard, gpointer owner)
+{
+  g_object_set_data (owner, CLIP_KEY, NULL);
+}
+
+/* The marked items, or the one at the cursor, to the clipboard. */
+static void
+clip_take (McWindow *w, gboolean cut)
+{
+  GtkClipboard   *clipboard = gtk_widget_get_clipboard (w->window,
+                                                        GDK_SELECTION_CLIPBOARD);
+  GPtrArray      *items = mc_panel_get_selection (active_panel (w));
+  GtkTargetList  *list;
+  GtkTargetEntry *targets;
+  gint            n_targets;
+  ClipFiles      *files;
+  guint           i;
+
+  if (items->len == 0)
+    {
+      g_ptr_array_unref (items);
+      return;
+    }
+  files = g_new0 (ClipFiles, 1);
+  files->cut = cut;
+  files->uris = g_new0 (gchar *, items->len + 1);
+  for (i = 0; i < items->len; i++)
+    files->uris[i] = g_strdup (((const McEntry *) g_ptr_array_index (items, i))->uri);
+
+  list = gtk_target_list_new (NULL, 0);
+  gtk_target_list_add (list, gdk_atom_intern_static_string (CLIP_FILES), 0,
+                       CLIP_AS_FILES);
+  gtk_target_list_add_uri_targets (list, CLIP_AS_URIS);
+  gtk_target_list_add_text_targets (list, CLIP_AS_TEXT);
+  targets = gtk_target_table_new_from_list (list, &n_targets);
+  /* What was there before is cleared by this call: ours is set after. */
+  if (gtk_clipboard_set_with_owner (clipboard, targets, n_targets, on_clip_get,
+                                    on_clip_clear, G_OBJECT (w->window)))
+    {
+      g_object_set_data_full (G_OBJECT (w->window), CLIP_KEY, files,
+                              clip_files_free);
+      if (cut)
+        notify (w, GTK_MESSAGE_INFO,
+                items->len == 1
+                    ? _("%u item cut: Ctrl+V moves it to the folder you paste it in")
+                    : _("%u items cut: Ctrl+V moves them to the folder you paste them in"),
+                items->len);
+      else
+        notify (w, GTK_MESSAGE_INFO,
+                items->len == 1
+                    ? _("%u item copied: Ctrl+V pastes it in the folder you are in")
+                    : _("%u items copied: Ctrl+V pastes them in the folder you are in"),
+                items->len);
+    }
+  else
+    clip_files_free (files);
+  gtk_target_table_free (targets, n_targets);
+  gtk_target_list_unref (list);
+  g_ptr_array_unref (items);
+}
+
+/* Into the folder of the active panel. A copy pasted where the original
+ * is becomes "name (copy)"; something cut and pasted where it is stays. */
+static void
+clip_paste_uris (McWindow *w, gchar **uris, gboolean cut)
+{
+  const gchar *dest = mc_panel_get_location (active_panel (w));
+  GPtrArray   *items = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
+  gboolean     all_here = TRUE;
+  gchar       *new_name = NULL;
+  guint        i;
+
+  if (dest == NULL || w->busy || is_asking (w))
+    {
+      g_ptr_array_unref (items);
+      return;
+    }
+  for (i = 0; uris != NULL && uris[i] != NULL; i++)
+    {
+      const McVfs *vfs;
+      McEntry     *entry;
+      gchar       *parent;
+
+      if (uris[i][0] == '\0')
+        continue;
+      vfs = mc_vfs_for_uri (uris[i]);
+      entry = vfs->stat (uris[i], NULL, NULL);
+      if (entry == NULL)
+        continue;
+      /* A folder is not pasted into itself. */
+      if (g_strcmp0 (entry->uri, dest) == 0)
+        {
+          mc_entry_free (entry);
+          continue;
+        }
+      parent = vfs->get_parent (entry->uri);
+      if (g_strcmp0 (parent, dest) != 0)
+        all_here = FALSE;
+      g_free (parent);
+      g_ptr_array_add (items, entry);
+    }
+  if (items->len == 0)
+    {
+      notify (w, GTK_MESSAGE_WARNING, "%s",
+              _("Nothing to paste: copy some files first (Ctrl+C), here or "
+                "in another file manager"));
+      g_ptr_array_unref (items);
+      return;
+    }
+  if (all_here)
+    {
+      const McEntry *first = g_ptr_array_index (items, 0);
+
+      if (cut)
+        {
+          g_ptr_array_unref (items);
+          return;
+        }
+      if (items->len == 1)
+        new_name = copy_name (dest, first->name, first->is_dir);
+    }
+  if (cut)
+    {
+      GtkClipboard *clipboard = gtk_widget_get_clipboard (w->window,
+                                                          GDK_SELECTION_CLIPBOARD);
+
+      /* Moved once: what was cut is no longer where the clipboard says. */
+      if (gtk_clipboard_get_owner (clipboard) == G_OBJECT (w->window))
+        gtk_clipboard_clear (clipboard);
+    }
+  start_transfer (w, items, dest, new_name, cut);
+  g_free (new_name);
+}
+
+static void
+on_clip_uris (GtkClipboard *clipboard, gchar **uris, gpointer window)
+{
+  McWindow *w = get_data (window);
+
+  if (w != NULL)
+    clip_paste_uris (w, uris, FALSE);
+  g_object_unref (window);
+}
+
+static void
+on_clip_files (GtkClipboard *clipboard, GtkSelectionData *selection,
+               gpointer window)
+{
+  McWindow *w = get_data (window);
+  gint      length = gtk_selection_data_get_length (selection);
+
+  if (w == NULL)
+    {
+      g_object_unref (window);
+      return;
+    }
+  if (length > 0)
+    {
+      gchar  *text = g_strndup ((const gchar *) gtk_selection_data_get_data (selection),
+                                length);
+      gchar **lines = g_strsplit_set (text, "\r\n", -1);
+
+      if (lines[0] != NULL)
+        clip_paste_uris (w, lines + 1, g_strcmp0 (lines[0], "cut") == 0);
+      g_strfreev (lines);
+      g_free (text);
+      g_object_unref (window);
+      return;
+    }
+  /* A program that only says which files: they are copied. */
+  gtk_clipboard_request_uris (clipboard, on_clip_uris, window);
+}
+
+static void
+on_clip_copy (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  clip_take (user_data, FALSE);
+}
+
+static void
+on_clip_cut (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  clip_take (user_data, TRUE);
+}
+
+static void
+on_clip_paste (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  gtk_clipboard_request_contents (
+      gtk_widget_get_clipboard (w->window, GDK_SELECTION_CLIPBOARD),
+      gdk_atom_intern_static_string (CLIP_FILES), on_clip_files,
+      g_object_ref (w->window));
 }
 
 /* The question of F5 and F6: where to, and for one thing under which name. */
@@ -3891,6 +4161,7 @@ on_marks_changed (McPanel *panel, gpointer user_data)
 
 static void rebuild_bookmark_bar (McWindow *w);
 static void rebuild_drive_bar (McWindow *w);
+static gboolean side_shown (McWindow *w, gint i);
 static void apply_bars_setting (McWindow *w);
 static gboolean is_fullscreen (GtkWidget *window);
 static void on_drive_eject (GSimpleAction *a, GVariant *p, gpointer d);
@@ -4070,7 +4341,8 @@ show_around_preview (McWindow *w)
   gtk_widget_set_visible (w->panels_paned, whole || s->preview);
   for (i = 0; i < 2; i++)
     {
-      gtk_widget_set_visible (w->sides[i], whole || i != w->active);
+      gtk_widget_set_visible (w->sides[i],
+                              whole ? side_shown (w, i) : i != w->active);
       gtk_widget_set_visible (gtk_widget_get_parent (w->preview_kind[i]), whole);
       gtk_widget_set_visible (w->preview_details[i], whole);
     }
@@ -4387,6 +4659,9 @@ static const GActionEntry window_actions[] = {
   { "swap", on_swap },
   { "same-folder", on_same_folder },
   { "select-all", on_select_all },
+  { "clip-copy", on_clip_copy },
+  { "clip-cut", on_clip_cut },
+  { "clip-paste", on_clip_paste },
   { "properties", on_properties },
 #ifdef G_OS_WIN32
   { "windows-properties", on_windows_properties },
@@ -4549,6 +4824,8 @@ update_commands (McWindow *w)
   set_command (w, "copy", transfer_why);
   set_command (w, "move", move_why != NULL ? move_why : transfer_why);
   set_command (w, "rename", item_why);
+  set_command (w, "clip-copy", item_why);
+  set_command (w, "clip-cut", item_why);
   set_command (w, "multi-rename", item_why);
   set_command (w, "delete", item_why);
   set_command (w, "delete-for-good", item_why);
@@ -4669,6 +4946,8 @@ on_panel_focused (McPanel *panel, gpointer user_data)
   w->active = panel == w->panels[1] ? 1 : 0;
   mc_panel_set_active (w->panels[0], w->active == 0);
   mc_panel_set_active (w->panels[1], w->active == 1);
+  if (settings_get ()->single_panel && w->places != NULL)
+    apply_bars_setting (w);
   if (w->sides[0] != NULL)
     update_preview (w);
   update_commands (w);
@@ -4703,6 +4982,9 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
     {
     case GDK_KEY_Tab:
     case GDK_KEY_ISO_Left_Tab:
+      /* One panel, and nothing beside it: nowhere to go. */
+      if (settings_get ()->single_panel && !settings_get ()->preview)
+        return TRUE;
       /* With the preview on, the other panel comes back and this one
        * gives its place to the preview. */
       gtk_stack_set_visible_child_name (
@@ -4734,6 +5016,30 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
                 (const gchar *) g_hash_table_lookup (w->why_not,
                                                      "undo-delete"));
       return TRUE;
+
+    /* The clipboard, here for the same reason: in a field these keys
+     * copy and paste its text. */
+    case GDK_KEY_c:
+    case GDK_KEY_C:
+    case GDK_KEY_x:
+    case GDK_KEY_X:
+    case GDK_KEY_v:
+    case GDK_KEY_V:
+      {
+        guint        key = gdk_keyval_to_lower (event->keyval);
+        const gchar *name = key == GDK_KEY_c ? "clip-copy"
+                          : key == GDK_KEY_x ? "clip-cut" : "clip-paste";
+
+        if ((event->state & gtk_accelerator_get_default_mod_mask ()) !=
+            GDK_CONTROL_MASK)
+          return FALSE;
+        if (g_action_group_get_action_enabled (G_ACTION_GROUP (w->window), name))
+          g_action_group_activate_action (G_ACTION_GROUP (w->window), name, NULL);
+        else
+          notify (w, GTK_MESSAGE_WARNING, "%s",
+                  (const gchar *) g_hash_table_lookup (w->why_not, name));
+        return TRUE;
+      }
 
     default:
       return FALSE;
@@ -4838,6 +5144,26 @@ context_model (McWindow *w, McPanel *panel)
       g_menu_append (section, _("Move to Wastebasket"), "win.delete");
       g_menu_append (section, _("Delete for Good…"), "win.delete-for-good");
     }
+  g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
+  g_object_unref (section);
+
+  section = g_menu_new ();
+  {
+    static const struct { const gchar *label, *action, *accel; } rows[] = {
+      { N_ ("Cut"), "win.clip-cut", "<Primary>x" },
+      { N_ ("Copy"), "win.clip-copy", "<Primary>c" },
+      { N_ ("Paste Here"), "win.clip-paste", "<Primary>v" },
+    };
+
+    for (i = 0; i < G_N_ELEMENTS (rows); i++)
+      {
+        GMenuItem *item = g_menu_item_new (_(rows[i].label), rows[i].action);
+
+        g_menu_item_set_attribute (item, "accel", "s", rows[i].accel);
+        g_menu_append_item (section, item);
+        g_object_unref (item);
+      }
+  }
   g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
 
@@ -4947,6 +5273,9 @@ remember_state (McWindow *w)
       !is_fullscreen (w->window))
     gtk_window_get_size (GTK_WINDOW (w->window), &settings->width,
                          &settings->height);
+  if (w->places != NULL && gtk_widget_get_visible (w->places))
+    settings->places_width = gtk_paned_get_position (
+        GTK_PANED (w->places_split));
   g_free (settings->left);
   g_free (settings->right);
   settings->left = g_strdup (mc_panel_get_location (w->panels[0]));
@@ -5277,7 +5606,14 @@ on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
   menu = gtk_menu_new ();
   for (i = 0; i < G_N_ELEMENTS (commands); i++)
     {
-      GtkWidget *item = gtk_menu_item_new_with_mnemonic (_(commands[i].label));
+      /* In the column at the side the bookmarks stand one over the other. */
+      gboolean     column = gtk_widget_get_parent (button) == w->places_box;
+      const gchar *label = column && commands[i].command == BM_LEFT
+                               ? N_ ("Move _Up")
+                           : column && commands[i].command == BM_RIGHT
+                               ? N_ ("Move _Down")
+                               : commands[i].label;
+      GtkWidget *item = gtk_menu_item_new_with_mnemonic (_(label));
 
       g_object_set_data (G_OBJECT (item), "mc-index",
                          g_object_get_data (G_OBJECT (button), "mc-index"));
@@ -5573,6 +5909,60 @@ on_drive_button_press (GtkWidget *button, GdkEventButton *event,
   return TRUE;
 }
 
+/* Is an icon of the program's own folder there? Looked up for real:
+ * gtk_icon_theme_has_icon() only knows the icons of the themes. */
+static gboolean
+has_own_icon (const gchar *name)
+{
+  GtkIconInfo *info = gtk_icon_theme_lookup_icon (gtk_icon_theme_get_default (),
+                                                  name, 16, 0);
+
+  if (info == NULL)
+    return FALSE;
+  g_object_unref (info);
+  return TRUE;
+}
+
+/* The button of the disk `i` of w->drives, for the bar or for the column. */
+static GtkWidget *
+drive_button (McWindow *w, guint i)
+{
+  McDrive   *drive = g_ptr_array_index (w->drives, i);
+  GtkWidget *button = gtk_button_new_with_label (drive->name);
+  gchar     *uri = mc_drive_get_uri (drive);
+  gchar     *tip = uri != NULL
+      ? g_strdup_printf (_("%s — the right button ejects or unmounts it"), uri)
+      : g_strdup (_("Not mounted yet: a click mounts and opens it"));
+  /* The program's picture of the kind (USB, NVMe...), alone: beside
+   * the theme's names the theme would win, and it draws them all
+   * alike. The theme's own for a kind that is not known. */
+  const gchar *own = mc_drive_kind_icon_name (drive->kind);
+  GIcon     *icon = own != NULL && has_own_icon (own)
+                        ? g_themed_icon_new (own)
+                        : drive->icon != NULL ? g_object_ref (drive->icon) : NULL;
+
+  if (icon != NULL)
+    {
+      gtk_button_set_image (GTK_BUTTON (button),
+                            gtk_image_new_from_gicon (icon,
+                                                      GTK_ICON_SIZE_SMALL_TOOLBAR));
+      g_object_unref (icon);
+    }
+  gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_can_focus (button, FALSE);
+  gtk_widget_set_tooltip_text (button, tip);
+  g_object_set_data (G_OBJECT (button), "mc-drive", GUINT_TO_POINTER (i));
+  g_signal_connect (button, "clicked", G_CALLBACK (on_drive_clicked), w);
+  g_signal_connect (button, "button-press-event",
+                    G_CALLBACK (on_drive_button_press), w);
+  g_free (tip);
+  g_free (uri);
+  return button;
+}
+
+static void rebuild_places (McWindow *w);
+
 static void
 rebuild_drive_bar (McWindow *w)
 {
@@ -5588,31 +5978,10 @@ rebuild_drive_bar (McWindow *w)
   w->drives = drives_source ();
 
   for (i = 0; i < w->drives->len; i++)
-    {
-      McDrive   *drive = g_ptr_array_index (w->drives, i);
-      GtkWidget *button = gtk_button_new_with_label (drive->name);
-      gchar     *uri = mc_drive_get_uri (drive);
-      gchar     *tip = uri != NULL
-          ? g_strdup_printf (_("%s — the right button ejects or unmounts it"), uri)
-          : g_strdup (_("Not mounted yet: a click mounts and opens it"));
-
-      if (drive->icon != NULL)
-        gtk_button_set_image (GTK_BUTTON (button),
-                              gtk_image_new_from_gicon (drive->icon,
-                                                        GTK_ICON_SIZE_SMALL_TOOLBAR));
-      gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
-      gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
-      gtk_widget_set_can_focus (button, FALSE);
-      gtk_widget_set_tooltip_text (button, tip);
-      g_object_set_data (G_OBJECT (button), "mc-drive", GUINT_TO_POINTER (i));
-      g_signal_connect (button, "clicked", G_CALLBACK (on_drive_clicked), w);
-      g_signal_connect (button, "button-press-event",
-                        G_CALLBACK (on_drive_button_press), w);
-      gtk_box_pack_start (GTK_BOX (w->drive_bar), button, FALSE, FALSE, 0);
-      g_free (tip);
-      g_free (uri);
-    }
+    gtk_box_pack_start (GTK_BOX (w->drive_bar), drive_button (w, i), FALSE,
+                        FALSE, 0);
   gtk_widget_show_all (w->drive_bar);
+  rebuild_places (w);
   if (w->bars != NULL)
     apply_bars_setting (w);
 }
@@ -5677,8 +6046,8 @@ bar_scroller (GtkWidget *bar)
 }
 
 /* The arrows at the sides of a bar: each shown only when there is more
- * to see on its side, so a bar that fits has none. A click moves it by
- * most of its width. */
+ * to see on its side, so a bar that fits has none, and one at its start
+ * has only the right one. A click moves it by most of its width. */
 typedef struct {
   GtkAdjustment *h;
   GtkWidget     *left;
@@ -5695,12 +6064,10 @@ update_bar_arrows (gpointer data)
                    gtk_adjustment_get_page_size (a->h);
 
   a->idle = 0;
-  /* Both arrows while the bar does not fit, so that the buttons do not
-   * move when one appears; the side with nothing more to see is off. */
-  gtk_widget_set_visible (a->left, end > 0.5);
-  gtk_widget_set_visible (a->right, end > 0.5);
-  gtk_widget_set_sensitive (a->left, value > 0.5);
-  gtk_widget_set_sensitive (a->right, value < end - 0.5);
+  /* Each arrow only while there is more on its side: at the start of the
+   * bar there is no arrow before the first button. */
+  gtk_widget_set_visible (a->left, value > 0.5);
+  gtk_widget_set_visible (a->right, value < end - 0.5);
   return G_SOURCE_REMOVE;
 }
 
@@ -5790,19 +6157,59 @@ bar_strip (GtkWidget *scroller, const gchar *prefix)
   return strip;
 }
 
-/* View > Bookmarks Bar and Disks Bar. */
+/* With one panel only (View > One Panel), the other side is there just
+ * while it shows the preview. */
+static gboolean
+side_shown (McWindow *w, gint i)
+{
+  Settings *s = settings_get ();
+
+  return !s->single_panel || i == w->active || s->preview;
+}
+
+/* View > Bookmarks Bar and Disks Bar: over the two panels, or in the
+ * column beside the one panel. */
 static void
 apply_bars_setting (McWindow *w)
 {
   Settings *s = settings_get ();
+  gboolean  disks = s->drive_bar && w->drives != NULL && w->drives->len > 0;
+  gint      i;
 
   gtk_widget_set_visible (w->bookmark_strip, s->bookmark_bar);
-  gtk_widget_set_visible (w->drive_strip,
-                          s->drive_bar && w->drives != NULL && w->drives->len > 0);
+  gtk_widget_set_visible (w->drive_strip, disks);
   gtk_widget_set_visible (w->bars,
-                          !w->full
-                              && (gtk_widget_get_visible (w->bookmark_strip) ||
-                                  gtk_widget_get_visible (w->drive_strip)));
+                          !w->full && !s->single_panel
+                              && (s->bookmark_bar || disks));
+  if (w->places == NULL)
+    return;
+  gtk_widget_set_visible (w->places,
+                          !w->full && s->single_panel
+                              && (s->bookmark_bar || disks));
+  if (!w->full)
+    for (i = 0; i < 2; i++)
+      gtk_widget_set_visible (w->sides[i], side_shown (w, i));
+}
+
+/* The button of the bookmark `i`, for the bar or for the column. */
+static GtkWidget *
+bookmark_button (McWindow *w, guint i)
+{
+  McBookmark *b = g_ptr_array_index (w->bookmarks, i);
+  GtkWidget  *button = gtk_button_new_with_label (b->name);
+
+  gtk_button_set_image (GTK_BUTTON (button),
+                        gtk_image_new_from_icon_name (
+                            b->icon, GTK_ICON_SIZE_SMALL_TOOLBAR));
+  gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_can_focus (button, FALSE);
+  gtk_widget_set_tooltip_text (button, b->uri);
+  g_object_set_data (G_OBJECT (button), "mc-index", GUINT_TO_POINTER (i));
+  g_signal_connect (button, "clicked", G_CALLBACK (on_bookmark_clicked), w);
+  g_signal_connect (button, "button-press-event",
+                    G_CALLBACK (on_bookmark_button_press), w);
+  return button;
 }
 
 static void
@@ -5818,25 +6225,149 @@ rebuild_bookmark_bar (McWindow *w)
   g_list_free (children);
 
   for (i = 0; i < w->bookmarks->len; i++)
-    {
-      McBookmark *b = g_ptr_array_index (w->bookmarks, i);
-      GtkWidget  *button = gtk_button_new_with_label (b->name);
-
-      gtk_button_set_image (GTK_BUTTON (button),
-                            gtk_image_new_from_icon_name (
-                                b->icon, GTK_ICON_SIZE_SMALL_TOOLBAR));
-      gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
-      gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
-      gtk_widget_set_can_focus (button, FALSE);
-      gtk_widget_set_tooltip_text (button, b->uri);
-      g_object_set_data (G_OBJECT (button), "mc-index", GUINT_TO_POINTER (i));
-      g_signal_connect (button, "clicked", G_CALLBACK (on_bookmark_clicked),
-                        w);
-      g_signal_connect (button, "button-press-event",
-                        G_CALLBACK (on_bookmark_button_press), w);
-      gtk_box_pack_start (GTK_BOX (w->bookmark_bar), button, FALSE, FALSE, 0);
-    }
+    gtk_box_pack_start (GTK_BOX (w->bookmark_bar), bookmark_button (w, i),
+                        FALSE, FALSE, 0);
   gtk_widget_show_all (w->bookmark_bar);
+  rebuild_places (w);
+}
+
+/* ---- the places at the side of the one panel ----------------------------- */
+
+static void
+ellipsize_labels (GtkWidget *widget, gpointer unused)
+{
+  if (GTK_IS_LABEL (widget))
+    gtk_label_set_ellipsize (GTK_LABEL (widget), PANGO_ELLIPSIZE_END);
+  else if (GTK_IS_CONTAINER (widget))
+    gtk_container_foreach (GTK_CONTAINER (widget), ellipsize_labels, NULL);
+}
+
+/* A button of the bars, as a row of the column: at the left, and cut
+ * short where the column is narrow. */
+static void
+add_place (McWindow *w, GtkWidget *button)
+{
+  GtkWidget *inside = gtk_bin_get_child (GTK_BIN (button));
+
+  if (inside != NULL)
+    gtk_widget_set_halign (inside, GTK_ALIGN_START);
+  ellipsize_labels (button, NULL);
+  gtk_box_pack_start (GTK_BOX (w->places_box), button, FALSE, FALSE, 0);
+}
+
+static void
+add_places_title (McWindow *w, const gchar *text)
+{
+  GtkWidget *label = gtk_label_new (text);
+
+  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+  gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                               "mc-places-title");
+  gtk_box_pack_start (GTK_BOX (w->places_box), label, FALSE, FALSE, 0);
+}
+
+/* How full a disk is, known a moment later: its thin bar appears then. */
+static void
+on_place_room (GObject *source, GAsyncResult *result, gpointer bar)
+{
+  GFileInfo *info = g_file_query_filesystem_info_finish (G_FILE (source),
+                                                         result, NULL);
+
+  if (info != NULL &&
+      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE) &&
+      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE))
+    {
+      guint64 size = g_file_info_get_attribute_uint64 (
+          info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+      guint64 room = g_file_info_get_attribute_uint64 (
+          info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
+
+      if (size > 0 && room <= size)
+        {
+          gchar *free_text = g_format_size (room);
+          gchar *whole = g_format_size (size);
+          gchar *tip = g_strdup_printf (_("%s free of %s"), free_text, whole);
+
+          gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (bar),
+                                         1.0 - (gdouble) room / (gdouble) size);
+          gtk_widget_set_tooltip_text (bar, tip);
+          gtk_widget_show (bar);
+          g_free (tip);
+          g_free (whole);
+          g_free (free_text);
+        }
+    }
+  g_clear_object (&info);
+  g_object_unref (bar);
+}
+
+/* The column: the bookmarks, then the disks, each under its title. What
+ * View > Bookmarks Bar and Disks Bar hide is not here either. */
+static void
+rebuild_places (McWindow *w)
+{
+  Settings *s = settings_get ();
+  GList    *children, *l;
+  guint     i;
+
+  if (w->places_box == NULL)
+    return;
+  children = gtk_container_get_children (GTK_CONTAINER (w->places_box));
+  for (l = children; l != NULL; l = l->next)
+    gtk_widget_destroy (l->data);
+  g_list_free (children);
+
+  if (s->bookmark_bar && w->bookmarks != NULL && w->bookmarks->len > 0)
+    {
+      add_places_title (w, _("Bookmarks"));
+      for (i = 0; i < w->bookmarks->len; i++)
+        add_place (w, bookmark_button (w, i));
+    }
+  if (s->drive_bar && w->drives != NULL && w->drives->len > 0)
+    {
+      add_places_title (w, _("Disks"));
+      for (i = 0; i < w->drives->len; i++)
+        {
+          McDrive *drive = g_ptr_array_index (w->drives, i);
+
+          add_place (w, drive_button (w, i));
+          /* Only for what is mounted on this computer: asking a server
+           * may wait. */
+          if (drive->mount != NULL && drive->kind != MC_DRIVE_NETWORK)
+            {
+              GtkWidget *bar = gtk_progress_bar_new ();
+              GFile     *root = g_mount_get_root (drive->mount);
+
+              gtk_widget_set_no_show_all (bar, TRUE);
+              gtk_box_pack_start (GTK_BOX (w->places_box), bar, FALSE, FALSE, 0);
+              g_file_query_filesystem_info_async (
+                  root,
+                  G_FILE_ATTRIBUTE_FILESYSTEM_SIZE ","
+                  G_FILE_ATTRIBUTE_FILESYSTEM_FREE,
+                  G_PRIORITY_DEFAULT, NULL, on_place_room, g_object_ref (bar));
+              g_object_unref (root);
+            }
+        }
+    }
+  gtk_widget_show_all (w->places_box);
+}
+
+static GtkWidget *
+build_places (McWindow *w)
+{
+  w->places = gtk_scrolled_window_new (NULL, NULL);
+  gtk_widget_set_name (w->places, "places");
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (w->places),
+                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_widget_set_size_request (w->places, 80, -1);
+  w->places_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_name (w->places_box, "places-box");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->places_box),
+                               "mc-places");
+  gtk_container_add (GTK_CONTAINER (w->places), w->places_box);
+  gtk_widget_set_no_show_all (w->places, TRUE);
+  return w->places;
 }
 
 /* The row of function keys at the bottom, as in Midnight Commander. */
@@ -6051,8 +6582,15 @@ mc_window_new (GtkApplication *app)
   /* Under the toolbar, where the questions come down: see sheet.h. */
   under = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_box_pack_start (GTK_BOX (under), scroller, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (under), build_preview_split (w, paned),
-                      TRUE, TRUE, 0);
+  /* The column of the places, for one panel only, at the left of all. */
+  w->places_split = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
+  gtk_widget_set_name (w->places_split, "places-split");
+  gtk_paned_pack1 (GTK_PANED (w->places_split), build_places (w), FALSE, FALSE);
+  gtk_paned_pack2 (GTK_PANED (w->places_split), build_preview_split (w, paned),
+                   TRUE, FALSE);
+  gtk_paned_set_position (GTK_PANED (w->places_split), settings->places_width);
+  rebuild_places (w);
+  gtk_box_pack_start (GTK_BOX (under), w->places_split, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (under), build_activity (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (under), build_notice (w), FALSE, FALSE, 0);
   w->stage = gtk_overlay_new ();
@@ -6101,7 +6639,11 @@ mc_window_apply_settings (GtkWidget *window)
   if (w == NULL)
     return;
   apply_activity_setting (w);
+  rebuild_places (w);
   apply_bars_setting (w);
+  /* The panel that stays must be the one with the keyboard. */
+  if (settings_get ()->single_panel && gtk_widget_get_realized (w->window))
+    mc_panel_grab_focus (active_panel (w));
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
   for (gint i = 0; i < 2; i++)

@@ -35,6 +35,8 @@ settings_set_defaults (Settings *s)
   s->colours = mc_accents[0].id;
   s->bookmark_bar = TRUE;
   s->drive_bar = TRUE;
+  s->single_panel = FALSE;
+  s->places_width = 200;
   s->column_ext = TRUE;
   s->column_size = TRUE;
   s->column_date = TRUE;
@@ -182,6 +184,10 @@ settings_load_from (Settings *s, const gchar *path)
       s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
                                       s->bookmark_bar);
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+      s->single_panel = read_boolean (kf, GROUP_VIEW, "single-panel",
+                                      s->single_panel);
+      s->places_width = read_integer (kf, GROUP_VIEW, "places-width",
+                                      s->places_width, 80, 2000);
       s->column_ext = read_boolean (kf, GROUP_VIEW, "column-ext",
                                     s->column_ext);
       s->column_size = read_boolean (kf, GROUP_VIEW, "column-size",
@@ -224,6 +230,8 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_string (kf, GROUP_VIEW, "colours", s->colours);
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "single-panel", s->single_panel);
+  g_key_file_set_integer (kf, GROUP_VIEW, "places-width", s->places_width);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-ext", s->column_ext);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-size", s->column_size);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-modified", s->column_date);
