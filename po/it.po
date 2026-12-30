@@ -2672,6 +2672,12 @@ msgstr "%s — %s, %s"
 msgid "%s on the disk in %s"
 msgstr "%s sul disco in %s"
 
+msgid "%s on the disk, %s long"
+msgstr "%s sul disco, %s di lunghezza"
+
+msgid " (%s long)"
+msgstr " (%s di lunghezza)"
+
 msgid "1 folder could not be read"
 msgstr "1 cartella non si è potuta leggere"
 

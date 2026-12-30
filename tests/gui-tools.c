@@ -2276,6 +2276,10 @@ test_disk_usage (void)
   gtk_button_clicked (GTK_BUTTON (named (win, "usage-show")));
   wait_ms (300);
   CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), cache_uri) == 0);
+  /* and this window is still there, not tied above the program's: the
+   * panel that has just moved can be seen */
+  CHECK (usage_window () == win && gtk_widget_get_visible (win));
+  CHECK (gtk_window_get_transient_for (GTK_WINDOW (win)) == NULL);
 
   /* counted again: from the folder it was opened on */
   gtk_button_clicked (GTK_BUTTON (named (win, "usage-again")));

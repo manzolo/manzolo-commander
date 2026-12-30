@@ -216,6 +216,26 @@ share_text (const View *v, guint64 size)
   return g_strdup_printf (_("%.0f %%"), share);
 }
 
+/* "1.2 GB", or "9.4 GB on the disk, 17.2 GB long" when the two are far
+ * apart: the panel shows the length, and the difference would look like a
+ * mistake. */
+static gchar *
+size_text (guint64 size, guint64 length)
+{
+  gchar *on_disk = g_format_size (size), *text;
+
+  if (!usage_sizes_differ (size, length))
+    return on_disk;
+  {
+    gchar *long_ = g_format_size (length);
+
+    text = g_strdup_printf (_("%s on the disk, %s long"), on_disk, long_);
+    g_free (long_);
+  }
+  g_free (on_disk);
+  return text;
+}
+
 /* "name — 1.2 GB, 34 %, 120 files": under the mouse, and in the last line. */
 static gchar *
 describe (const View *v, const UsagePiece *piece)
@@ -254,7 +274,8 @@ describe (const View *v, const UsagePiece *piece)
             }
         }
     }
-  size = g_format_size (bytes);
+  size = node != NULL && !node->elsewhere ? size_text (bytes, node->length)
+                                           : g_format_size (bytes);
   share = share_text (v, bytes);
   if (node != NULL && node->elsewhere)
     text = g_strdup_printf (_("%s — on another disk: not counted"), name);
@@ -286,6 +307,13 @@ summary (const View *v)
   gchar   *files = files_in (v->shown->files);
 
   g_string_printf (text, _("%s on the disk in %s"), size, files);
+  if (usage_sizes_differ (v->shown->size, v->shown->length))
+    {
+      gchar *long_ = g_format_size (v->shown->length);
+
+      g_string_append_printf (text, _(" (%s long)"), long_);
+      g_free (long_);
+    }
   if (v->tree->unreadable == 1)
     g_string_append_printf (text, " · %s", _("1 folder could not be read"));
   else if (v->tree->unreadable > 1)
@@ -833,8 +861,10 @@ show_in_panel (View *v, const UsageNode *node)
   uri = g_filename_to_uri (path, NULL, NULL);
   if (uri != NULL)
     {
+      /* The program comes to the front with the folder; this window stays
+       * open behind it, with what it counted. */
       host->open_location (v->parent, uri);
-      gtk_window_present (v->parent);
+      gtk_window_present_with_time (v->parent, gtk_get_current_event_time ());
     }
   g_free (uri);
   g_free (path);
@@ -1394,11 +1424,13 @@ open_window (GtkWindow *parent, const gchar *path)
   gtk_widget_set_name (v->window, "disk-usage");
   gtk_window_set_title (GTK_WINDOW (v->window), _("Disk Usage"));
   gtk_window_set_default_size (GTK_WINDOW (v->window), 1040, 660);
+  /* A window of its own, not one of the program's: tied to it, it would
+   * stay above and hide the panel that "Show in the Panel" has just moved.
+   * It still goes when the program does. */
   if (parent != NULL)
-    {
-      gtk_window_set_transient_for (GTK_WINDOW (v->window), parent);
-      gtk_window_set_destroy_with_parent (GTK_WINDOW (v->window), TRUE);
-    }
+    g_signal_connect_object (parent, "destroy",
+                             G_CALLBACK (gtk_widget_destroy), v->window,
+                             G_CONNECT_SWAPPED);
 
   /* Above: where one is, and what to do there. */
   gtk_container_set_border_width (GTK_CONTAINER (bar), 6);

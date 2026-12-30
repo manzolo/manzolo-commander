@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
   gchar  *name;
   guint64 size;
+  guint64 length;
 } Loose;                        /* a file of the folder being read */
 
 typedef struct {
@@ -79,6 +80,17 @@ size_in (const Scan *scan, GFileInfo *info)
   /* The length of what has one: files and links, as du counts it. */
   if (scan->apparent &&
       g_file_info_get_file_type (info) != G_FILE_TYPE_REGULAR &&
+      g_file_info_get_file_type (info) != G_FILE_TYPE_SYMBOLIC_LINK)
+    return 0;
+  return g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_SIZE)
+             ? (guint64) g_file_info_get_size (info) : 0;
+}
+
+/* How long it is, if it is something that has a length. */
+static guint64
+length_in (GFileInfo *info)
+{
+  if (g_file_info_get_file_type (info) != G_FILE_TYPE_REGULAR &&
       g_file_info_get_file_type (info) != G_FILE_TYPE_SYMBOLIC_LINK)
     return 0;
   return g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_SIZE)
@@ -219,10 +231,13 @@ read_folder (Scan *scan, GFile *folder, UsageNode *node, GError **error)
         }
       else
         {
-          Loose file = { g_strdup (name), 0 };
+          Loose file = { g_strdup (name), 0, 0 };
 
           if (!counted_already (scan, info))
-            file.size = size_in (scan, info);
+            {
+              file.size = size_in (scan, info);
+              file.length = length_in (info);
+            }
           g_array_append_val (loose, file);
           node->files++;
           scan->new_bytes += file.size;
@@ -257,6 +272,7 @@ read_folder (Scan *scan, GFile *folder, UsageNode *node, GError **error)
           g_object_unref (inside);
         }
       node->size += child->size;
+      node->length += child->length;
       node->files += child->files;
     }
 
@@ -271,11 +287,13 @@ read_folder (Scan *scan, GFile *folder, UsageNode *node, GError **error)
         Loose *file = &g_array_index (loose, Loose, i);
 
         node->size += file->size;
+        node->length += file->length;
         if (i < kept)
           {
             UsageNode *child = node_new (scan, node, USAGE_FILE, file->name);
 
             child->size = file->size;
+            child->length = file->length;
             child->files = 1;
             g_ptr_array_add (nodes, child);
           }
@@ -287,6 +305,7 @@ read_folder (Scan *scan, GFile *folder, UsageNode *node, GError **error)
                 g_ptr_array_add (nodes, rest);
               }
             rest->size += file->size;
+            rest->length += file->length;
             rest->files++;
           }
         g_free (file->name);
@@ -408,4 +427,12 @@ usage_children_size (const UsageNode *node)
   for (i = 0; i < node->n_children; i++)
     sum += node->children[i]->size;
   return sum;
+}
+
+gboolean
+usage_sizes_differ (guint64 size, guint64 length)
+{
+  guint64 more = MAX (size, length), gap = more - MIN (size, length);
+
+  return gap >= 1000 * 1000 && gap >= more / 10;
 }

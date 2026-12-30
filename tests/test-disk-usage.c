@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 #ifdef G_OS_UNIX
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -229,6 +230,64 @@ test_rest (void)
   for (i = 0; i < 10; i++)
     g_assert_cmpuint (tree->root->children[i]->kind, ==, USAGE_FILE);
   usage_tree_free (tree);
+  g_free (path);
+}
+
+/* The length beside the room taken: the same for ordinary files, far
+ * apart for one with holes, as the disk of a virtual machine is. */
+static void
+test_length (void)
+{
+  gchar           *path = at ("long");
+  UsageTree       *tree;
+  const UsageNode *plain, *inside;
+
+  make_file ("long/plain", 5000);
+  make_file ("long/inside/a", 300);
+  make_file ("long/inside/b", 700);
+  tree = usage_scan (path, FALSE, 64, NULL, NULL, NULL);
+  g_assert_nonnull (tree);
+  plain = child_named (tree->root, "plain");
+  inside = child_named (tree->root, "inside");
+  g_assert_cmpuint (plain->length, ==, 5000);
+  g_assert_cmpuint (inside->length, ==, 1000);
+  g_assert_cmpuint (child_named (inside, "b")->length, ==, 700);
+  g_assert_cmpuint (tree->root->length, ==, 6000);
+  g_assert_false (usage_sizes_differ (plain->size, plain->length));
+  usage_tree_free (tree);
+
+#ifdef G_OS_UNIX
+  {
+    gchar *holes = at ("long/holes.img");
+    gint   fd = g_open (holes, O_WRONLY | O_CREAT, 0644);
+    const UsageNode *node;
+
+    g_assert_cmpint (fd, >=, 0);
+    g_assert_cmpint (ftruncate (fd, 8 * 1000 * 1000), ==, 0);
+    close (fd);
+    tree = usage_scan (path, FALSE, 64, NULL, NULL, NULL);
+    node = child_named (tree->root, "holes.img");
+    g_assert_cmpuint (node->length, ==, 8 * 1000 * 1000);
+    g_assert_cmpuint (tree->root->length, ==, 8 * 1000 * 1000 + 6000);
+    /* where the disk keeps the holes as holes: nearly nothing is taken */
+    if (node->size < 1000 * 1000)
+      {
+        g_assert_true (usage_sizes_differ (node->size, node->length));
+        g_assert_true (usage_sizes_differ (tree->root->size,
+                                           tree->root->length));
+      }
+    usage_tree_free (tree);
+    g_free (holes);
+  }
+#endif
+
+  /* a block more or less is nothing to say; a tenth and a megabyte are */
+  g_assert_false (usage_sizes_differ (4096, 10));
+  g_assert_false (usage_sizes_differ (900 * 1000, 10));
+  g_assert_false (usage_sizes_differ (100 * 1000 * 1000, 95 * 1000 * 1000));
+  g_assert_true (usage_sizes_differ (9400 * 1000 * 1000ull,
+                                     17200 * 1000 * 1000ull));
+  g_assert_true (usage_sizes_differ (3 * 1000 * 1000, 1000 * 1000));
   g_free (path);
 }
 
@@ -488,6 +547,7 @@ main (int argc, char **argv)
   make_tree ();
   g_test_add_func ("/disk-usage/counts", test_counts);
   g_test_add_func ("/disk-usage/rest", test_rest);
+  g_test_add_func ("/disk-usage/length", test_length);
   g_test_add_func ("/disk-usage/problems", test_problems);
   g_test_add_func ("/disk-usage/squarify", test_squarify);
   g_test_add_func ("/disk-usage/rings", test_rings);

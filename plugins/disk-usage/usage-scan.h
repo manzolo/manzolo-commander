@@ -24,6 +24,9 @@ struct _UsageNode {
   guint8      unreadable;       /* a folder that could not be listed, or not
                                  * to its end: something is missing */
   guint8      elsewhere;        /* a folder on another disk: not entered */
+  guint64     length;           /* the lengths of the files and of the links
+                                 * inside, whatever `size` counts: what a
+                                 * file manager shows as their size */
 };
 
 typedef struct {
@@ -66,5 +69,11 @@ gchar *usage_node_path (const UsageTree *tree, const UsageNode *node);
 
 /* The sizes of the children together: the folder's own entry left out. */
 guint64 usage_children_size (const UsageNode *node);
+
+/* Is the length far enough from the room taken to be worth saying? A file
+ * with holes (the disk of a virtual machine) or a compressed one takes less
+ * than its length, many small files take more. A block more or less is
+ * not: a tenth and a megabyte at least. */
+gboolean usage_sizes_differ (guint64 size, guint64 length);
 
 #endif

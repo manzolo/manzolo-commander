@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.33.0: the two panels, the file operations and the plugin
+This is version 0.33.1: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -366,11 +366,14 @@ holds, the largest first, each with its share; at the right a drawing, as
 *Rings* (the folder in the middle, what it holds round it, each ring one
 level further in) or as a *Map* (every rectangle as large as what it
 stands for, the folders open with theirs inside). A click goes into a
-folder, a click in the middle or Backspace comes back, *Show in the
-Panel* takes the program there. It counts the room taken on the disk, as
+folder, a click in the middle or Backspace comes back. *Show in the
+Panel* takes the program there and brings it to the front; the window, one
+of its own, stays open behind with what it counted. It counts the room taken on the disk, as
 `du` does: links are never followed, a file with several names is counted
 once, folders on another disk are left out and said so, and so are those
-that cannot be read. Counting can be stopped: what was counted till then
+that cannot be read. Where that is far from the length the panel shows
+(the disk of a virtual machine, a file with holes, takes less than it is
+long), both are said: "9.4 GB on the disk, 17.2 GB long". Counting can be stopped: what was counted till then
 is shown. Of the files of each folder the 64 largest are drawn one by
 one, the others together. Only for the folders of this computer.
 
