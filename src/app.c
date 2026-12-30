@@ -911,6 +911,7 @@ setup_shortcuts (GtkApplication *app)
     { "app.quit", { "F10", "<Primary>q" } },
     { "app.preferences", { "<Primary>comma" } },
     { "app.show-hidden", { "<Primary>h" } },
+    { "app.single-panel", { "<Primary>p" } },
     { "app.preview", { "F9" } },
     { "app.preview-box", { "<Shift>F9" } },
     { "win.fullscreen", { "F11" } },

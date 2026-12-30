@@ -1279,28 +1279,20 @@ test_preview_box (void)
   CHECK (gtk_widget_get_mapped (list_of (0)));
   CHECK (gtk_widget_get_mapped (list_of (1)));
 
-  /* The button on the toolbar: on, then off, the same as Shift+F9. */
-  {
-    GtkWidget *button = find_widget (window (), is_tool_button_for,
-                                     "app.preview-box");
-
-    CHECK (button != NULL && GTK_IS_TOGGLE_TOOL_BUTTON (button));
-    if (button != NULL)
-      {
-        CHECK (!gtk_toggle_tool_button_get_active (
-            GTK_TOGGLE_TOOL_BUTTON (button)));
-        gtk_button_clicked (GTK_BUTTON (gtk_bin_get_child (GTK_BIN (button))));
-        wait_ms (250);
-        CHECK (settings_get ()->preview_box);
-        CHECK (preview_box_pane () != NULL);
-        CHECK (gtk_toggle_tool_button_get_active (
-            GTK_TOGGLE_TOOL_BUTTON (button)));
-        gtk_button_clicked (GTK_BUTTON (gtk_bin_get_child (GTK_BIN (button))));
-        wait_ms (250);
-        CHECK (!settings_get ()->preview_box);
-        CHECK (preview_box_pane () == NULL);
-      }
-  }
+  /* Not on the toolbar, where the preview has one button (the one at the
+   * side): from the View menu, on, then off, the same as Shift+F9. */
+  CHECK (find_widget (window (), is_tool_button_for, "app.preview-box") == NULL);
+  CHECK (find_widget (window (), is_tool_button_for, "app.preview") != NULL);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (250);
+  CHECK (settings_get ()->preview_box);
+  CHECK (preview_box_pane () != NULL);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (250);
+  CHECK (!settings_get ()->preview_box);
+  CHECK (preview_box_pane () == NULL);
   uri = uri_of ("sinistra");
   mc_panel_set_location (panel (0), uri);
   g_free (uri);
@@ -4921,6 +4913,27 @@ test_clipboard (void)
   CHECK (has_content ("clip/a (copy).txt", "a\n"));
   CHECK (has_content ("clip/a.txt", "a\n"));
 
+  /* two at once, pasted where they are: a copy beside each */
+  mc_panel_select_name (panel (0), "a.txt");
+  press_key (0, GDK_KEY_Insert);
+  mc_panel_select_name (panel (0), "b.txt");
+  press_key (0, GDK_KEY_Insert);
+  wait_ms (200);
+  CHECK (selection_length (0) == 2);
+  press_modified_key (0, GDK_KEY_c, GDK_CONTROL_MASK);
+  CHECK (notice_says ("2 items copied"));
+  press_modified_key (0, GDK_KEY_v, GDK_CONTROL_MASK);
+  wait_ms (800);
+  CHECK (has_content ("clip/a (copy 2).txt", "a\n"));
+  CHECK (has_content ("clip/b (copy).txt", "b\n"));
+  CHECK (has_content ("clip/a.txt", "a\n") && has_content ("clip/b.txt", "b\n"));
+  CHECK (!notice_says ("onto itself"));
+  /* the marks go with the folder: away and back */
+  mc_panel_set_location (panel (0), third);
+  mc_panel_set_location (panel (0), here);
+  wait_ms (300);
+  CHECK (selection_length (0) <= 1);
+
   /* cut, and pasted in the other panel: moved, once */
   mc_panel_select_name (panel (0), "b.txt");
   wait_ms (200);
@@ -4932,7 +4945,9 @@ test_clipboard (void)
   wait_ms (800);
   CHECK (has_content ("clip2/b.txt", "b\n"));
   CHECK (!exists ("clip/b.txt"));
-  /* the clipboard is empty after the move: nothing more comes */
+  CHECK (has_content ("clip/a.txt", "a\n"));      /* only what was cut */
+  /* what was moved is no longer where the clipboard says: nothing more
+   * comes */
   mc_panel_set_location (panel (1), third);
   wait_ms (300);
   press_modified_key (1, GDK_KEY_v, GDK_CONTROL_MASK);
@@ -4987,6 +5002,17 @@ test_single_panel (void)
   CHECK (stick != NULL);
   CHECK (find_widget (box, is_button_labelled, "Backup disk") != NULL);
   take_snapshot ("32-single-panel.png");
+
+  /* its key is Ctrl+P, and its button is in the toolbar */
+  {
+    gchar **keys = gtk_application_get_accels_for_action (app, "app.single-panel");
+    gchar  *tip = tooltip_of ("app.single-panel");
+
+    CHECK (keys[0] != NULL && g_str_equal (keys[0], "<Primary>p"));
+    CHECK (tip != NULL && strstr (tip, "Ctrl+P") != NULL);
+    g_free (tip);
+    g_strfreev (keys);
+  }
 
   /* a click on a disk of the column: the panel shows it */
   if (stick != NULL)

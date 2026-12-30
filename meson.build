@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.32.0',
+  version: '0.32.1',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -380,8 +380,8 @@ install_data(
   'data' / 'toolbar' / 'move.svg',
   'data' / 'toolbar' / 'new-folder.svg',
   'data' / 'toolbar' / 'open.svg',
-  'data' / 'toolbar' / 'preview-below.svg',
   'data' / 'toolbar' / 'preview-side.svg',
+  'data' / 'toolbar' / 'single-panel.svg',
   'data' / 'toolbar' / 'refresh.svg',
   'data' / 'toolbar' / 'rename.svg',
   'data' / 'toolbar' / 'swap.svg',

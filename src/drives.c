@@ -53,13 +53,14 @@ mc_drive_kind_from (const gchar *const *icon_names, const gchar *device,
   if (g_str_has_prefix (device, "/dev/sr") ||
       any_name_has (icon_names, "optical") || any_name_has (icon_names, "cdrom"))
     return MC_DRIVE_OPTICAL;
+  /* Before the network: a phone is reached through GVfs too (mtp://). */
+  if (any_name_has (icon_names, "phone") || any_name_has (icon_names, "player") ||
+      any_name_has (icon_names, "camera"))
+    return MC_DRIVE_PHONE;
   /* Mounted somewhere that is not a file of this computer. */
   if ((uri != NULL && !g_str_has_prefix (uri, "file:")) ||
       any_name_has (icon_names, "network") || any_name_has (icon_names, "remote"))
     return MC_DRIVE_NETWORK;
-  if (any_name_has (icon_names, "phone") || any_name_has (icon_names, "player") ||
-      any_name_has (icon_names, "camera"))
-    return MC_DRIVE_PHONE;
   if (g_str_has_prefix (device, "/dev/mmcblk") || any_name_has (icon_names, "flash"))
     return MC_DRIVE_CARD;
   /* Before the rest: an SSD in a USB box is, to who plugs it, a USB disk. */

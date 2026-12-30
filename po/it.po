@@ -1209,9 +1209,6 @@ msgstr "File nascosti (Ctrl+H)"
 msgid "Preview in the other panel (F9)"
 msgstr "Anteprima nell'altro pannello (F9)"
 
-msgid "Preview below the panels (Shift+F9)"
-msgstr "Anteprima sotto i pannelli (Shift+F9)"
-
 msgid "Swap the panels (Ctrl+U)"
 msgstr "Scambia i pannelli (Ctrl+U)"
 
@@ -2623,3 +2620,6 @@ msgstr "Sposta _su"
 
 msgid "Move _Down"
 msgstr "Sposta _giù"
+
+msgid "One panel, with the places at its side (Ctrl+P)"
+msgstr "Un pannello, con i luoghi a lato (Ctrl+P)"

@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.32.0: the two panels, the file operations and the plugin
+This is version 0.32.1: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -364,6 +364,7 @@ deleted, renamed or compressed, and what failed.
 | F7 | New folder |
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
 | Ctrl+Z | Put back what was last moved to the wastebasket, or renamed all at once |
+| Ctrl+P | One panel, with the bookmarks and the disks in a column at its side; again for the two panels |
 | Ctrl+C / Ctrl+X, Ctrl+V | Copy or cut to the clipboard, and paste in the folder one is in, whichever panel that is; also from and to other file managers |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | Ctrl+F | Show only the names that contain… (Esc ends it) |

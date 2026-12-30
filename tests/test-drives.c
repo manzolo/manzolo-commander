@@ -107,6 +107,7 @@ test_kind (void)
   g_assert_cmpint (mc_drive_kind_from (share, NULL, "smb://nas/share"), ==, MC_DRIVE_NETWORK);
   g_assert_cmpint (mc_drive_kind_from (disk, NULL, "sftp://host/"), ==, MC_DRIVE_NETWORK);
   g_assert_cmpint (mc_drive_kind_from (phone, NULL, NULL), ==, MC_DRIVE_PHONE);
+  g_assert_cmpint (mc_drive_kind_from (phone, NULL, "mtp://phone/"), ==, MC_DRIVE_PHONE);
   g_assert_cmpint (mc_drive_kind_from (odd, "/dev/sdz1", "file:///media/x"), ==, MC_DRIVE_OTHER);
   g_assert_cmpint (mc_drive_kind_from (NULL, NULL, NULL), ==, MC_DRIVE_OTHER);
 

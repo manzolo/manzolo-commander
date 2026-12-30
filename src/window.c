@@ -512,6 +512,7 @@ typedef struct {
   GPtrArray  *copies;         /* McSyncCopy*, one for each: the comparison's */
   gchar      *dst_dir;        /* copy and move: the folder to put them in */
   gchar      *new_name;       /* a single item under another name, or NULL */
+  GPtrArray  *names;          /* or a name for each item (NULL: its own) */
   McOpContext context;
   GError     *error;
   guint       stopped_at;     /* the item the error came with */
@@ -599,15 +600,18 @@ job_thread (gpointer user_data)
     {
       job->stopped_at = i;
       const McEntry *item = g_ptr_array_index (job->items, i);
+      const gchar   *name = job->names != NULL
+                                ? g_ptr_array_index (job->names, i)
+                                : job->new_name;
 
       switch (job->kind)
         {
         case JOB_COPY:
-          mc_op_copy (item->uri, job->dst_dir, job->new_name, &job->context,
+          mc_op_copy (item->uri, job->dst_dir, name, &job->context,
                       &job->error);
           break;
         case JOB_MOVE:
-          mc_op_move (item->uri, job->dst_dir, job->new_name, &job->context,
+          mc_op_move (item->uri, job->dst_dir, name, &job->context,
                       &job->error);
           break;
         case JOB_DELETE:
@@ -650,6 +654,7 @@ job_free (Job *job)
   g_free (job->current);
   g_free (job->dst_dir);
   g_free (job->new_name);
+  g_clear_pointer (&job->names, g_ptr_array_unref);
   g_free (job);
 }
 
@@ -751,7 +756,7 @@ static Job *job_new   (McWindow *w, JobKind kind, GPtrArray *items);
 static void job_begin (Job *job);
 static void job_start (McWindow *w, JobKind kind, GPtrArray *items,
                        const gchar *dst_dir, const gchar *new_name,
-                       gboolean overwrite);
+                       GPtrArray *names, gboolean overwrite);
 
 /* Some items could not go to the wastebasket (there is none where they
  * are): asks whether to delete them, and those after them, for good. */
@@ -780,7 +785,7 @@ offer_delete_for_good (McWindow *w, Job *job)
 
       for (i = job->stopped_at; i < job->items->len; i++)
         g_ptr_array_add (rest, mc_entry_copy (g_ptr_array_index (job->items, i)));
-      job_start (w, JOB_DELETE, rest, NULL, NULL, FALSE);
+      job_start (w, JOB_DELETE, rest, NULL, NULL, NULL, FALSE);
     }
   g_free (detail);
   g_free (question);
@@ -1017,12 +1022,13 @@ job_begin (Job *job)
 /* Takes ownership of `items`. */
 static void
 job_start (McWindow *w, JobKind kind, GPtrArray *items, const gchar *dst_dir,
-           const gchar *new_name, gboolean overwrite)
+           const gchar *new_name, GPtrArray *names, gboolean overwrite)
 {
   Job *job = job_new (w, kind, items);
 
   job->dst_dir = g_strdup (dst_dir);
   job->new_name = g_strdup (new_name);
+  job->names = names;
   job->context.overwrite = overwrite;
   job_begin (job);
 }
@@ -1653,10 +1659,12 @@ copy_name (const gchar *dir, const gchar *name, gboolean is_dir)
 
 /* Copies or moves `items` (taken) into `dst_dir`, a single one under
  * `new_name` if not NULL: refused onto itself, asked once about what is
- * already there. F5 and F6 come here, and what is dropped on a panel. */
+ * already there. F5 and F6 come here, and what is dropped on a panel.
+ * `names` (taken, or NULL) has a name for each item instead, NULL for its
+ * own: what is pasted beside its original. */
 static void
-start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
-                const gchar *new_name, gboolean move)
+start_transfer_named (McWindow *w, GPtrArray *items, const gchar *dst_dir,
+                      const gchar *new_name, GPtrArray *names, gboolean move)
 {
   gboolean overwrite = FALSE;
   guint    conflicts = 0;
@@ -1668,10 +1676,11 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
         const McEntry *item = g_ptr_array_index (items, i);
         gchar         *from = mc_vfs_for_uri (item->uri)->get_parent (item->uri);
         gboolean       same = g_strcmp0 (from, dst_dir) == 0;
+        const gchar   *to = names != NULL ? g_ptr_array_index (names, i)
+                                          : new_name;
 
         g_free (from);
-        if (same && g_strcmp0 (new_name != NULL ? new_name : item->name,
-                               item->name) == 0)
+        if (same && g_strcmp0 (to != NULL ? to : item->name, item->name) == 0)
           {
             gchar *name = g_filename_display_name (item->name);
             gchar *text = g_strdup_printf (
@@ -1681,6 +1690,7 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
             g_free (text);
             g_free (name);
             g_ptr_array_unref (items);
+            g_clear_pointer (&names, g_ptr_array_unref);
             return;
           }
       }
@@ -1689,8 +1699,10 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
   for (i = 0; i < items->len; i++)
     {
       const McEntry *item = g_ptr_array_index (items, i);
+      const gchar   *to = names != NULL ? g_ptr_array_index (names, i)
+                                        : new_name;
 
-      if (mc_op_exists (dst_dir, new_name != NULL ? new_name : item->name))
+      if (mc_op_exists (dst_dir, to != NULL ? to : item->name))
         conflicts++;
     }
   if (conflicts > 0)
@@ -1712,13 +1724,21 @@ start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
       if (response != GTK_RESPONSE_YES && response != GTK_RESPONSE_NO)
         {
           g_ptr_array_unref (items);
+          g_clear_pointer (&names, g_ptr_array_unref);
           return;
         }
       overwrite = response == GTK_RESPONSE_YES;
     }
 
-  job_start (w, move ? JOB_MOVE : JOB_COPY, items, dst_dir, new_name,
+  job_start (w, move ? JOB_MOVE : JOB_COPY, items, dst_dir, new_name, names,
              overwrite);
+}
+
+static void
+start_transfer (McWindow *w, GPtrArray *items, const gchar *dst_dir,
+                const gchar *new_name, gboolean move)
+{
+  start_transfer_named (w, items, dst_dir, new_name, NULL, move);
 }
 
 /* Files dropped on a panel: copied (moved with Shift) there, with the
@@ -1839,18 +1859,43 @@ on_clip_clear (GtkClipboard *clipboard, gpointer owner)
   g_object_set_data (owner, CLIP_KEY, NULL);
 }
 
+/* `files` (taken) on the clipboard, in the name of this window. */
+static gboolean
+clip_own (McWindow *w, ClipFiles *files)
+{
+  GtkClipboard   *clipboard = gtk_widget_get_clipboard (w->window,
+                                                        GDK_SELECTION_CLIPBOARD);
+  GtkTargetList  *list = gtk_target_list_new (NULL, 0);
+  GtkTargetEntry *targets;
+  gint            n_targets;
+  gboolean        owned;
+
+  gtk_target_list_add (list, gdk_atom_intern_static_string (CLIP_FILES), 0,
+                       CLIP_AS_FILES);
+  gtk_target_list_add_uri_targets (list, CLIP_AS_URIS);
+  gtk_target_list_add_text_targets (list, CLIP_AS_TEXT);
+  targets = gtk_target_table_new_from_list (list, &n_targets);
+  /* What was there before is cleared by this call: ours is set after. */
+  owned = gtk_clipboard_set_with_owner (clipboard, targets, n_targets,
+                                        on_clip_get, on_clip_clear,
+                                        G_OBJECT (w->window));
+  if (owned)
+    g_object_set_data_full (G_OBJECT (w->window), CLIP_KEY, files,
+                            clip_files_free);
+  else
+    clip_files_free (files);
+  gtk_target_table_free (targets, n_targets);
+  gtk_target_list_unref (list);
+  return owned;
+}
+
 /* The marked items, or the one at the cursor, to the clipboard. */
 static void
 clip_take (McWindow *w, gboolean cut)
 {
-  GtkClipboard   *clipboard = gtk_widget_get_clipboard (w->window,
-                                                        GDK_SELECTION_CLIPBOARD);
-  GPtrArray      *items = mc_panel_get_selection (active_panel (w));
-  GtkTargetList  *list;
-  GtkTargetEntry *targets;
-  gint            n_targets;
-  ClipFiles      *files;
-  guint           i;
+  GPtrArray *items = mc_panel_get_selection (active_panel (w));
+  ClipFiles *files;
+  guint      i;
 
   if (items->len == 0)
     {
@@ -1863,18 +1908,8 @@ clip_take (McWindow *w, gboolean cut)
   for (i = 0; i < items->len; i++)
     files->uris[i] = g_strdup (((const McEntry *) g_ptr_array_index (items, i))->uri);
 
-  list = gtk_target_list_new (NULL, 0);
-  gtk_target_list_add (list, gdk_atom_intern_static_string (CLIP_FILES), 0,
-                       CLIP_AS_FILES);
-  gtk_target_list_add_uri_targets (list, CLIP_AS_URIS);
-  gtk_target_list_add_text_targets (list, CLIP_AS_TEXT);
-  targets = gtk_target_table_new_from_list (list, &n_targets);
-  /* What was there before is cleared by this call: ours is set after. */
-  if (gtk_clipboard_set_with_owner (clipboard, targets, n_targets, on_clip_get,
-                                    on_clip_clear, G_OBJECT (w->window)))
+  if (clip_own (w, files))
     {
-      g_object_set_data_full (G_OBJECT (w->window), CLIP_KEY, files,
-                              clip_files_free);
       if (cut)
         notify (w, GTK_MESSAGE_INFO,
                 items->len == 1
@@ -1888,22 +1923,17 @@ clip_take (McWindow *w, gboolean cut)
                     : _("%u items copied: Ctrl+V pastes them in the folder you are in"),
                 items->len);
     }
-  else
-    clip_files_free (files);
-  gtk_target_table_free (targets, n_targets);
-  gtk_target_list_unref (list);
   g_ptr_array_unref (items);
 }
 
 /* Into the folder of the active panel. A copy pasted where the original
  * is becomes "name (copy)"; something cut and pasted where it is stays. */
 static void
-clip_paste_uris (McWindow *w, gchar **uris, gboolean cut)
+clip_paste_uris (McWindow *w, gchar **uris, const gchar *dest, gboolean cut)
 {
-  const gchar *dest = mc_panel_get_location (active_panel (w));
   GPtrArray   *items = g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free);
   gboolean     all_here = TRUE;
-  gchar       *new_name = NULL;
+  GPtrArray   *names = NULL;
   guint        i;
 
   if (dest == NULL || w->busy || is_asking (w))
@@ -1943,51 +1973,86 @@ clip_paste_uris (McWindow *w, gchar **uris, gboolean cut)
       g_ptr_array_unref (items);
       return;
     }
-  if (all_here)
+  if (all_here && cut)
     {
-      const McEntry *first = g_ptr_array_index (items, 0);
-
-      if (cut)
-        {
-          g_ptr_array_unref (items);
-          return;
-        }
-      if (items->len == 1)
-        new_name = copy_name (dest, first->name, first->is_dir);
+      g_ptr_array_unref (items);     /* already where they are */
+      return;
     }
-  if (cut)
-    {
-      GtkClipboard *clipboard = gtk_widget_get_clipboard (w->window,
-                                                          GDK_SELECTION_CLIPBOARD);
+  /* A copy pasted beside its original: "name (copy)", for each of them. */
+  if (!cut)
+    for (i = 0; i < items->len; i++)
+      {
+        const McEntry *item = g_ptr_array_index (items, i);
+        gchar         *parent = mc_vfs_for_uri (item->uri)->get_parent (item->uri);
 
-      /* Moved once: what was cut is no longer where the clipboard says. */
-      if (gtk_clipboard_get_owner (clipboard) == G_OBJECT (w->window))
-        gtk_clipboard_clear (clipboard);
-    }
-  start_transfer (w, items, dest, new_name, cut);
-  g_free (new_name);
+        if (g_strcmp0 (parent, dest) == 0)
+          {
+            if (names == NULL)
+              {
+                names = g_ptr_array_new_with_free_func (g_free);
+                g_ptr_array_set_size (names, items->len);
+              }
+            g_ptr_array_index (names, i) = copy_name (dest, item->name,
+                                                      item->is_dir);
+          }
+        g_free (parent);
+      }
+  start_transfer_named (w, items, dest, NULL, names, cut);
+}
+
+/* A paste asked and not answered yet: where to (the folder one was in
+ * when Ctrl+V was pressed, a copy: the panel may go elsewhere meanwhile)
+ * and the window, forgotten if it is closed before the answer. */
+typedef struct {
+  GtkWidget *window;      /* NULL once destroyed */
+  gchar     *dest;
+} PasteRequest;
+
+static void
+on_paste_window_destroyed (GtkWidget *window, gpointer data)
+{
+  PasteRequest *r = data;
+
+  r->window = NULL;
+}
+
+static McWindow *
+paste_request_window (PasteRequest *r)
+{
+  return r->window != NULL ? get_data (r->window) : NULL;
 }
 
 static void
-on_clip_uris (GtkClipboard *clipboard, gchar **uris, gpointer window)
+paste_request_free (PasteRequest *r)
 {
-  McWindow *w = get_data (window);
+  if (r->window != NULL)
+    g_signal_handlers_disconnect_by_data (r->window, r);
+  g_free (r->dest);
+  g_free (r);
+}
+
+static void
+on_clip_uris (GtkClipboard *clipboard, gchar **uris, gpointer data)
+{
+  PasteRequest *r = data;
+  McWindow     *w = paste_request_window (r);
 
   if (w != NULL)
-    clip_paste_uris (w, uris, FALSE);
-  g_object_unref (window);
+    clip_paste_uris (w, uris, r->dest, FALSE);
+  paste_request_free (r);
 }
 
 static void
 on_clip_files (GtkClipboard *clipboard, GtkSelectionData *selection,
-               gpointer window)
+               gpointer data)
 {
-  McWindow *w = get_data (window);
-  gint      length = gtk_selection_data_get_length (selection);
+  PasteRequest *r = data;
+  McWindow     *w = paste_request_window (r);
+  gint          length = gtk_selection_data_get_length (selection);
 
   if (w == NULL)
     {
-      g_object_unref (window);
+      paste_request_free (r);
       return;
     }
   if (length > 0)
@@ -1997,14 +2062,15 @@ on_clip_files (GtkClipboard *clipboard, GtkSelectionData *selection,
       gchar **lines = g_strsplit_set (text, "\r\n", -1);
 
       if (lines[0] != NULL)
-        clip_paste_uris (w, lines + 1, g_strcmp0 (lines[0], "cut") == 0);
+        clip_paste_uris (w, lines + 1, r->dest,
+                         g_strcmp0 (lines[0], "cut") == 0);
       g_strfreev (lines);
       g_free (text);
-      g_object_unref (window);
+      paste_request_free (r);
       return;
     }
   /* A program that only says which files: they are copied. */
-  gtk_clipboard_request_uris (clipboard, on_clip_uris, window);
+  gtk_clipboard_request_uris (clipboard, on_clip_uris, r);
 }
 
 static void
@@ -2022,12 +2088,20 @@ on_clip_cut (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 static void
 on_clip_paste (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  McWindow *w = user_data;
+  McWindow     *w = user_data;
+  const gchar  *here = mc_panel_get_location (active_panel (w));
+  PasteRequest *r;
 
+  if (here == NULL)
+    return;
+  r = g_new0 (PasteRequest, 1);
+  r->window = w->window;
+  r->dest = g_strdup (here);
+  g_signal_connect (w->window, "destroy",
+                    G_CALLBACK (on_paste_window_destroyed), r);
   gtk_clipboard_request_contents (
       gtk_widget_get_clipboard (w->window, GDK_SELECTION_CLIPBOARD),
-      gdk_atom_intern_static_string (CLIP_FILES), on_clip_files,
-      g_object_ref (w->window));
+      gdk_atom_intern_static_string (CLIP_FILES), on_clip_files, r);
 }
 
 /* The question of F5 and F6: where to, and for one thing under which name. */
@@ -2429,7 +2503,7 @@ delete_for_good (McWindow *w, GPtrArray *items)
   if (ask_removal (w, items, question,
                    _("Not to the wastebasket: they cannot be brought back."),
                    TRUE))
-    job_start (w, JOB_DELETE, items, NULL, NULL, FALSE);
+    job_start (w, JOB_DELETE, items, NULL, NULL, NULL, FALSE);
   else
     g_ptr_array_unref (items);
   g_free (question);
@@ -2462,7 +2536,7 @@ move_to_wastebasket (McWindow *w, GPtrArray *items)
   if (ask_removal (w, items, question,
                    items->len == 1 ? _("Ctrl+Z puts it back.")
                                    : _("Ctrl+Z puts them back."), FALSE))
-    job_start (w, JOB_TRASH, items, NULL, NULL, FALSE);
+    job_start (w, JOB_TRASH, items, NULL, NULL, NULL, FALSE);
   else
     g_ptr_array_unref (items);
   g_free (question);
@@ -2740,7 +2814,7 @@ on_empty_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
                   _("Cancel"), GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
     job_start (w, JOB_EMPTY_TRASH,
                g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free),
-               NULL, NULL, FALSE);
+               NULL, NULL, NULL, FALSE);
 }
 
 static void
@@ -5473,9 +5547,9 @@ build_toolbar (McWindow *w)
     { "edit", N_ ("Edit (F4)"), "win.edit" },
     { NULL },
     { "hidden", N_ ("Hidden files (Ctrl+H)"), "app.show-hidden", TRUE },
+    { "single-panel", N_ ("One panel, with the places at its side (Ctrl+P)"),
+      "app.single-panel", TRUE },
     { "preview-side", N_ ("Preview in the other panel (F9)"), "app.preview", TRUE },
-    { "preview-below", N_ ("Preview below the panels (Shift+F9)"),
-      "app.preview-box", TRUE },
     { "swap", N_ ("Swap the panels (Ctrl+U)"), "win.swap" },
     { NULL },
     { "bookmark", N_ ("Bookmark this folder (Ctrl+D)"), "win.add-bookmark" },
@@ -6283,7 +6357,8 @@ on_place_room (GObject *source, GAsyncResult *result, gpointer bar)
       guint64 room = g_file_info_get_attribute_uint64 (
           info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
 
-      if (size > 0 && room <= size)
+      /* The column may have been made again meanwhile: the bar is gone. */
+      if (size > 0 && room <= size && gtk_widget_get_parent (bar) != NULL)
         {
           gchar *free_text = g_format_size (room);
           gchar *whole = g_format_size (size);
@@ -6300,6 +6375,18 @@ on_place_room (GObject *source, GAsyncResult *result, gpointer bar)
     }
   g_clear_object (&info);
   g_object_unref (bar);
+}
+
+/* Mounted as a folder of this computer, not a server, a phone or a camera
+ * reached through GVfs. */
+static gboolean
+drive_is_local (const McDrive *drive)
+{
+  gchar   *uri = mc_drive_get_uri (drive);
+  gboolean local = uri != NULL && g_str_has_prefix (uri, "file:");
+
+  g_free (uri);
+  return local;
 }
 
 /* The column: the bookmarks, then the disks, each under its title. What
@@ -6334,7 +6421,7 @@ rebuild_places (McWindow *w)
           add_place (w, drive_button (w, i));
           /* Only for what is mounted on this computer: asking a server
            * may wait. */
-          if (drive->mount != NULL && drive->kind != MC_DRIVE_NETWORK)
+          if (drive->mount != NULL && drive_is_local (drive))
             {
               GtkWidget *bar = gtk_progress_bar_new ();
               GFile     *root = g_mount_get_root (drive->mount);
@@ -6642,7 +6729,8 @@ mc_window_apply_settings (GtkWidget *window)
   rebuild_places (w);
   apply_bars_setting (w);
   /* The panel that stays must be the one with the keyboard. */
-  if (settings_get ()->single_panel && gtk_widget_get_realized (w->window))
+  if (settings_get ()->single_panel && !w->full &&
+      gtk_widget_get_realized (w->window))
     mc_panel_grab_focus (active_panel (w));
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
@@ -6789,6 +6877,14 @@ mc_window_replace (GtkWidget *old)
     before->copies = none;
   }
   drive_requests_pass (before, w);
+  /* The files on the clipboard, if they are this window's: the new one
+   * answers for them from now on. */
+  {
+    ClipFiles *files = g_object_steal_data (G_OBJECT (old), CLIP_KEY);
+
+    if (files != NULL)
+      clip_own (w, files);
+  }
   if (maximized)
     gtk_window_maximize (GTK_WINDOW (window));
   mc_panel_grab_focus (w->panels[active]);
