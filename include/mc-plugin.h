@@ -35,7 +35,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused unless its structs are still compatible. */
-#define MC_PLUGIN_API_VERSION 8
+#define MC_PLUGIN_API_VERSION 9
 
 /* A plugin that works in the background for a window counts its jobs here,
  * in the data of the GtkWindow (GUINT_TO_POINTER): meanwhile the window is
@@ -343,6 +343,11 @@ typedef struct {
   /* API 8: a command in Tools, as register_menu_action() adds one to Go. It
    * is given the selection of the active panel, which may be empty. */
   void (*register_tool_action) (const McAction *action);
+
+  /* API 9: the active panel shows the folder `uri` is in, with the cursor
+   * on it; open_location() goes into a folder and leaves the cursor at the
+   * top. */
+  void (*show_item) (GtkWindow *window, const gchar *uri);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

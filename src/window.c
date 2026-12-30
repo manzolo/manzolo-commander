@@ -5075,6 +5075,42 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
   if (explain_key (w, event))
     return TRUE;
 
+  /* Ctrl with + and -: the large icons larger and smaller; with 0, as they
+   * were at first. */
+  if (mc_panel_get_icons (panel) &&
+      (event->state & gtk_accelerator_get_default_mod_mask ()
+           & ~GDK_SHIFT_MASK) == GDK_CONTROL_MASK)
+    {
+      static const gint sizes[] = { 48, 64, 96, 128 };
+      gint              now = mc_panel_get_icon_size (panel), next = 0;
+      guint             i;
+
+      for (i = 0; i < G_N_ELEMENTS (sizes); i++)
+        if (sizes[i] == now)
+          break;
+      switch (event->keyval)
+        {
+        case GDK_KEY_plus: case GDK_KEY_KP_Add: case GDK_KEY_equal:
+          next = sizes[MIN (i + 1, G_N_ELEMENTS (sizes) - 1)];
+          break;
+        case GDK_KEY_minus: case GDK_KEY_KP_Subtract:
+          next = sizes[i == 0 || i >= G_N_ELEMENTS (sizes) ? 0 : i - 1];
+          break;
+        case GDK_KEY_0: case GDK_KEY_KP_0:
+          next = 64;
+          break;
+        default:
+          break;
+        }
+      if (next != 0)
+        {
+          settings_get ()->icon_size = next;
+          mc_panel_set_icon_size (w->panels[0], next);
+          mc_panel_set_icon_size (w->panels[1], next);
+          return TRUE;
+        }
+    }
+
   switch (event->keyval)
     {
     case GDK_KEY_Tab:
@@ -5572,6 +5608,8 @@ build_toolbar (McWindow *w)
     { "hidden", N_ ("Hidden files (Ctrl+H)"), "app.show-hidden", TRUE },
     { "single-panel", N_ ("One panel, with the places at its side (Ctrl+P)"),
       "app.single-panel", TRUE },
+    { "large-icons", N_ ("Large icons, not the list (Ctrl+I)"),
+      "app.icons-view", TRUE },
     { "preview-side", N_ ("Preview in the other panel (F9)"), "app.preview", TRUE },
     { "swap", N_ ("Swap the panels (Ctrl+U)"), "win.swap" },
     { NULL },
@@ -6273,6 +6311,39 @@ apply_bars_setting (McWindow *w)
   gboolean  disks = s->drive_bar && w->drives != NULL && w->drives->len > 0;
   gint      i;
 
+  /* Large icons are for the one panel: two side by side stay lists. */
+  for (i = 0; i < 2; i++)
+    if (w->panels[i] != NULL)
+      {
+        mc_panel_set_icon_size (w->panels[i], s->icon_size);
+        mc_panel_set_icons (w->panels[i], s->single_panel && s->icons_view);
+      }
+  /* and so is their command: off with two, and its icon says why */
+  {
+    GAction *icons = g_action_map_lookup_action (
+        G_ACTION_MAP (g_application_get_default ()), "icons-view");
+    GList   *items = w->toolbar != NULL
+        ? gtk_container_get_children (GTK_CONTAINER (w->toolbar)) : NULL;
+    GList   *l;
+
+    if (icons != NULL)
+      g_simple_action_set_enabled (G_SIMPLE_ACTION (icons), s->single_panel);
+    for (l = items; l != NULL; l = l->next)
+      if (GTK_IS_ACTIONABLE (l->data) &&
+          g_strcmp0 (gtk_actionable_get_action_name (l->data),
+                     "app.icons-view") == 0)
+        {
+          const gchar *label = g_object_get_data (l->data, "mc-label");
+          gchar       *tip = s->single_panel
+              ? g_strdup (label)
+              : g_strdup_printf ("%s\n%s", label,
+                                 _("With one panel only (Ctrl+P)"));
+
+          gtk_tool_item_set_tooltip_text (l->data, tip);
+          g_free (tip);
+        }
+    g_list_free (items);
+  }
   gtk_widget_set_visible (w->bookmark_strip, s->bookmark_bar);
   gtk_widget_set_visible (w->drive_strip, disks);
   gtk_widget_set_visible (w->bars,

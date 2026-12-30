@@ -844,8 +844,8 @@ go_to (View *v, const UsageNode *node, const UsageNode *within)
   choose_row (v, node);
 }
 
-/* The folder to show in the program's panel: the one chosen, or the one a
- * chosen file is in, or the one drawn. */
+/* What to show in the program's panel: the folder chosen, or the one drawn;
+ * a chosen file in its folder, with the cursor on it. */
 static void
 show_in_panel (View *v, const UsageNode *node)
 {
@@ -855,6 +855,20 @@ show_in_panel (View *v, const UsageNode *node)
     return;
   if (node == NULL)
     node = v->picked != NULL ? v->picked : v->shown;
+  if (node->kind == USAGE_FILE)
+    {
+      path = usage_node_path (v->tree, node);
+      uri = g_filename_to_uri (path, NULL, NULL);
+      if (uri != NULL)
+        {
+          host->show_item (v->parent, uri);
+          gtk_window_present_with_time (v->parent,
+                                        gtk_get_current_event_time ());
+        }
+      g_free (uri);
+      g_free (path);
+      return;
+    }
   if (node->kind != USAGE_DIR || node->elsewhere)
     node = node->parent != NULL ? node->parent : v->tree->root;
   path = usage_node_path (v->tree, node);

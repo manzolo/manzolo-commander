@@ -80,6 +80,18 @@ make_home() {
 SVG
   rsvg-convert -o /tmp/lake.png /tmp/lake.svg &&
     convert /tmp/lake.png -quality 90 Pictures/2026/summer/lake.jpg
+  # an album of pictures that are pictures, for the large icons
+  mkdir -p Pictures/trip/raw
+  n=1
+  for colours in '#27456e-#e9a26b' '#1d6b52-#e8e2a0' '#6a2c70-#f08a5d' \
+      '#0b486b-#cff09e' '#3b1f2b-#db162f' '#2e4057-#99c24d' '#553d67-#f64c72' \
+      '#114b5f-#f45b69' '#1a535c-#ffe66d'; do
+    convert -size 640x420 -seed "$n" plasma:"$colours" -blur 0x4 \
+      -quality 88 "Pictures/trip/IMG_20$((40 + n)).jpg"
+    n=$((n + 1))
+  done
+  printf 'Day 1: the lake\nDay 2: the pass\n' >Pictures/trip/notes.txt
+  blob Pictures/trip/raw/IMG_2041.dng 900
   printf 'Things to do\n\n- call the plumber\n- renew the insurance\n' \
     >Documents/notes.txt
 
@@ -275,6 +287,18 @@ scene_single_panel() {
   stop
 }
 
+scene_large_icons() {          # one panel, as a grid of large icons
+  cp Pictures/2026/summer/lake.jpg Pictures/trip/lake.jpg
+  cp Documents/manual.pdf Pictures/trip/route.pdf
+  settings "$HOME/Pictures/trip" "$HOME" "single-panel=true
+icons=true
+icon-size=96"
+  start
+  cursor_on "$HOME/Pictures/trip/lake.jpg"
+  wait=2.5 shoot large-icons
+  stop
+}
+
 scene_disk_usage() {
   settings "$HOME" "$HOME/Projects" ""
   start
@@ -365,7 +389,7 @@ scene_ssh() {
   stop
 }
 
-scenes="panels dark single_panel disk_usage archive_preview archives compress
+scenes="panels dark single_panel large_icons disk_usage archive_preview archives compress
   pdf thumbnail media git links ssh"
 
 Xvfb :7 -screen 0 1400x900x24 >/dev/null 2>&1 &

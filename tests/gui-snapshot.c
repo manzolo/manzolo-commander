@@ -33,6 +33,7 @@ static void test_auto_refresh (void);
 static void test_drag_and_drop (void);
 static void test_clipboard (void);
 static void test_single_panel (void);
+static void test_search_keys (void);
 static void test_copy_progress (void);
 static void test_bars (void);
 static const gchar    *out_dir;
@@ -674,6 +675,15 @@ tooltip_of (const gchar *action)
   return NULL;
 }
 
+/* Is this the icon of the toolbar for that command? */
+static gboolean
+is_tool_for (GtkWidget *widget, gconstpointer action)
+{
+  return GTK_IS_TOOL_ITEM (widget) && GTK_IS_ACTIONABLE (widget) &&
+         g_strcmp0 (gtk_actionable_get_action_name (GTK_ACTIONABLE (widget)),
+                    action) == 0;
+}
+
 static gchar *desktop_icons;   /* the icon theme the program found */
 
 static gchar *
@@ -879,7 +889,7 @@ toolbar_icons_found (void)
           all = FALSE;
         }
     }
-  return all && buttons == 17;
+  return all && buttons == 18;
 }
 
 static GtkWidget *
@@ -4135,7 +4145,7 @@ test_menus (void)
     "win.filter", "win.refresh", "win.fullscreen", "win.find",
     "win.multi-rename", "win.compare", "win.terminal", "app.plugins",
     "app.about", "app.preferences", "win.clip-cut", "win.clip-copy",
-    "win.clip-paste", "app.single-panel",
+    "win.clip-paste", "app.single-panel", "app.icons-view",
   };
   GHashTable *seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   GString    *keys = g_string_new (NULL);
@@ -4739,6 +4749,7 @@ test_drives (void)
   test_menus ();
   test_preferences ();
   test_bars ();
+  test_search_keys ();
   test_single_panel ();
 
   /* Eject, from the stick's menu: a panel inside it goes home first */
@@ -4998,6 +5009,143 @@ test_clipboard (void)
 
 /* View > One Panel: the other panel goes, and the bookmarks and the disks
  * of the bars stand in a column at the left of the one that stays. */
+/* The box of the search by name, when it is open. */
+static GtkWidget *
+search_box (void)
+{
+  GList     *all = gtk_window_list_toplevels (), *l;
+  GtkWidget *found = NULL;
+
+  for (l = all; l != NULL && found == NULL; l = l->next)
+    if (gtk_window_get_window_type (l->data) == GTK_WINDOW_POPUP &&
+        gtk_widget_get_visible (l->data) &&
+        find_widget (l->data, is_type, GSIZE_TO_POINTER (GTK_TYPE_ENTRY)) != NULL)
+      found = l->data;
+  g_list_free (all);
+  return found;
+}
+
+static void
+search_key (GtkWidget *box, guint keyval)
+{
+  GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
+  GdkSeat  *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+  GdkKeymapKey *keys = NULL;
+  gint          n_keys;
+
+  event->any.window = g_object_ref (gtk_widget_get_window (box));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (seat));
+  event->key.keyval = keyval;
+  /* as a real key: the window matches its shortcuts on the hardware code */
+  if (gdk_keymap_get_entries_for_keyval (
+          gdk_keymap_get_for_display (gdk_display_get_default ()), keyval,
+          &keys, &n_keys) && n_keys > 0)
+    {
+      event->key.hardware_keycode = keys[0].keycode;
+      event->key.group = keys[0].group;
+    }
+  g_free (keys);
+  gtk_widget_event (box, event);
+  gdk_event_free (event);
+}
+
+/* A key for the grid of the large icons. */
+static void
+grid_key_with (GtkWidget *grid, guint keyval, GdkModifierType state)
+{
+  GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
+  GdkSeat  *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+
+  GdkKeymapKey *keys = NULL;
+  gint          n_keys;
+
+  event->any.window = g_object_ref (gtk_widget_get_window (grid));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (seat));
+  event->key.keyval = keyval;
+  event->key.state = state;
+  /* GTK finds what Enter does from the hardware code */
+  if (gdk_keymap_get_entries_for_keyval (
+          gdk_keymap_get_for_display (gdk_display_get_default ()), keyval,
+          &keys, &n_keys) && n_keys > 0)
+    {
+      event->key.hardware_keycode = keys[0].keycode;
+      event->key.group = keys[0].group;
+    }
+  g_free (keys);
+  gtk_widget_event (grid, event);
+  gdk_event_free (event);
+}
+
+static void
+grid_key (GtkWidget *grid, guint keyval)
+{
+  grid_key_with (grid, keyval, 0);
+}
+
+/* Is the question open? Noted, and taken back. */
+static gboolean
+note_sheet_and_cancel (gpointer seen)
+{
+  if (open_sheet () != NULL)
+    {
+      *(gboolean *) seen = TRUE;
+      mc_sheet_respond (open_sheet (), GTK_RESPONSE_CANCEL);
+    }
+  return G_SOURCE_REMOVE;
+}
+
+/* A few letters find a name, in a little box that keeps the keyboard: a
+ * function key there closes the box and does what it does in the panel. F2
+ * right after finding the name renames it. */
+static void
+test_search_keys (void)
+{
+  gchar     *folder = uri_of ("sinistra");
+  GtkWidget *list = list_of (0), *box;
+  gboolean   started = FALSE, asked = FALSE;
+
+  write_file ("sinistra/quale.txt", "x\n");
+  send_window_focus (TRUE);
+  mc_panel_set_location (panel (0), folder);
+  mc_panel_grab_focus (panel (0));
+  wait_ms (300);
+  mc_panel_select_name (panel (0), "quale.txt");
+  wait_ms (100);
+  CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+         g_strcmp0 (mc_panel_get_cursor_entry (panel (0))->name,
+                    "quale.txt") == 0);
+  CHECK (open_sheet () == NULL && search_box () == NULL);
+  g_signal_emit_by_name (list, "start-interactive-search", &started);
+  wait_ms (200);
+  box = search_box ();
+  CHECK (started && box != NULL);
+  if (box != NULL)
+    {
+      /* a letter stays in the box */
+      search_key (box, GDK_KEY_q);
+      wait_ms (100);
+      CHECK (search_box () == box && open_sheet () == NULL);
+      g_timeout_add (600, note_sheet_and_cancel, &asked);
+      search_key (box, GDK_KEY_F2);
+      wait_ms (1000);
+      CHECK (search_box () == NULL);
+      CHECK (asked);                    /* Rename "quale.txt" */
+      CHECK (open_sheet () == NULL);
+      CHECK (exists ("sinistra/quale.txt"));
+    }
+  {
+    gchar *path = path_of ("sinistra/quale.txt");
+
+    g_remove (path);
+    g_free (path);
+  }
+  mc_panel_reload (panel (0));
+  wait_ms (200);
+  g_free (folder);
+}
+
 static void
 test_single_panel (void)
 {
@@ -5030,6 +5178,142 @@ test_single_panel (void)
   CHECK (stick != NULL);
   CHECK (find_widget (box, is_button_labelled, "Backup disk") != NULL);
   take_snapshot ("32-single-panel.png");
+
+  /* Large icons, for the one panel: the same rows in a grid, with the same
+   * cursor, marks and keys; a picture is shown as itself. */
+  {
+    GtkWidget *grid = find_widget (mc_panel_get_widget (panel (0)), is_named,
+                                   "panel-icons");
+    gchar     *folder = uri_of ("icone"), *png = path_of ("icone/foto.png");
+    GdkPixbuf *picture = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 320, 200);
+    guint      waited;
+
+    write_file ("icone/uno.txt", "uno\n");
+    write_file ("icone/sotto/dentro.txt", "dentro\n");
+    gdk_pixbuf_fill (picture, 0x3366ccff);
+    CHECK (gdk_pixbuf_save (picture, png, "png", NULL, NULL));
+    g_object_unref (picture);
+    mc_panel_set_location (panel (0), folder);
+    wait_ms (300);
+    mc_panel_select_name (panel (0), "uno.txt");
+    CHECK (grid != NULL && !mc_panel_get_icons (panel (0)));
+    CHECK (mc_panel_get_n_thumbnails (panel (0)) == 0);
+
+    /* the selector of the toolbar: on with the one panel, and it says its
+     * key; a click on it is the grid */
+    {
+      GtkWidget *button = find_widget (window (), is_tool_for,
+                                       "app.icons-view");
+      gchar     *tip = tooltip_of ("app.icons-view");
+
+      CHECK (button != NULL && gtk_widget_get_sensitive (button));
+      CHECK (tip != NULL && strstr (tip, "Ctrl+I") != NULL &&
+             strstr (tip, "Ctrl+P") == NULL);
+      g_free (tip);
+      if (button != NULL)
+        g_signal_emit_by_name (gtk_bin_get_child (GTK_BIN (button)),
+                               "clicked");
+    }
+    wait_ms (400);
+    CHECK (settings_get ()->icons_view);
+    CHECK (mc_panel_get_icons (panel (0)));
+    CHECK (grid != NULL && gtk_widget_get_mapped (grid) &&
+           !gtk_widget_get_mapped (list_of (0)));
+    /* the cursor is where it was */
+    CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+           g_strcmp0 (mc_panel_get_cursor_entry (panel (0))->name,
+                      "uno.txt") == 0);
+    for (waited = 0; waited < 3000 &&
+                     mc_panel_get_n_thumbnails (panel (0)) == 0; waited += 100)
+      wait_ms (100);
+    CHECK (mc_panel_get_n_thumbnails (panel (0)) == 1);
+    take_snapshot ("33-large-icons.png");
+
+    if (grid != NULL)
+      {
+        mc_panel_grab_focus (panel (0));
+        CHECK (gtk_widget_has_focus (grid));
+        /* Ctrl and +: larger, in four steps and no further; the picture is
+         * drawn again for the new size; Ctrl and 0: as at first */
+        CHECK (mc_panel_get_icon_size (panel (0)) == 64);
+        grid_key_with (grid, GDK_KEY_plus, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 96);
+        CHECK (settings_get ()->icon_size == 96);
+        for (waited = 0; waited < 3000 &&
+                         mc_panel_get_n_thumbnails (panel (0)) == 0;
+             waited += 100)
+          wait_ms (100);
+        CHECK (mc_panel_get_n_thumbnails (panel (0)) == 1);
+        CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+               g_strcmp0 (mc_panel_get_cursor_entry (panel (0))->name,
+                          "uno.txt") == 0);
+        grid_key_with (grid, GDK_KEY_plus, GDK_CONTROL_MASK);
+        grid_key_with (grid, GDK_KEY_plus, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 128);
+        wait_ms (300);
+        take_snapshot ("33-large-icons-128.png");
+        grid_key_with (grid, GDK_KEY_minus, GDK_CONTROL_MASK);
+        grid_key_with (grid, GDK_KEY_minus, GDK_CONTROL_MASK);
+        grid_key_with (grid, GDK_KEY_minus, GDK_CONTROL_MASK);
+        grid_key_with (grid, GDK_KEY_minus, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 48);
+        grid_key_with (grid, GDK_KEY_0, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 64);
+        wait_ms (300);
+
+        /* Insert marks, Enter goes into a folder, Backspace comes back */
+        grid_key (grid, GDK_KEY_Insert);
+        wait_ms (100);
+        CHECK (selection_length (0) == 1);
+        grid_key (grid, GDK_KEY_KP_Multiply);     /* the marks the other way */
+        grid_key (grid, GDK_KEY_KP_Multiply);
+        mc_panel_select_name (panel (0), "sotto");
+        wait_ms (100);
+        grid_key (grid, GDK_KEY_Return);
+        wait_ms (300);
+        CHECK (g_str_has_suffix (mc_panel_get_location (panel (0)),
+                                 "/icone/sotto"));
+        grid_key (grid, GDK_KEY_BackSpace);
+        wait_ms (300);
+        CHECK (g_str_has_suffix (mc_panel_get_location (panel (0)), "/icone"));
+        /* back on the folder one came out of, as in the list */
+        CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+               g_strcmp0 (mc_panel_get_cursor_entry (panel (0))->name,
+                          "sotto") == 0);
+      }
+
+    /* asked of a panel that is not on the screen yet, as the settings do
+     * when the program starts: the grid is the face it shows */
+    {
+      McPanelCallbacks none = { 0 };
+      McPanel         *fresh = mc_panel_new (&none);
+      GtkWidget       *its = find_widget (mc_panel_get_widget (fresh), is_named,
+                                          "panel-icons");
+
+      mc_panel_set_icons (fresh, TRUE);
+      CHECK (its != NULL &&
+             gtk_stack_get_visible_child (GTK_STACK (gtk_widget_get_parent (
+                 gtk_widget_get_parent (its)))) == gtk_widget_get_parent (its));
+      mc_panel_free (fresh);
+    }
+
+    /* and back to the list, the cursor with it */
+    g_action_group_change_action_state (G_ACTION_GROUP (app), "icons-view",
+                                        g_variant_new_boolean (FALSE));
+    wait_ms (300);
+    CHECK (!mc_panel_get_icons (panel (0)) &&
+           gtk_widget_get_mapped (list_of (0)));
+    CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+           g_strcmp0 (mc_panel_get_cursor_entry (panel (0))->name,
+                      "sotto") == 0);
+    mc_panel_set_location (panel (0), elsewhere);
+    wait_ms (300);
+    g_free (png);
+    g_free (folder);
+    /* the column of the places was made again with the settings */
+    stick = find_widget (box, is_button_labelled, "STICK");
+    CHECK (stick != NULL);
+  }
 
   /* its key is Ctrl+P, and its button is in the toolbar */
   {
@@ -5139,6 +5423,15 @@ test_single_panel (void)
   wait_ms (400);
   CHECK (!gtk_widget_get_visible (places) && gtk_widget_get_visible (bars));
   CHECK (gtk_widget_get_mapped (list_of (0)) && gtk_widget_get_mapped (list_of (1)));
+  /* with two panels the large icons are off, and their icon says why */
+  {
+    gchar *tip = tooltip_of ("app.icons-view");
+
+    CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (app),
+                                               "icons-view"));
+    CHECK (tip != NULL && strstr (tip, "Ctrl+P") != NULL);
+    g_free (tip);
+  }
   /* the keys and the commands as they were */
   {
     GtkWidget *keys = find_widget (window (), is_named, "key-bar");

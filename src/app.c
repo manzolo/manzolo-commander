@@ -117,6 +117,13 @@ static const gchar STYLE[] =
     ".mc-panel.mc-active treeview.view:selected { "
     "  background-color: @theme_selected_bg_color; "
     "  color: @theme_selected_fg_color; }"
+    /* the large icons: the cursor as in the list */
+    ".mc-panel:not(.mc-active) iconview.view:selected { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.16); "
+    "  color: @theme_fg_color; border-radius: 4px; }"
+    ".mc-panel.mc-active iconview.view:selected { "
+    "  background-color: @theme_selected_bg_color; "
+    "  color: @theme_selected_fg_color; border-radius: 4px; }"
     ".mc-panel scrolledwindow { background-color: @theme_base_color; }"
     /* Ctrl+F: the field between the list and that line */
     ".mc-filter { background-color: @theme_base_color; "
@@ -499,6 +506,8 @@ toggle_setting (const gchar *action_name)
     return &s->drive_bar;
   if (g_str_equal (action_name, "single-panel"))
     return &s->single_panel;
+  if (g_str_equal (action_name, "icons-view"))
+    return &s->icons_view;
   if (g_str_equal (action_name, "column-ext"))
     return &s->column_ext;
   if (g_str_equal (action_name, "column-size"))
@@ -671,6 +680,7 @@ static const GActionEntry app_actions[] = {
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
   { "single-panel", NULL, NULL, "false", on_toggle_changed },
+  { "icons-view", NULL, NULL, "false", on_toggle_changed },
   { "column-ext", NULL, NULL, "true", on_toggle_changed },
   { "column-size", NULL, NULL, "true", on_toggle_changed },
   { "column-modified", NULL, NULL, "true", on_toggle_changed },
@@ -871,6 +881,7 @@ setup_menubar (GtkApplication *app)
     { N_ ("Preview on the _Whole Screen"), "win.full-preview" },
     { NULL },
     { N_ ("_One Panel, Places at the Side"), "app.single-panel" },
+    { N_ ("Large _Icons, with One Panel"), "app.icons-view" },
     { N_ ("Book_marks Bar"), "app.bookmark-bar" },
     { N_ ("Dis_ks Bar"), "app.drive-bar" },
     { N_ ("Activity _Log"), "app.activity-log" },
@@ -931,6 +942,7 @@ setup_shortcuts (GtkApplication *app)
     { "app.preferences", { "<Primary>comma" } },
     { "app.show-hidden", { "<Primary>h" } },
     { "app.single-panel", { "<Primary>p" } },
+    { "app.icons-view", { "<Primary>i" } },
     { "app.preview", { "F9" } },
     { "app.preview-box", { "<Shift>F9" } },
     { "win.fullscreen", { "F11" } },
@@ -979,6 +991,7 @@ on_startup (GApplication *app, gpointer user_data)
                                           "manzolo-icons",
                                           "bookmark-bar",
                                           "drive-bar", "single-panel",
+                                          "icons-view",
                                           "column-ext",
                                           "column-size",
                                           "column-modified",

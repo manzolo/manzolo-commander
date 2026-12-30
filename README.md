@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.33.1: the two panels, the file operations and the plugin
+This is version 0.34.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -32,6 +32,11 @@ compressed, and what failed.
 
 **One panel (Ctrl+P).** For those who want it as an ordinary file manager:
 the places at the side, and F5 and F6 that ask where to.
+
+![One panel as large icons, the pictures shown as themselves](docs/screenshots/large-icons.png)
+
+**Large icons (Ctrl+I).** With one panel the list can be a grid: pictures
+as themselves, in four sizes.
 
 The plugins have their pictures further down, each in its part of
 [The plugins](#the-plugins). All of them come from the program as packaged,
@@ -134,6 +139,15 @@ them again.
   and F6 are *Copy to…* and *Move to…*: they ask where, starting from the
   folder shown, and Swap, Same Folder and Compare Folders, which need two
   panels, are off and say so
+- *View › Large Icons, with One Panel* (Ctrl+I, and an icon of the bar):
+  that one panel as a grid of large icons in place of the list, a picture
+  (JPEG, PNG, GIF, WebP, SVG…) drawn as itself. Ctrl with + and - goes
+  through four sizes, 48, 64, 96 and 128 pixels, and Ctrl+0 is back at 64.
+  The cursor, the marks, the keys, the right button and dragging are those
+  of the list, and both the view and the size are remembered. With two
+  panels the lists stay, and the command is off
+- A function key pressed while a name is being looked for by its letters
+  ends the search and does its work: F2 renames the file just found
 - A folder that may wait on the network (sftp, smb, an sshfs or NFS mount)
   is opened in the background, at start or from the panel: the panel stays
   where it is saying *Connecting…*, and gives up after 15 seconds without
@@ -296,6 +310,7 @@ them again.
 | F8 or Delete | To the wastebasket, after asking (in it: delete for good) |
 | Ctrl+Z | Put back what was last moved to the wastebasket, or renamed all at once |
 | Ctrl+P | One panel, with the bookmarks and the disks in a column at its side; again for the two panels |
+| Ctrl+I | With one panel: large icons in place of the list, and back. Ctrl with + and -: larger and smaller; Ctrl+0: as at first |
 | Ctrl+C / Ctrl+X, Ctrl+V | Copy or cut to the clipboard, and paste in the folder one is in, whichever panel that is; also from and to other file managers |
 | Shift+F8 or Shift+Delete | Delete for good, after asking |
 | Ctrl+F | Show only the names that contain… (Esc ends it) |
@@ -367,7 +382,7 @@ holds, the largest first, each with its share; at the right a drawing, as
 level further in) or as a *Map* (every rectangle as large as what it
 stands for, the folders open with theirs inside). A click goes into a
 folder, a click in the middle or Backspace comes back. *Show in the
-Panel* takes the program there and brings it to the front; the window, one
+Panel* takes the program there, with the cursor on the file if one was chosen, and brings it to the front; the window, one
 of its own, stays open behind with what it counted. It counts the room taken on the disk, as
 `du` does: links are never followed, a file with several names is counted
 once, folders on another disk are left out and said so, and so are those
@@ -728,7 +743,8 @@ model, but not installed: the checksums are in *Properties*.
   decides for which selections it is shown. External viewers and editors are
   actions that start a program. API 4 also accepts a `McAction` through
   `register_menu_action` for a command under Go, independent of the selection,
-  and API 8 through `register_tool_action` for one under Tools
+  and API 8 through `register_tool_action` for one under Tools; API 9 adds
+  `show_item`, which puts the panel's cursor on a file
   ([`plugins/disk-usage/`](plugins/disk-usage/disk-usage.c) has one, and a
   window of its own that counts in a thread).
   `open_location(window, uri)` opens a folder in the active panel;

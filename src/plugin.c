@@ -91,6 +91,12 @@ host_open_location (GtkWindow *window, const gchar *uri)
   mc_window_show_location (GTK_WIDGET (window), -1, uri, FALSE, FALSE);
 }
 
+static void
+host_show_item (GtkWindow *window, const gchar *uri)
+{
+  mc_window_show_location (GTK_WIDGET (window), -1, uri, TRUE, FALSE);
+}
+
 static gboolean
 host_leave_location (GtkWindow *window, const gchar *uri)
 {
@@ -215,6 +221,7 @@ static const McHostApi host_api = {
   host_register_vfs_disconnect,
   mc_remote_opened,
   host_register_tool_action,
+  host_show_item,
 };
 
 /* ---- loading ------------------------------------------------------------ */

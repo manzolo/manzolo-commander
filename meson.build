@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.33.1',
+  version: '0.34.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -375,6 +375,7 @@ install_data(
   'data' / 'toolbar' / 'forward.svg',
   'data' / 'toolbar' / 'hidden.svg',
   'data' / 'toolbar' / 'home.svg',
+  'data' / 'toolbar' / 'large-icons.svg',
   'data' / 'toolbar' / 'link.svg',
   'data' / 'toolbar' / 'lock.svg',
   'data' / 'toolbar' / 'move.svg',

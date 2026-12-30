@@ -36,6 +36,7 @@ settings_set_defaults (Settings *s)
   s->bookmark_bar = TRUE;
   s->drive_bar = TRUE;
   s->single_panel = FALSE;
+  s->icon_size = 64;
   s->places_width = 200;
   s->column_ext = TRUE;
   s->column_size = TRUE;
@@ -186,6 +187,9 @@ settings_load_from (Settings *s, const gchar *path)
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
       s->single_panel = read_boolean (kf, GROUP_VIEW, "single-panel",
                                       s->single_panel);
+      s->icons_view = read_boolean (kf, GROUP_VIEW, "icons", s->icons_view);
+      s->icon_size = read_integer (kf, GROUP_VIEW, "icon-size", s->icon_size,
+                                   48, 128);
       s->places_width = read_integer (kf, GROUP_VIEW, "places-width",
                                       s->places_width, 80, 2000);
       s->column_ext = read_boolean (kf, GROUP_VIEW, "column-ext",
@@ -231,6 +235,8 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "single-panel", s->single_panel);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "icons", s->icons_view);
+  g_key_file_set_integer (kf, GROUP_VIEW, "icon-size", s->icon_size);
   g_key_file_set_integer (kf, GROUP_VIEW, "places-width", s->places_width);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-ext", s->column_ext);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-size", s->column_size);

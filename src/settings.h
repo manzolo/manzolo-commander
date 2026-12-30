@@ -19,6 +19,8 @@ typedef struct {
   gboolean bookmark_bar;  /* the bookmarks under the toolbar */
   gboolean drive_bar;     /* the disks, after the bookmarks */
   gboolean single_panel;  /* one panel, bookmarks and disks in a column */
+  gboolean icons_view;    /* that one panel as large icons, not as a list */
+  gint     icon_size;     /* of those icons: 48, 64, 96 or 128 */
   gint     places_width;  /* of that column */
   gboolean column_ext;    /* the panels' columns besides the name */
   gboolean column_size;

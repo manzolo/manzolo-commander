@@ -2630,6 +2630,9 @@ msgstr "Niente da incollare: copia prima dei file (Ctrl+C), qui o in un altro ge
 msgid "_One Panel, Places at the Side"
 msgstr "_Un pannello, luoghi a lato"
 
+msgid "Large _Icons, with One Panel"
+msgstr "_Icone grandi, con un pannello"
+
 msgid "Disks"
 msgstr "Dischi"
 
@@ -2641,6 +2644,12 @@ msgstr "Sposta _giù"
 
 msgid "One panel, with the places at its side (Ctrl+P)"
 msgstr "Un pannello, con i luoghi a lato (Ctrl+P)"
+
+msgid "Large icons, not the list (Ctrl+I)"
+msgstr "Icone grandi al posto dell'elenco (Ctrl+I)"
+
+msgid "With one panel only (Ctrl+P)"
+msgstr "Solo con un pannello (Ctrl+P)"
 
 msgid "Smaller items"
 msgstr "Elementi più piccoli"

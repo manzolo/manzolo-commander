@@ -93,6 +93,17 @@ gboolean mc_panel_can_go_forward (McPanel *panel);
 
 void mc_panel_set_show_hidden (McPanel *panel, gboolean show);
 
+/* The rows as large icons, the pictures as themselves, in place of the
+ * list: the same cursor, marks and keys. */
+void     mc_panel_set_icons (McPanel *panel, gboolean icons);
+gboolean mc_panel_get_icons (McPanel *panel);
+/* How large the icons of the grid are: 48, 64, 96 or 128 pixels; a picture
+ * gets half as much again. Anything else is taken to the nearest. */
+void     mc_panel_set_icon_size (McPanel *panel, gint size);
+gint     mc_panel_get_icon_size (McPanel *panel);
+/* How many pictures of the folder have been drawn small so far. */
+guint    mc_panel_get_n_thumbnails (McPanel *panel);
+
 /* Opens `uri` from a worker thread, the panel staying where it is and
  * saying "Connecting…" meanwhile: for a place that may not answer. If the
  * panel goes elsewhere first, the answer is ignored. */

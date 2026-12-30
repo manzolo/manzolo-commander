@@ -43,6 +43,15 @@ struct _McPanel {
   GtkWidget         *box;
   McPathBar         *path_bar;
   GtkWidget         *view;
+  GtkWidget         *grid;              /* the same rows as large icons */
+  GtkWidget         *views;             /* the stack of the two */
+  gboolean           icons;             /* the grid is the one shown */
+  gint               icon_size;
+  GtkCellRenderer   *grid_picture, *grid_text;
+  GHashTable        *thumbs;            /* "name/mtime" -> GdkPixbuf: the
+                                         * pictures of the folder, small */
+  gchar             *thumbs_uri;        /* the folder they are of */
+  GCancellable      *thumbs_cancellable;
   GtkWidget         *status;
   GtkListStore      *store;
   GtkWidget         *disk_box;          /* the line over the path: how much
@@ -252,6 +261,34 @@ counted_size (McPanel *p, const McEntry *entry)
   return measured != NULL && measured->done ? measured->size.bytes : 0;
 }
 
+/* The grid: an icon of `icon_size`, a picture half as large again, and
+ * room for the name beside and below. */
+#define THUMB_SIZE(p)       ((p)->icon_size * 3 / 2)
+#define ICON_ITEM_WIDTH(p)  (MAX (THUMB_SIZE (p), 96) + 22)
+
+static void     load_thumbs (McPanel *p);
+static void     stop_thumbs (McPanel *p);
+static gboolean button_on (McPanel *p, GtkWidget *widget,
+                           GdkEventButton *event, gboolean on_row,
+                           GtkTreeIter *where);
+static void     paint_picture (GtkCellLayout *layout, GtkCellRenderer *renderer,
+                               GtkTreeModel *model, GtkTreeIter *iter,
+                               gpointer data);
+static void     paint_icon_name (GtkCellLayout *layout,
+                                 GtkCellRenderer *renderer, GtkTreeModel *model,
+                                 GtkTreeIter *iter, gpointer data);
+
+/* The icons of the kinds of file, at the size of the grid: looked up once
+ * each, until the theme changes. */
+static GHashTable *large_icons;
+
+/* The list, or the grid: the one of the two that is shown. */
+static GtkWidget *
+shown_view (McPanel *p)
+{
+  return p->icons ? p->grid : p->view;
+}
+
 static void
 append_row (McPanel *p, McEntry *entry)
 {
@@ -314,7 +351,19 @@ cursor_iter (McPanel *p, GtkTreeIter *iter)
   GtkTreePath *path = NULL;
   gboolean     ok;
 
-  gtk_tree_view_get_cursor (GTK_TREE_VIEW (p->view), &path, NULL);
+  if (p->icons)
+    {
+      /* in the grid the cursor is the one item selected */
+      GList *chosen = gtk_icon_view_get_selected_items (GTK_ICON_VIEW (p->grid));
+
+      if (chosen != NULL)
+        path = gtk_tree_path_copy (chosen->data);
+      g_list_free_full (chosen, (GDestroyNotify) gtk_tree_path_free);
+      if (path == NULL)
+        gtk_icon_view_get_cursor (GTK_ICON_VIEW (p->grid), &path, NULL);
+    }
+  else
+    gtk_tree_view_get_cursor (GTK_TREE_VIEW (p->view), &path, NULL);
   if (path == NULL)
     return FALSE;
   ok = gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), iter, path);
@@ -328,9 +377,19 @@ set_cursor (McPanel *p, GtkTreeIter *iter)
   GtkTreePath *path = gtk_tree_model_get_path (GTK_TREE_MODEL (p->store),
                                                iter);
 
-  gtk_tree_view_set_cursor (GTK_TREE_VIEW (p->view), path, NULL, FALSE);
-  gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (p->view), path, NULL, FALSE,
-                                0, 0);
+  if (p->icons)
+    {
+      gtk_icon_view_select_path (GTK_ICON_VIEW (p->grid), path);
+      gtk_icon_view_set_cursor (GTK_ICON_VIEW (p->grid), path, NULL, FALSE);
+      gtk_icon_view_scroll_to_path (GTK_ICON_VIEW (p->grid), path, FALSE,
+                                    0, 0);
+    }
+  else
+    {
+      gtk_tree_view_set_cursor (GTK_TREE_VIEW (p->view), path, NULL, FALSE);
+      gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (p->view), path, NULL,
+                                    FALSE, 0, 0);
+    }
   gtk_tree_path_free (path);
 }
 
@@ -618,6 +677,7 @@ fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
       set_cursor (p, &chosen);
     }
   update_status (p);
+  load_thumbs (p);
 }
 
 /* Another folder: what was measured, or is being, belongs to the old one. */
@@ -1676,7 +1736,7 @@ mc_panel_reload (McPanel *p)
     }
   g_ptr_array_sort_with_data (entries, compare_entries, p);
   name = name_to_keep (p, entries);
-  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
+  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (shown_view (p)));
   offset = gtk_adjustment_get_value (scroll);
   show_listing (p, p->uri, entries, NULL, name);
   gtk_adjustment_set_value (scroll, offset);
@@ -1956,7 +2016,7 @@ apply_listing (McPanel *p, GPtrArray *entries)
 
   marked = marked_names (p);
   name = name_to_keep (p, entries);
-  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (p->view));
+  scroll = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (shown_view (p)));
   offset = gtk_adjustment_get_value (scroll);
 
   gtk_list_store_clear (p->store);
@@ -2499,7 +2559,7 @@ mc_panel_select_all (McPanel *p)
 void
 mc_panel_grab_focus (McPanel *p)
 {
-  gtk_widget_grab_focus (p->view);
+  gtk_widget_grab_focus (shown_view (p));
 }
 
 void
@@ -2533,15 +2593,30 @@ mc_panel_set_active (McPanel *p, gboolean active)
    * is red there, and not here. */
   p->active = active;
   gtk_widget_queue_draw (p->view);
+  gtk_widget_queue_draw (p->grid);
 }
 
 /* ---- signals ------------------------------------------------------------ */
 
 static void
+activate_path (McPanel *p, GtkTreePath *path);
+
+static void
 on_row_activated (GtkTreeView *view, GtkTreePath *path,
                   GtkTreeViewColumn *column, gpointer user_data)
 {
-  McPanel    *p = user_data;
+  activate_path (user_data, path);
+}
+
+static void
+on_item_activated (GtkIconView *grid, GtkTreePath *path, gpointer user_data)
+{
+  activate_path (user_data, path);
+}
+
+static void
+activate_path (McPanel *p, GtkTreePath *path)
+{
   GtkTreeIter iter;
   McEntry    *entry;
 
@@ -2740,6 +2815,18 @@ on_view_button_press (GtkWidget *widget, GdkEventButton *event,
   GtkTreeIter  iter;
   gboolean     on_row;
 
+  if (widget == p->grid)
+    {
+      if (event->type != GDK_BUTTON_PRESS)
+        return FALSE;
+      path = gtk_icon_view_get_path_at_pos (GTK_ICON_VIEW (widget),
+                                            (gint) event->x, (gint) event->y);
+      on_row = path != NULL &&
+               gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), &iter, path);
+      g_clear_pointer (&path, gtk_tree_path_free);
+      return button_on (p, widget, event, on_row, &iter);
+    }
+
   if (event->type == GDK_2BUTTON_PRESS &&
       event->button == GDK_BUTTON_PRIMARY &&
       event->window != gtk_tree_view_get_bin_window (GTK_TREE_VIEW (widget)))
@@ -2753,6 +2840,18 @@ on_view_button_press (GtkWidget *widget, GdkEventButton *event,
                                           event->y, &path, NULL, NULL, NULL) &&
            gtk_tree_model_get_iter (GTK_TREE_MODEL (p->store), &iter, path);
   g_clear_pointer (&path, gtk_tree_path_free);
+  return button_on (p, widget, event, on_row, &iter);
+}
+
+/* A button of the mouse on a row, or on an icon, or beside them. */
+static gboolean
+button_on (McPanel *p, GtkWidget *widget, GdkEventButton *event,
+           gboolean on_row, GtkTreeIter *where)
+{
+  GtkTreeIter iter = { 0 };
+
+  if (on_row)
+    iter = *where;
 
   /* The side buttons of a mouse: back and forward. */
   if (event->button == 8 || event->button == 9)
@@ -2822,7 +2921,16 @@ on_cursor_changed (GtkTreeView *view, gpointer user_data)
 {
   McPanel *p = user_data;
 
-  if (p->callbacks.cursor_moved != NULL)
+  if (!p->icons && p->callbacks.cursor_moved != NULL)
+    p->callbacks.cursor_moved (p, p->callbacks.user_data);
+}
+
+static void
+on_grid_selection_changed (GtkIconView *grid, gpointer user_data)
+{
+  McPanel *p = user_data;
+
+  if (p->icons && p->callbacks.cursor_moved != NULL)
     p->callbacks.cursor_moved (p, p->callbacks.user_data);
 }
 
@@ -2913,6 +3021,8 @@ on_view_style_updated (GtkWidget *view, gpointer user_data)
   GdkRGBA          fg;
   guint            i;
 
+  /* another theme, other icons */
+  g_clear_pointer (&large_icons, g_hash_table_unref);
   gtk_style_context_get_color (style, GTK_STATE_FLAG_NORMAL, &fg);
   p->stripe = fg;
   p->stripe.alpha *= 0.035;
@@ -3153,6 +3263,426 @@ on_path_disconnect (gpointer user_data)
   p->callbacks.disconnect (p, p->callbacks.user_data);
 }
 
+/* ---- large icons --------------------------------------------------------- */
+
+static GdkPixbuf *
+large_icon (GtkWidget *widget, GIcon *icon, gint size)
+{
+  gchar       *key;
+  GdkPixbuf   *pixbuf;
+  GtkIconInfo *info;
+
+  if (icon == NULL)
+    return NULL;
+  if (large_icons == NULL)
+    large_icons = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                         g_object_unref);
+  {
+    gchar *name = g_icon_to_string (icon);
+
+    if (name == NULL)
+      return NULL;
+    key = g_strdup_printf ("%d %s", size, name);
+    g_free (name);
+  }
+  pixbuf = g_hash_table_lookup (large_icons, key);
+  if (pixbuf != NULL)
+    {
+      g_free (key);
+      return pixbuf;
+    }
+  info = gtk_icon_theme_lookup_by_gicon (
+      gtk_icon_theme_get_for_screen (gtk_widget_get_screen (widget)), icon,
+      size, GTK_ICON_LOOKUP_FORCE_SIZE);
+  if (info != NULL)
+    {
+      pixbuf = gtk_icon_info_load_icon (info, NULL);
+      g_object_unref (info);
+    }
+  if (pixbuf == NULL)
+    {
+      g_free (key);
+      return NULL;
+    }
+  g_hash_table_insert (large_icons, key, pixbuf);
+  return pixbuf;
+}
+
+static gchar *
+thumb_key (const McEntry *entry)
+{
+  return g_strdup_printf ("%s/%" G_GINT64_FORMAT, entry->name,
+                          (gint64) entry->mtime);
+}
+
+/* The files gdk-pixbuf draws by itself: the pictures. */
+static gboolean
+is_picture (const McEntry *entry)
+{
+  static const gchar *const kinds[] = { "jpg", "jpeg", "png", "gif", "webp",
+                                        "bmp", "svg", "tif", "tiff", "ico" };
+  const gchar *ext;
+  guint        i;
+
+  if (entry->is_dir)
+    return FALSE;
+  ext = mc_name_extension (entry->name);
+  for (i = 0; i < G_N_ELEMENTS (kinds); i++)
+    if (g_ascii_strcasecmp (ext, kinds[i]) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static void
+paint_picture (GtkCellLayout *layout, GtkCellRenderer *renderer,
+               GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
+{
+  McPanel   *p = data;
+  McEntry   *entry = NULL;
+  GIcon     *icon = NULL;
+  GdkPixbuf *pixbuf = NULL;
+
+  gtk_tree_model_get (model, iter, COL_ENTRY, &entry, COL_ICON, &icon, -1);
+  if (entry != NULL && g_hash_table_size (p->thumbs) > 0)
+    {
+      gchar *key = thumb_key (entry);
+
+      pixbuf = g_hash_table_lookup (p->thumbs, key);
+      g_free (key);
+    }
+  if (pixbuf == NULL)
+    pixbuf = large_icon (p->grid, icon, p->icon_size);
+  if (pixbuf != NULL)
+    g_object_set (renderer, "gicon", NULL, "pixbuf", pixbuf, NULL);
+  else
+    g_object_set (renderer, "pixbuf", NULL, "gicon", icon,
+                  "stock-size", GTK_ICON_SIZE_DIALOG, NULL);
+  g_clear_object (&icon);
+}
+
+/* A marked name is red here too, unless the cursor is on it. */
+static void
+paint_icon_name (GtkCellLayout *layout, GtkCellRenderer *renderer,
+                 GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
+{
+  McPanel     *p = data;
+  gboolean     marked = FALSE, chosen;
+  GtkTreePath *path = gtk_tree_model_get_path (model, iter);
+
+  gtk_tree_model_get (model, iter, COL_MARKED, &marked, -1);
+  chosen = gtk_icon_view_path_is_selected (GTK_ICON_VIEW (p->grid), path);
+  gtk_tree_path_free (path);
+  if (marked && !(p->active && chosen))
+    g_object_set (renderer, "foreground-rgba", &p->mark, NULL);
+  else
+    g_object_set (renderer, "foreground-set", FALSE, NULL);
+}
+
+typedef struct {
+  McPanel      *panel;          /* not to be touched once cancelled */
+  GCancellable *cancellable;
+  gint          size;
+  GPtrArray    *paths;          /* of the pictures still to draw */
+  GPtrArray    *keys;
+} ThumbJob;
+
+typedef struct {
+  McPanel      *panel;          /* as in the job, which may be gone by now */
+  GCancellable *cancellable;
+  gchar        *key;
+  GdkPixbuf    *pixbuf;
+} ThumbDone;
+
+static void
+thumb_job_free (ThumbJob *job)
+{
+  g_object_unref (job->cancellable);
+  g_ptr_array_unref (job->paths);
+  g_ptr_array_unref (job->keys);
+  g_free (job);
+}
+
+/* One picture is ready: its row is drawn again. */
+static gboolean
+thumb_arrived (gpointer data)
+{
+  ThumbDone *done = data;
+
+  if (!g_cancellable_is_cancelled (done->cancellable))
+    {
+      McPanel      *p = done->panel;
+      GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+      GtkTreeIter   iter;
+      gboolean      more = gtk_tree_model_get_iter_first (model, &iter);
+
+      g_hash_table_insert (p->thumbs, g_strdup (done->key),
+                           g_object_ref (done->pixbuf));
+      while (more)
+        {
+          McEntry *entry = entry_at (p, &iter);
+          gchar   *key = entry != NULL ? thumb_key (entry) : NULL;
+
+          if (g_strcmp0 (key, done->key) == 0)
+            {
+              GtkTreePath *path = gtk_tree_model_get_path (model, &iter);
+
+              gtk_tree_model_row_changed (model, path, &iter);
+              gtk_tree_path_free (path);
+              more = FALSE;
+            }
+          else
+            more = gtk_tree_model_iter_next (model, &iter);
+          g_free (key);
+        }
+    }
+  g_object_unref (done->cancellable);
+  g_object_unref (done->pixbuf);
+  g_free (done->key);
+  g_free (done);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+thumbs_thread (GTask *task, gpointer source, gpointer data,
+               GCancellable *cancellable)
+{
+  ThumbJob *job = data;
+  guint     i;
+
+  for (i = 0; i < job->paths->len && !g_cancellable_is_cancelled (cancellable);
+       i++)
+    {
+      GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file_at_scale (
+          g_ptr_array_index (job->paths, i), job->size, job->size, TRUE,
+          NULL);
+
+      if (pixbuf != NULL)
+        {
+          ThumbDone *done = g_new0 (ThumbDone, 1);
+
+          done->panel = job->panel;
+          done->cancellable = g_object_ref (job->cancellable);
+          done->key = g_strdup (g_ptr_array_index (job->keys, i));
+          done->pixbuf = pixbuf;
+          g_main_context_invoke_full (NULL, G_PRIORITY_DEFAULT_IDLE,
+                                      thumb_arrived, done, NULL);
+        }
+    }
+  g_task_return_boolean (task, TRUE);
+}
+
+static void
+stop_thumbs (McPanel *p)
+{
+  if (p->thumbs_cancellable == NULL)
+    return;
+  g_cancellable_cancel (p->thumbs_cancellable);
+  g_clear_object (&p->thumbs_cancellable);
+}
+
+/* The pictures of the folder shown, drawn small in the background: only
+ * for the grid, only for files of this computer, and only those that are
+ * not there already. */
+static void
+load_thumbs (McPanel *p)
+{
+  ThumbJob *job;
+  GTask    *task;
+  guint     i;
+
+  stop_thumbs (p);
+  if (g_strcmp0 (p->thumbs_uri, p->uri) != 0)
+    {
+      g_hash_table_remove_all (p->thumbs);
+      g_free (p->thumbs_uri);
+      p->thumbs_uri = g_strdup (p->uri);
+    }
+  if (!p->icons || p->entries == NULL)
+    return;
+
+  job = g_new0 (ThumbJob, 1);
+  job->panel = p;
+  job->size = THUMB_SIZE (p);
+  job->cancellable = g_cancellable_new ();
+  job->paths = g_ptr_array_new_with_free_func (g_free);
+  job->keys = g_ptr_array_new_with_free_func (g_free);
+  for (i = 0; i < p->entries->len; i++)
+    {
+      const McEntry *entry = g_ptr_array_index (p->entries, i);
+      gchar         *key, *path;
+
+      if (!is_picture (entry) || !is_shown (p, entry))
+        continue;
+      key = thumb_key (entry);
+      path = g_hash_table_contains (p->thumbs, key)
+                 ? NULL : g_filename_from_uri (entry->uri, NULL, NULL);
+      if (path == NULL)
+        {
+          g_free (key);
+          continue;
+        }
+      g_ptr_array_add (job->paths, path);
+      g_ptr_array_add (job->keys, key);
+    }
+  if (job->paths->len == 0)
+    {
+      thumb_job_free (job);
+      return;
+    }
+  p->thumbs_cancellable = g_object_ref (job->cancellable);
+  task = g_task_new (NULL, job->cancellable, NULL, NULL);
+  g_task_set_task_data (task, job, (GDestroyNotify) thumb_job_free);
+  g_task_run_in_thread (task, thumbs_thread);
+  g_object_unref (task);
+}
+
+void
+mc_panel_set_icons (McPanel *p, gboolean icons)
+{
+  GtkTreeIter iter;
+  gboolean    had, focus;
+
+  if (p->icons == !!icons)
+    return;
+  had = cursor_iter (p, &iter);
+  focus = gtk_widget_has_focus (shown_view (p));
+  p->icons = !!icons;
+  gtk_stack_set_visible_child_name (GTK_STACK (p->views),
+                                    p->icons ? "icons" : "list");
+  if (had)
+    set_cursor (p, &iter);
+  if (focus)
+    gtk_widget_grab_focus (shown_view (p));
+  load_thumbs (p);
+}
+
+gboolean
+mc_panel_get_icons (McPanel *p)
+{
+  return p->icons;
+}
+
+/* The sizes of the grid to its cells. */
+static void
+size_grid (McPanel *p)
+{
+  gtk_icon_view_set_item_width (GTK_ICON_VIEW (p->grid), ICON_ITEM_WIDTH (p));
+  gtk_cell_renderer_set_fixed_size (p->grid_picture, -1, THUMB_SIZE (p) + 4);
+  g_object_set (p->grid_text, "wrap-width", ICON_ITEM_WIDTH (p) - 8, NULL);
+}
+
+void
+mc_panel_set_icon_size (McPanel *p, gint size)
+{
+  static const gint sizes[] = { 48, 64, 96, 128 };
+  gint              best = sizes[0];
+  guint             i;
+  GtkTreeIter       iter;
+
+  for (i = 0; i < G_N_ELEMENTS (sizes); i++)
+    if (ABS (sizes[i] - size) < ABS (best - size))
+      best = sizes[i];
+  if (best == p->icon_size)
+    return;
+  p->icon_size = best;
+  size_grid (p);
+  /* the pictures were drawn for the other size */
+  stop_thumbs (p);
+  g_hash_table_remove_all (p->thumbs);
+  gtk_widget_queue_resize (p->grid);
+  load_thumbs (p);
+  if (p->icons && cursor_iter (p, &iter))
+    set_cursor (p, &iter);
+}
+
+gint
+mc_panel_get_icon_size (McPanel *p)
+{
+  return p->icon_size;
+}
+
+guint
+mc_panel_get_n_thumbnails (McPanel *p)
+{
+  return g_hash_table_size (p->thumbs);
+}
+
+/* ---- the search by name ------------------------------------------------- */
+
+/* The function key that closed the search, given to the window as if the
+ * search had not been there. */
+static gboolean
+key_for_the_window (gpointer data)
+{
+  GdkEvent  *event = data;
+  GtkWidget *top = NULL;
+
+  gdk_window_get_user_data (event->any.window, (gpointer *) &top);
+  if (top != NULL)
+    gtk_widget_event (top, event);
+  gdk_event_free (event);
+  return G_SOURCE_REMOVE;
+}
+
+/* The little box of the search keeps the keyboard while it is open, and a
+ * function key did nothing there: one found the name, pressed F2 and
+ * nothing happened. Now the box closes and the key does what it does. */
+static gboolean
+on_search_key (GtkWidget *box, GdkEventKey *event, gpointer user_data)
+{
+  McPanel   *p = user_data;
+  GtkWidget *top = gtk_widget_get_toplevel (p->view);
+  GdkEvent  *esc, *again;
+
+  if (event->keyval < GDK_KEY_F1 || event->keyval > GDK_KEY_F12 ||
+      !gtk_widget_is_toplevel (top) || gtk_widget_get_window (top) == NULL)
+    return FALSE;
+  again = gdk_event_copy ((GdkEvent *) event);
+  g_set_object (&again->any.window, gtk_widget_get_window (top));
+  /* Esc is how GTK closes it, with all it has to put back. */
+  esc = gdk_event_copy ((GdkEvent *) event);
+  esc->key.keyval = GDK_KEY_Escape;
+  esc->key.state = 0;
+  gtk_widget_event (box, esc);
+  gdk_event_free (esc);
+  g_idle_add (key_for_the_window, again);
+  return TRUE;
+}
+
+/* Where GTK puts the box by itself, under the list at its right: asked
+ * for only because this is where the box is handed over. */
+static void
+place_search (GtkTreeView *view, GtkWidget *box, gpointer user_data)
+{
+  GdkWindow     *list = gtk_widget_get_window (GTK_WIDGET (view));
+  GdkRectangle   area;
+  GtkRequisition size;
+  gint           x, y, list_x, list_y, width, height;
+
+  if (g_object_get_data (G_OBJECT (box), "mc-search-keys") == NULL)
+    {
+      g_object_set_data (G_OBJECT (box), "mc-search-keys", user_data);
+      g_signal_connect (box, "key-press-event", G_CALLBACK (on_search_key),
+                        user_data);
+    }
+  if (list == NULL)
+    return;
+  gdk_monitor_get_workarea (
+      gdk_display_get_monitor_at_window (gdk_window_get_display (list), list),
+      &area);
+  gtk_widget_realize (box);
+  gdk_window_get_origin (list, &list_x, &list_y);
+  width = gdk_window_get_width (list);
+  height = gdk_window_get_height (list);
+  gtk_widget_get_preferred_size (box, &size, NULL);
+  x = list_x + width - size.width;
+  x = CLAMP (x, area.x, MAX (area.x, area.x + area.width - size.width));
+  y = list_y + height;
+  if (y + size.height > area.y + area.height)
+    y = area.y + area.height - size.height;
+  gtk_window_move (GTK_WINDOW (box), x, MAX (y, area.y));
+}
+
 McPanel *
 mc_panel_new (const McPanelCallbacks *callbacks)
 {
@@ -3198,6 +3728,8 @@ mc_panel_new (const McPanelCallbacks *callbacks)
       GTK_SELECTION_BROWSE);
   /* Typing a few letters jumps to the name that starts with them. */
   gtk_tree_view_set_search_column (GTK_TREE_VIEW (p->view), COL_NAME);
+  gtk_tree_view_set_search_position_func (GTK_TREE_VIEW (p->view),
+                                          place_search, p, NULL);
 
   /* Name: an icon and the text, in one column that takes the spare room. */
   column = gtk_tree_view_column_new ();
@@ -3273,6 +3805,52 @@ mc_panel_new (const McPanelCallbacks *callbacks)
                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
   gtk_container_add (GTK_CONTAINER (scroller), p->view);
 
+  /* The same rows as large icons, the pictures as themselves: the other
+   * face of the list, for one panel used as a file manager. */
+  {
+    GtkWidget       *grid_scroller = gtk_scrolled_window_new (NULL, NULL);
+    GtkCellRenderer *picture = gtk_cell_renderer_pixbuf_new ();
+    GtkCellRenderer *text = gtk_cell_renderer_text_new ();
+
+    p->thumbs = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                       g_object_unref);
+    p->grid = gtk_icon_view_new_with_model (GTK_TREE_MODEL (p->store));
+    gtk_widget_set_name (p->grid, "panel-icons");
+    gtk_icon_view_set_selection_mode (GTK_ICON_VIEW (p->grid),
+                                      GTK_SELECTION_BROWSE);
+    p->icon_size = 64;
+    p->grid_picture = picture;
+    p->grid_text = text;
+    gtk_icon_view_set_row_spacing (GTK_ICON_VIEW (p->grid), 4);
+    gtk_icon_view_set_column_spacing (GTK_ICON_VIEW (p->grid), 4);
+    gtk_icon_view_set_margin (GTK_ICON_VIEW (p->grid), 8);
+    gtk_icon_view_set_activate_on_single_click (GTK_ICON_VIEW (p->grid), FALSE);
+    gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (p->grid), picture, FALSE);
+    gtk_cell_layout_set_cell_data_func (GTK_CELL_LAYOUT (p->grid), picture,
+                                        paint_picture, p, NULL);
+    g_object_set (text, "wrap-mode", PANGO_WRAP_WORD_CHAR,
+                  "alignment", PANGO_ALIGN_CENTER, "xalign", 0.5, "yalign", 0.0,
+                  NULL);
+    gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (p->grid), text, FALSE);
+    gtk_cell_layout_set_attributes (GTK_CELL_LAYOUT (p->grid), text,
+                                    "text", COL_NAME, "weight", COL_WEIGHT,
+                                    NULL);
+    gtk_cell_layout_set_cell_data_func (GTK_CELL_LAYOUT (p->grid), text,
+                                        paint_icon_name, p, NULL);
+    gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (grid_scroller),
+                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_container_add (GTK_CONTAINER (grid_scroller), p->grid);
+    size_grid (p);
+
+    p->views = gtk_stack_new ();
+    /* shown now: a stack does not turn to a child that is not shown yet,
+     * and the settings may ask for the icons before the window is shown */
+    gtk_widget_show_all (scroller);
+    gtk_widget_show_all (grid_scroller);
+    gtk_stack_add_named (GTK_STACK (p->views), scroller, "list");
+    gtk_stack_add_named (GTK_STACK (p->views), grid_scroller, "icons");
+  }
+
   p->status = gtk_label_new ("");
   gtk_style_context_add_class (gtk_widget_get_style_context (p->status),
                                "mc-status");
@@ -3332,7 +3910,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
   gtk_box_pack_start (GTK_BOX (p->box), p->tab_strip, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->disk_box, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), mc_path_bar_get_widget (p->path_bar), FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (p->box), scroller, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (p->box), p->views, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (p->box), p->filter_bar, FALSE, FALSE, 0);
   {
     GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -3351,6 +3929,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
    * destroyed, which may be before mc_panel_free(). */
   g_object_ref_sink (p->box);
   g_object_ref (p->view);
+  g_object_ref (p->grid);
 
   /* Drag and drop: locations (text/uri-list), as file managers and
    * browsers give and take them: a copy, or a move with Shift. */
@@ -3368,7 +3947,28 @@ mc_panel_new (const McPanelCallbacks *callbacks)
                       G_CALLBACK (on_drag_data_received), p);
     g_signal_connect (p->view, "drag-data-delete",
                       G_CALLBACK (on_drag_data_delete), p);
+
+    gtk_icon_view_enable_model_drag_source (GTK_ICON_VIEW (p->grid),
+                                            GDK_BUTTON1_MASK, uris, 1,
+                                            GDK_ACTION_COPY | GDK_ACTION_MOVE);
+    gtk_drag_dest_set (p->grid, GTK_DEST_DEFAULT_ALL, uris, 1,
+                       GDK_ACTION_COPY | GDK_ACTION_MOVE);
+    g_signal_connect (p->grid, "drag-data-get",
+                      G_CALLBACK (on_drag_data_get), p);
+    g_signal_connect (p->grid, "drag-data-received",
+                      G_CALLBACK (on_drag_data_received), p);
+    g_signal_connect (p->grid, "drag-data-delete",
+                      G_CALLBACK (on_drag_data_delete), p);
   }
+  g_signal_connect (p->grid, "item-activated",
+                    G_CALLBACK (on_item_activated), p);
+  g_signal_connect (p->grid, "key-press-event",
+                    G_CALLBACK (on_view_key_press), p);
+  g_signal_connect (p->grid, "button-press-event",
+                    G_CALLBACK (on_view_button_press), p);
+  g_signal_connect (p->grid, "focus-in-event", G_CALLBACK (on_focus_in), p);
+  g_signal_connect (p->grid, "selection-changed",
+                    G_CALLBACK (on_grid_selection_changed), p);
   g_signal_connect (p->view, "style-updated",
                     G_CALLBACK (on_view_style_updated), p);
   g_signal_connect_after (p->view, "draw",
@@ -3415,6 +4015,10 @@ mc_panel_free (McPanel *p)
   g_clear_pointer (&p->signs, g_hash_table_unref);
   g_ptr_array_unref (p->forward);
   g_signal_handlers_disconnect_by_data (p->view, p);
+  g_signal_handlers_disconnect_by_data (p->grid, p);
+  stop_thumbs (p);
+  g_hash_table_unref (p->thumbs);
+  g_free (p->thumbs_uri);
   g_signal_handlers_disconnect_by_data (p->filter_entry, p);
   g_object_unref (p->filter_entry);
   mc_name_match_free (p->filter);
@@ -3429,6 +4033,7 @@ mc_panel_free (McPanel *p)
   gtk_list_store_clear (p->store);
   g_object_unref (p->store);
   g_object_unref (p->view);
+  g_object_unref (p->grid);
   g_object_unref (p->box);
   g_object_unref (p->cancellable);
   g_ptr_array_unref (p->entries);

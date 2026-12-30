@@ -2258,6 +2258,20 @@ test_disk_usage (void)
   gtk_button_clicked (GTK_BUTTON (named (win, "usage-up")));
   CHECK (usage_where_ends ("/usage/weigh"));
 
+  /* a file chosen in the drawing, shown in the panel: its folder, and the
+   * cursor on it */
+  usage_mouse (GDK_BUTTON_PRESS, 60, 60, 1);
+  CHECK (usage_where_ends ("/usage/weigh/video"));
+  gtk_button_clicked (GTK_BUTTON (named (win, "usage-show")));
+  wait_ms (300);
+  CHECK (g_str_has_suffix (mc_panel_get_location (panel (0)),
+                           "/usage/weigh/video"));
+  CHECK (mc_panel_get_cursor_entry (panel (0)) != NULL &&
+         g_strcmp0 (mc_panel_get_cursor_entry (panel (0))->name,
+                    "film.mkv") == 0);
+  gtk_button_clicked (GTK_BUTTON (named (win, "usage-up")));
+  CHECK (usage_where_ends ("/usage/weigh"));
+
   /* Enter on a row goes in too; of many files the smaller ones are one */
   {
     GtkTreePath *path = gtk_tree_path_new_from_indices (3, -1);
