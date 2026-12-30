@@ -12,7 +12,8 @@
  *   - a McVfs: a kind of location the panels can browse (a network
  *     protocol, the inside of an archive...);
  *   - a McVfsBatch: for such a location, many changes written at once;
- *   - a McAction: an entry of the context menu, for the selected files.
+ *   - a McAction: an entry of the context menu, for the selected files, or
+ *     of the Go and Tools menus.
  *
  * Everything a plugin registers must stay valid until the program ends:
  * use static data. See plugins/example/ for a complete plugin.
@@ -34,7 +35,7 @@ G_BEGIN_DECLS
 
 /* Changes whenever a struct below changes. A plugin built for another
  * version is refused unless its structs are still compatible. */
-#define MC_PLUGIN_API_VERSION 7
+#define MC_PLUGIN_API_VERSION 8
 
 /* A plugin that works in the background for a window counts its jobs here,
  * in the data of the GtkWindow (GUINT_TO_POINTER): meanwhile the window is
@@ -338,6 +339,10 @@ typedef struct {
   /* The plugin has just connected to where `uri` is: at its end the program
    * takes the connection down, if nothing is in use there. Main thread. */
   void (*connection_opened) (const gchar *uri);
+
+  /* API 8: a command in Tools, as register_menu_action() adds one to Go. It
+   * is given the selection of the active panel, which may be empty. */
+  void (*register_tool_action) (const McAction *action);
 } McHostApi;
 
 /* ---- the plugin, seen from the program ---------------------------------- */

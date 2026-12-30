@@ -148,6 +148,14 @@ active_panel (McWindow *w)
   return w->panels[w->active];
 }
 
+/* View > One Panel: the other one is out of sight, so nothing is to be
+ * said of it, nor sent where it is. */
+static gboolean
+one_panel (void)
+{
+  return settings_get ()->single_panel;
+}
+
 static McPanel *
 other_panel (McWindow *w)
 {
@@ -1402,7 +1410,10 @@ mc_window_other_location (GtkWidget *window)
 {
   McWindow *w = get_data (window);
 
-  return w != NULL ? g_strdup (mc_panel_get_location (other_panel (w))) : NULL;
+  /* With one panel, what a plugin makes "in the other one" stays here. */
+  return w != NULL ? g_strdup (mc_panel_get_location (
+                         one_panel () ? active_panel (w) : other_panel (w)))
+                   : NULL;
 }
 
 typedef struct {
@@ -2324,7 +2335,8 @@ recent_chips (Destination *d)
 {
   const GPtrArray *recent = mc_recent_list ();
   const gchar     *here = mc_panel_get_location (active_panel (d->w));
-  const gchar     *there = mc_panel_get_location (other_panel (d->w));
+  const gchar     *there = one_panel ()
+      ? here : mc_panel_get_location (other_panel (d->w));
   GtkWidget       *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget       *title = gtk_label_new (_("Recent"));
   guint            i, n = 0;
@@ -2376,11 +2388,15 @@ static void
 transfer (McWindow *w, gboolean move)
 {
   Destination    d = { w };
-  const gchar   *dst_location = mc_panel_get_location (other_panel (w));
+  /* With one panel there is no folder in sight to propose: the question
+   * starts from this one, and waits for another to be written or chosen. */
+  gboolean       alone = one_panel ();
+  const gchar   *dst_location = mc_panel_get_location (
+      alone ? active_panel (w) : other_panel (w));
   const McEntry *first;
   GCancellable  *telling;
   GtkWidget     *chips;
-  gboolean       beside = same_folder (w), go;
+  gboolean       beside = !alone && same_folder (w), go;
   gchar         *title, *folder, *from;
   McPathBarCallbacks callbacks = {
     on_place_chosen, on_place_ignored, on_place_done, on_place_bookmarks,
@@ -4865,6 +4881,8 @@ update_commands (McWindow *w)
   const gchar   *busy = _("Wait for the operation in progress to end");
   const gchar   *transfer_why = NULL, *item_why = NULL, *edit_why = NULL;
   const gchar   *move_why = NULL;
+  const gchar   *alone_why = _("There is one panel only: View › One Panel "
+                               "(Ctrl+P) brings the other one back");
 
   if (w->toolbar == NULL || w->why_not == NULL)
     return;                   /* still being built */
@@ -4877,6 +4895,8 @@ update_commands (McWindow *w)
     transfer_why = item_why = busy;
   else if (items->len == 0)
     transfer_why = item_why = _("Nothing to act on: “..” is not an item");
+  else if (one_panel ())
+    ;                         /* F5 and F6 ask where to */
   else if (there == NULL)
     transfer_why = _("The other panel shows no folder");
   else if (g_strcmp0 (here, there) == 0)
@@ -4921,8 +4941,11 @@ update_commands (McWindow *w)
     mc_app_set_undo_label (label);
     g_free (label);
   }
+  set_command (w, "swap", one_panel () ? alone_why : NULL);
+  set_command (w, "same-folder", one_panel () ? alone_why : NULL);
   set_command (w, "compare",
                w->busy ? busy
+               : one_panel () ? alone_why
                : same_folder (w)
                    ? _("Both panels show the same folder: nothing to compare")
                    : NULL);
@@ -6501,6 +6524,7 @@ build_key_bar (void)
       gtk_widget_set_halign (row, GTK_ALIGN_CENTER);
       gtk_container_add (GTK_CONTAINER (button), row);
       gtk_widget_set_tooltip_text (button, text);
+      g_object_set_data (G_OBJECT (button), "mc-word", word);
       g_free (key);
 
       gtk_actionable_set_action_name (GTK_ACTIONABLE (button), keys[i].action);
@@ -6510,6 +6534,57 @@ build_key_bar (void)
       gtk_box_pack_start (GTK_BOX (box), button, TRUE, TRUE, 0);
     }
   return box;
+}
+
+/* F5 and F6 by their names: with two panels they send to the other one,
+ * with one they ask where to. The keys at the bottom and the tooltips of
+ * the toolbar say which. */
+static void
+apply_transfer_wording (McWindow *w)
+{
+  gboolean alone = one_panel ();
+  const struct {
+    const gchar *action, *key, *tip;
+  } names[] = {
+    { "win.copy", alone ? _("F5 Copy to…") : _("F5 Copy"),
+      alone ? _("Copy to another folder (F5)")
+            : _("Copy to the other panel (F5)") },
+    { "win.move", alone ? _("F6 Move to…") : _("F6 Move"),
+      alone ? _("Move to another folder (F6)")
+            : _("Move to the other panel (F6)") },
+  };
+  GList *bars[2], *l;
+  gsize  i, b;
+
+  if (w->key_bar == NULL || w->toolbar == NULL)
+    return;
+  bars[0] = gtk_container_get_children (GTK_CONTAINER (w->key_bar));
+  bars[1] = gtk_container_get_children (GTK_CONTAINER (w->toolbar));
+  for (b = 0; b < 2; b++)
+    for (l = bars[b]; l != NULL; l = l->next)
+      for (i = 0; i < G_N_ELEMENTS (names); i++)
+        {
+          GtkWidget *word = g_object_get_data (l->data, "mc-word");
+
+          if (!GTK_IS_ACTIONABLE (l->data) ||
+              g_strcmp0 (gtk_actionable_get_action_name (l->data),
+                         names[i].action) != 0)
+            continue;
+          if (word != NULL)
+            {
+              gtk_label_set_text (GTK_LABEL (word),
+                                  strchr (names[i].key, ' ') + 1);
+              gtk_widget_set_tooltip_text (l->data, names[i].key);
+            }
+          else
+            /* update_commands() puts it in the tooltip, with why not. */
+            g_object_set_data (l->data, "mc-label", (gpointer) names[i].tip);
+        }
+  g_list_free (bars[0]);
+  g_list_free (bars[1]);
+  /* While the window is being built its end does it. */
+  if (gtk_widget_get_realized (w->window))
+    update_commands (w);
 }
 
 static void
@@ -6685,6 +6760,7 @@ mc_window_new (GtkApplication *app)
   gtk_container_add (GTK_CONTAINER (w->stage), under);
   gtk_box_pack_start (GTK_BOX (box), w->stage, TRUE, TRUE, 0);
   w->key_bar = build_key_bar ();
+  gtk_widget_set_name (w->key_bar, "key-bar");
   gtk_box_pack_start (GTK_BOX (box), w->key_bar, FALSE, FALSE, 0);
   gtk_container_add (GTK_CONTAINER (w->window), box);
 
@@ -6728,6 +6804,7 @@ mc_window_apply_settings (GtkWidget *window)
   apply_activity_setting (w);
   rebuild_places (w);
   apply_bars_setting (w);
+  apply_transfer_wording (w);
   /* The panel that stays must be the one with the keyboard. */
   if (settings_get ()->single_panel && !w->full &&
       gtk_widget_get_realized (w->window))

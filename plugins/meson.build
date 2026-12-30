@@ -179,6 +179,31 @@ if gstreamer.found()
   )
 endif
 
+# Disk Usage…: what a folder holds, drawn as rings or as a map. Only GIO and
+# GTK: on every system.
+libm = meson.get_compiler('c').find_library('m', required: false)
+disk_usage_core = static_library('disk-usage-core',
+  'disk-usage/usage-scan.c', 'disk-usage/usage-layout.c', 'plugin-i18n.c',
+  dependencies: [gtk, libm],
+  pic: true,
+)
+disk_usage_plugin = shared_module('disk-usage',
+  'disk-usage/disk-usage.c',
+  include_directories: public_inc,
+  link_with: disk_usage_core,
+  dependencies: [gtk, libm],
+  name_prefix: '',
+  install: true,
+  install_dir: plugin_dir,
+)
+test('disk-usage',
+  executable('test-disk-usage', '..' / 'tests' / 'test-disk-usage.c',
+    include_directories: include_directories('disk-usage'),
+    link_with: disk_usage_core,
+    dependencies: [gtk, libm],
+  ),
+)
+
 # The files of a server with no help from the system: part of SSH Places
 # on Windows. Elsewhere GVfs or sshfs do it, and this is only tried.
 libssh2 = dependency('libssh2', version: '>= 1.11', required: on_windows)

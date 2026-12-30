@@ -29,7 +29,8 @@ test -f /usr/share/icons/hicolor/scalable/apps/it.manzolo.Commander.svg
 test -f /usr/share/licenses/manzolo-commander/LICENSE
 ls /usr/lib*/manzolo-commander/plugins/pdf-preview.so \
    /usr/lib*/manzolo-commander/plugins/media-preview.so \
-   /usr/lib*/manzolo-commander/plugins/compress.so >/dev/null
+   /usr/lib*/manzolo-commander/plugins/compress.so \
+   /usr/lib*/manzolo-commander/plugins/disk-usage.so >/dev/null
 
 broadwayd :5 >/dev/null 2>&1 &
 sleep 1

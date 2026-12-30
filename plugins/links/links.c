@@ -1,4 +1,5 @@
-/* links.c - "Create Link in the Other Panel…", in the context menu. */
+/* links.c - "Create Link in the Other Panel…" (or "Here"), in the context
+ * menu. */
 #include <mc-plugin.h>
 
 #include "links-core.h"
@@ -25,12 +26,19 @@ local_path (const gchar *uri)
   return path;
 }
 
+/* Two entries, one at a time: "in the Other Panel" (user_data NULL), or
+ * "Here" where the other panel shows this same folder, or is not there
+ * (View > One Panel). */
 static gboolean
 link_applies (const McSelection *selection, gpointer user_data)
 {
   gchar   *dir = local_path (selection->directory_uri);
-  gboolean ok = dir != NULL && selection->n_entries > 0;
+  gchar   *other = host->other_location (selection->window);
+  gboolean here = g_strcmp0 (other, selection->directory_uri) == 0;
+  gboolean ok = dir != NULL && selection->n_entries > 0 &&
+                here == (user_data != NULL);
 
+  g_free (other);
   g_free (dir);
   return ok;
 }
@@ -165,10 +173,19 @@ static const McAction action = {
   .activate = link_activate,
 };
 
+static const McAction action_here = {
+  .id = "links.create-here",
+  .label = N_("Create Link Here…"),
+  .applies = link_applies,
+  .activate = link_activate,
+  .user_data = (gpointer) "here",
+};
+
 MC_PLUGIN_DEFINE ("links", N_("Symbolic links to the selected items"), "1.0")
 {
   plugin_translate = host_api->translate;
   host = host_api;
   host->register_action (&action);
+  host->register_action (&action_here);
   return TRUE;
 }

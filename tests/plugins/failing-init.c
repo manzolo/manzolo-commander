@@ -58,11 +58,18 @@ static const McAction failing_menu = {
   .activate = failing_activate,
 };
 
+static const McAction failing_tool = {
+  .id = "failing.tool",
+  .label = "Failed tool",
+  .activate = failing_activate,
+};
+
 MC_PLUGIN_DEFINE ("failing-init", "cannot start", "1.0")
 {
   host_api->register_vfs (&failing_vfs);
   host_api->register_action (&failing_action);
   host_api->register_previewer (&failing_previewer);
   host_api->register_menu_action (&failing_menu);
+  host_api->register_tool_action (&failing_tool);
   return FALSE;
 }

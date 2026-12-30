@@ -17,6 +17,7 @@
 static GPtrArray *plugins;      /* McPlugin* */
 static GPtrArray *actions;      /* const McAction* */
 static GPtrArray *menu_actions; /* const McAction* */
+static GPtrArray *tool_actions; /* const McAction* */
 static GPtrArray *previewers;   /* const McPreviewer* */
 static GPtrArray *decorators;   /* const McDecorator* */
 static void     (*refresh_func) (void);
@@ -29,6 +30,7 @@ ensure_lists (void)
       plugins = g_ptr_array_new ();
       actions = g_ptr_array_new ();
       menu_actions = g_ptr_array_new ();
+      tool_actions = g_ptr_array_new ();
       previewers = g_ptr_array_new ();
       decorators = g_ptr_array_new ();
     }
@@ -74,6 +76,13 @@ host_register_menu_action (const McAction *action)
 {
   ensure_lists ();
   register_action (menu_actions, action);
+}
+
+static void
+host_register_tool_action (const McAction *action)
+{
+  ensure_lists ();
+  register_action (tool_actions, action);
 }
 
 static void
@@ -205,6 +214,7 @@ static const McHostApi host_api = {
   mc_sheet_free,
   host_register_vfs_disconnect,
   mc_remote_opened,
+  host_register_tool_action,
 };
 
 /* ---- loading ------------------------------------------------------------ */
@@ -225,7 +235,7 @@ mc_plugin_load (const gchar *path, GError **error)
   McPlugin           *plugin;
   static McHostApi    legacy_host[MC_PLUGIN_API_VERSION + 1];
   guint               i, n_actions, n_previewers, n_providers, n_menu;
-  guint               n_decorators;
+  guint               n_decorators, n_tools;
 
   ensure_lists ();
 
@@ -278,11 +288,12 @@ mc_plugin_load (const gchar *path, GError **error)
     }
 
   n_menu = menu_actions->len;
+  n_tools = tool_actions->len;
   n_actions = actions->len;
   n_previewers = previewers->len;
   n_decorators = decorators->len;
   n_providers = mc_vfs_get_n_providers ();
-  /* Versions 4 to 7 only append host callbacks: a plugin made for one
+  /* Versions 4 to 8 only append host callbacks: a plugin made for one
    * before finds the part it knows, exactly as it was. */
   legacy_host[info->api_version] = host_api;
   legacy_host[info->api_version].api_version = info->api_version;
@@ -294,6 +305,7 @@ mc_plugin_load (const gchar *path, GError **error)
        * registered before giving up is taken back. The library itself is
        * not closed, in case it left something else pointing into it. */
       g_ptr_array_set_size (menu_actions, n_menu);
+      g_ptr_array_set_size (tool_actions, n_tools);
       g_ptr_array_set_size (actions, n_actions);
       g_ptr_array_set_size (previewers, n_previewers);
       g_ptr_array_set_size (decorators, n_decorators);
@@ -420,7 +432,21 @@ mc_plugins_find_action (const gchar *id)
       if (g_str_equal (action->id, id))
         return action;
     }
+  for (i = 0; i < tool_actions->len; i++)
+    {
+      const McAction *action = tool_actions->pdata[i];
+
+      if (g_str_equal (action->id, id))
+        return action;
+    }
   return NULL;
+}
+
+const GPtrArray *
+mc_plugins_get_tool_actions (void)
+{
+  ensure_lists ();
+  return tool_actions;
 }
 
 const GPtrArray *

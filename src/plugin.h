@@ -33,7 +33,9 @@ void mc_plugins_load_default (void);
 const GPtrArray *mc_plugins_get_all     (void);
 const GPtrArray *mc_plugins_get_actions (void);
 
+/* Those for the Go menu, and those for Tools. */
 const GPtrArray *mc_plugins_get_menu_actions (void);
+const GPtrArray *mc_plugins_get_tool_actions (void);
 
 const McAction *mc_plugins_find_action (const gchar *id);
 

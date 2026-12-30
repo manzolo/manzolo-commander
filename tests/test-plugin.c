@@ -66,6 +66,7 @@ test_broken_plugins_are_refused (void)
   g_assert_true (mc_vfs_for_uri ("failing://somewhere") == mc_vfs_gio ());
   g_assert_cmpuint (mc_plugins_get_previewers ()->len, ==, 0);
   g_assert_cmpuint (mc_plugins_get_menu_actions ()->len, ==, 0);
+  g_assert_cmpuint (mc_plugins_get_tool_actions ()->len, ==, 0);
 
   g_assert_false (mc_plugin_load ("/nonexistent/plugin.so", &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
@@ -153,7 +154,8 @@ optional_plugins (void)
          (has_plugin ("ssh-places") ? 1 : 0) +
          (has_plugin ("links") ? 1 : 0) +
          (has_plugin ("git-status") ? 1 : 0) +
-         (has_plugin ("archives") ? 1 : 0);
+         (has_plugin ("archives") ? 1 : 0) +
+         1;                     /* disk-usage: built everywhere */
 }
 
 /* A whole folder: the good ones are loaded, the others are reported and
@@ -338,6 +340,29 @@ test_decorators (void)
   g_assert_null (git->read ("sftp://host/home", NULL, git->user_data));
 }
 
+/* What a plugin adds to Tools (API 8) is there, found by its name, and in
+ * no other menu. */
+static void
+test_tools_menu (void)
+{
+  const GPtrArray *tools = mc_plugins_get_tool_actions ();
+  const McAction  *action = mc_plugins_find_action ("disk-usage.here");
+  guint            i;
+
+  g_assert_true (has_plugin ("disk-usage"));
+  g_assert_cmpuint (tools->len, ==, 1);
+  g_assert_true (tools->pdata[0] == action);
+  g_assert_cmpstr (action->label, ==, "_Disk Usage of This Folder…");
+  for (i = 0; i < mc_plugins_get_actions ()->len; i++)
+    g_assert_true (mc_plugins_get_actions ()->pdata[i] != action);
+  for (i = 0; i < mc_plugins_get_menu_actions ()->len; i++)
+    g_assert_true (mc_plugins_get_menu_actions ()->pdata[i] != action);
+  /* the one for the folder under the cursor is in the context menu */
+  action = mc_plugins_find_action ("disk-usage.folder");
+  g_assert_nonnull (action);
+  g_assert_cmpstr (action->label, ==, "Disk Usage…");
+}
+
 static void
 test_ssh_menu (void)
 {
@@ -480,6 +505,7 @@ main (int argc, char **argv)
   g_test_add_func ("/plugin/compress-offered", test_compress_offered);
 
   g_test_add_func ("/plugin/ssh-menu", test_ssh_menu);
+  g_test_add_func ("/plugin/tools-menu", test_tools_menu);
   g_test_add_func ("/plugin/legacy-v3", test_legacy_plugin);
   g_test_add_func ("/plugin/decorators", test_decorators);
   g_test_add_func ("/plugin/chosen-for-listed-files",

@@ -34,7 +34,8 @@ test -f /usr/share/doc/manzolo-commander/copyright
 ! ls /usr/lib/*/manzolo-commander/plugins/example.so >/dev/null 2>&1 ||
   { echo "the example plugin was installed" >&2; exit 1; }
 ls /usr/lib/*/manzolo-commander/plugins/pdf-preview.so \
-   /usr/lib/*/manzolo-commander/plugins/media-preview.so >/dev/null
+   /usr/lib/*/manzolo-commander/plugins/media-preview.so \
+   /usr/lib/*/manzolo-commander/plugins/disk-usage.so >/dev/null
 
 broadwayd :5 >/dev/null 2>&1 &
 sleep 1

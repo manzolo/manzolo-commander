@@ -466,6 +466,34 @@ answer_typing (gpointer unused)
   return G_SOURCE_REMOVE;
 }
 
+/* Enter where the destination is, left as it was proposed: kept in
+ * `proposed`, with why it was refused. */
+static gboolean
+answer_destination_as_is (gpointer unused)
+{
+  McSheet   *sheet = open_sheet ();
+  GtkWidget *to = sheet != NULL ? find_widget (mc_sheet_get_widget (sheet),
+                                               is_named, "sheet-to")
+                                : NULL;
+
+  g_clear_pointer (&proposed, g_free);
+  g_clear_pointer (&refused, g_free);
+  if (to == NULL)
+    {
+      g_printerr ("FAILED (step %u): no destination asked\n", step);
+      failures++;
+      return G_SOURCE_REMOVE;
+    }
+  proposed = g_strdup (gtk_entry_get_text (GTK_ENTRY (to)));
+  gtk_widget_activate (to);
+  if (open_sheet () == sheet)
+    {
+      refused = g_strdup (mc_sheet_get_problem (sheet));
+      mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
+    }
+  return G_SOURCE_REMOVE;
+}
+
 /* A dialog blocks the action that opens it: its answer must be on its way
  * before. `delay` is in milliseconds from now. */
 static void
@@ -5014,6 +5042,76 @@ test_single_panel (void)
     g_strfreev (keys);
   }
 
+  /* F5 and F6 ask where to: the keys say so, with no word of a panel that
+   * is out of sight, and what needs two panels is off */
+  {
+    GtkWidget *keys = find_widget (window (), is_named, "key-bar");
+    gchar     *here = uri_of ("solo/here"), *here_path = path_of ("solo/here");
+    gchar     *there = path_of ("solo/there");
+    gchar     *a = path_of ("solo/there/a.txt"), *b = path_of ("solo/there/b.txt");
+    gchar     *left = path_of ("solo/here/a.txt");
+    gchar     *was = g_strdup (mc_panel_get_location (panel (1)));
+    gchar     *tip, *text = NULL;
+
+    write_file ("solo/here/a.txt", "first");
+    write_file ("solo/here/b.txt", "second");
+    write_file ("solo/there/keep", "kept");
+    /* the hidden panel in the same folder: it must not count */
+    mc_panel_set_location (panel (1), here);
+    mc_panel_set_location (panel (0), here);
+    wait_ms (200);
+    CHECK (keys != NULL &&
+           find_widget (keys, is_label_containing, "Copy to…") != NULL &&
+           find_widget (keys, is_label_containing, "Move to…") != NULL);
+    tip = tooltip_of ("win.copy");
+    CHECK (tip != NULL && strstr (tip, "another folder") != NULL &&
+           strstr (tip, "panel") == NULL);
+    g_free (tip);
+    tip = tooltip_of ("win.move");
+    CHECK (tip != NULL && strstr (tip, "another folder") != NULL &&
+           strstr (tip, "panel") == NULL);
+    g_free (tip);
+    CHECK (!command_on ("swap") && !command_on ("same-folder") &&
+           !command_on ("compare"));
+    tip = tooltip_of ("win.swap");
+    CHECK (tip != NULL && strstr (tip, "one panel only") != NULL);
+    g_free (tip);
+
+    mc_panel_select_all (panel (0));
+    wait_ms (200);
+    CHECK (command_on ("copy") && command_on ("move"));
+    /* the question starts from this folder: left as it is, refused */
+    g_timeout_add (300, answer_destination_as_is, NULL);
+    win_action ("copy");
+    CHECK (g_strcmp0 (proposed, here_path) == 0);
+    CHECK (refused != NULL && g_str_equal (refused, "They are there already"));
+    /* another one written there: that is where they go */
+    mc_panel_select_all (panel (0));
+    wait_ms (200);
+    to_type = there;
+    g_timeout_add (300, answer_typing, NULL);
+    win_action ("move");
+    to_type = NULL;
+    CHECK (refused == NULL);
+    wait_ms (1500);
+    CHECK (g_file_get_contents (a, &text, NULL, NULL) &&
+           g_str_equal (text, "first"));
+    g_clear_pointer (&text, g_free);
+    CHECK (g_file_get_contents (b, &text, NULL, NULL) &&
+           g_str_equal (text, "second"));
+    g_clear_pointer (&text, g_free);
+    CHECK (!g_file_test (left, G_FILE_TEST_EXISTS));
+
+    mc_panel_set_location (panel (1), was);
+    g_free (here);
+    g_free (here_path);
+    g_free (there);
+    g_free (a);
+    g_free (b);
+    g_free (left);
+    g_free (was);
+  }
+
   /* a click on a disk of the column: the panel shows it */
   if (stick != NULL)
     gtk_button_clicked (GTK_BUTTON (stick));
@@ -5041,6 +5139,18 @@ test_single_panel (void)
   wait_ms (400);
   CHECK (!gtk_widget_get_visible (places) && gtk_widget_get_visible (bars));
   CHECK (gtk_widget_get_mapped (list_of (0)) && gtk_widget_get_mapped (list_of (1)));
+  /* the keys and the commands as they were */
+  {
+    GtkWidget *keys = find_widget (window (), is_named, "key-bar");
+    gchar     *tip = tooltip_of ("win.copy");
+
+    CHECK (keys != NULL &&
+           find_widget (keys, is_label_containing, "Copy to…") == NULL &&
+           find_widget (keys, is_label_containing, "Copy") != NULL);
+    CHECK (tip != NULL && strstr (tip, "other panel") != NULL);
+    CHECK (command_on ("swap") && command_on ("same-folder"));
+    g_free (tip);
+  }
 
   g_free (stick_uri);
   g_free (elsewhere);

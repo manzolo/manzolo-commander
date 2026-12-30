@@ -1980,6 +1980,338 @@ test_link (void)
   g_free (path);
 }
 
+/* With one panel, or with the same folder on both sides, the link is made
+ * "here": the entry of the menu says so, and it is where it goes. */
+static void
+link_here (void)
+{
+  GtkWidget *name = in_sheet ("link-name");
+
+  /* a name that is free, proposed: not the one of the file itself */
+  CHECK (name != NULL &&
+         g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (name)), "report.txt") != 0);
+  press_ok_named ((gpointer) "beside");
+}
+
+static void
+test_link_here (void)
+{
+  const McAction *there = mc_plugins_find_action ("links.create");
+  const McAction *here = mc_plugins_find_action ("links.create-here");
+  gchar          *path = path_of ("link/here/beside"), *target;
+  gchar          *dir = uri_of ("link/here");
+  GPtrArray      *items;
+  McSelection     selection;
+
+  CHECK (there != NULL && here != NULL);
+  if (there == NULL || here == NULL)
+    return;
+  show (0, "link/here");
+  show (1, "link/there");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "report.txt");
+  items = mc_panel_get_selection (panel (0));
+  selection = (McSelection) { dir, (const McEntry *const *) items->pdata,
+                              items->len, GTK_WINDOW (window ()) };
+  /* two panels, two folders: "in the Other Panel", and only that */
+  CHECK (there->applies (&selection, there->user_data));
+  CHECK (!here->applies (&selection, here->user_data));
+  /* one panel: "Here", and only that */
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (300);
+  CHECK (!there->applies (&selection, there->user_data));
+  CHECK (here->applies (&selection, here->user_data));
+  g_ptr_array_unref (items);
+  plugin_action ("links.create-here", link_here);
+  target = g_file_read_link (path, NULL);
+  CHECK (g_strcmp0 (target, "report.txt") == 0 ||
+         (target != NULL && g_str_has_suffix (target, "/link/here/report.txt")));
+  CHECK (file_is ("link/here/beside", "contents"));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (300);
+  g_free (target);
+  g_free (dir);
+  g_free (path);
+}
+
+/* ---- Disk Usage ------------------------------------------------------------ */
+
+static void
+write_blob (const gchar *relative, gsize kib)
+{
+  gchar *path = path_of (relative), *dir = g_path_get_dirname (path);
+  gchar *bytes = g_malloc (kib * 1024);
+
+  memset (bytes, 'u', kib * 1024);
+  g_mkdir_with_parents (dir, 0755);
+  g_file_set_contents (path, bytes, (gssize) (kib * 1024), NULL);
+  g_free (bytes);
+  g_free (dir);
+  g_free (path);
+}
+
+static GtkWidget *
+usage_window (void)
+{
+  GList     *all = gtk_window_list_toplevels (), *l;
+  GtkWidget *found = NULL;
+
+  for (l = all; l != NULL; l = l->next)
+    if (g_str_equal (gtk_widget_get_name (l->data), "disk-usage") &&
+        gtk_widget_get_visible (l->data))
+      found = l->data;
+  g_list_free (all);
+  return found;
+}
+
+static gboolean
+usage_drawn (void)
+{
+  GtkWidget *win = usage_window ();
+
+  return win != NULL &&
+         g_strcmp0 (gtk_stack_get_visible_child_name (
+                        GTK_STACK (named (win, "usage-stack"))), "drawing") == 0;
+}
+
+static guint
+usage_rows (void)
+{
+  return (guint) gtk_tree_model_iter_n_children (
+      gtk_tree_view_get_model (GTK_TREE_VIEW (named (usage_window (),
+                                                     "usage-list"))), NULL);
+}
+
+/* The name in the row `n` of the list. */
+static gchar *
+usage_row (guint n)
+{
+  GtkTreeModel *model = gtk_tree_view_get_model (
+      GTK_TREE_VIEW (named (usage_window (), "usage-list")));
+  GtkTreeIter   row;
+  gchar        *name = NULL;
+
+  if (gtk_tree_model_iter_nth_child (model, &row, NULL, (gint) n))
+    gtk_tree_model_get (model, &row, 2, &name, -1);
+  return name;
+}
+
+static gboolean
+usage_row_is (guint n, const gchar *name)
+{
+  gchar   *found = usage_row (n);
+  gboolean same = g_strcmp0 (found, name) == 0;
+
+  g_free (found);
+  return same;
+}
+
+static gboolean
+usage_where_ends (const gchar *suffix)
+{
+  return g_str_has_suffix (
+      gtk_label_get_text (GTK_LABEL (named (usage_window (), "usage-where"))),
+      suffix);
+}
+
+static const gchar *
+usage_status (void)
+{
+  return gtk_label_get_text (GTK_LABEL (named (usage_window (),
+                                               "usage-status")));
+}
+
+/* The mouse on the drawing: moved there, or a button pressed there. */
+static void
+usage_mouse (GdkEventType type, gdouble x, gdouble y, guint button)
+{
+  GtkWidget *chart = named (usage_window (), "usage-chart");
+  GdkEvent  *event = gdk_event_new (type);
+  GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+
+  if (type == GDK_MOTION_NOTIFY)
+    {
+      event->motion.window = g_object_ref (gtk_widget_get_window (chart));
+      event->motion.send_event = TRUE;
+      event->motion.x = x;
+      event->motion.y = y;
+    }
+  else
+    {
+      event->button.window = g_object_ref (gtk_widget_get_window (chart));
+      event->button.send_event = TRUE;
+      event->button.x = x;
+      event->button.y = y;
+      event->button.button = button;
+    }
+  gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+  gtk_widget_event (chart, event);
+  gdk_event_free (event);
+  wait_ms (150);
+}
+
+static void
+test_disk_usage (void)
+{
+  GtkWidget *win, *chart, *list;
+  gchar     *name, *cache_uri = uri_of ("usage/weigh/cache");
+  gdouble    w, h, r;
+  guint      i;
+
+  if (!has_action ("disk-usage.folder"))
+    {
+      CHECK (!"the disk-usage plugin is built everywhere");
+      return;
+    }
+  write_blob ("usage/weigh/video/film.mkv", 900);
+  write_blob ("usage/weigh/video/clip.mp4", 300);
+  write_blob ("usage/weigh/photos/2024/a.jpg", 200);
+  write_blob ("usage/weigh/photos/2024/b.jpg", 150);
+  write_blob ("usage/weigh/photos/2023/c.jpg", 100);
+  write_blob ("usage/weigh/docs/report.pdf", 80);
+  write_blob ("usage/weigh/docs/notes.txt", 4);
+  write_blob ("usage/weigh/backup.tar", 400);
+  for (i = 1; i <= 80; i++)
+    {
+      name = g_strdup_printf ("usage/weigh/cache/f%02u", i);
+      write_blob (name, 4);
+      g_free (name);
+    }
+  name = path_of ("usage/weigh/empty");
+  g_mkdir_with_parents (name, 0755);
+  g_free (name);
+
+  /* from the context menu, for the folder under the cursor */
+  show (0, "usage");
+  mc_panel_grab_focus (panel (0));
+  mc_panel_select_name (panel (0), "weigh");
+  CHECK (usage_window () == NULL);
+  plugin_action ("disk-usage.folder", NULL);
+  WAIT_FOR (usage_window () != NULL);
+  WAIT_FOR (usage_drawn ());
+  win = usage_window ();
+  if (win == NULL || !usage_drawn ())
+    return;
+  chart = named (win, "usage-chart");
+  list = named (win, "usage-list");
+
+  /* what is in it, the largest first; the folder itself above and below */
+  CHECK (usage_rows () == 6);
+  CHECK (usage_row_is (0, "video") && usage_row_is (1, "photos") &&
+         usage_row_is (2, "backup.tar") && usage_row_is (3, "cache") &&
+         usage_row_is (4, "docs") && usage_row_is (5, "empty"));
+  CHECK (usage_where_ends ("/usage/weigh"));
+  CHECK (strstr (usage_status (), "88 files") != NULL);
+  CHECK (strstr (usage_status (), "could not be read") == NULL);
+  CHECK (g_str_has_suffix (gtk_window_get_title (GTK_WINDOW (win)), "weigh"));
+  CHECK (!gtk_widget_get_sensitive (named (win, "usage-up")));
+  take_picture (win, "tools-disk-usage-rings.png");
+
+  /* the rings: just right of the top, in the first one, is the largest */
+  w = gtk_widget_get_allocated_width (chart);
+  h = gtk_widget_get_allocated_height (chart);
+  r = MIN (w, h) / 2 - 10;
+  usage_mouse (GDK_MOTION_NOTIFY, w / 2 + 8, h / 2 - r * 0.35, 0);
+  CHECK (g_str_has_prefix (usage_status (), "video — "));
+  CHECK (strstr (usage_status (), "2 files") != NULL);
+  /* a click goes in; in the middle, a click comes back, with it chosen */
+  usage_mouse (GDK_BUTTON_PRESS, w / 2 + 8, h / 2 - r * 0.35, 1);
+  CHECK (usage_where_ends ("/usage/weigh/video"));
+  CHECK (usage_rows () == 2 && usage_row_is (0, "film.mkv"));
+  CHECK (gtk_widget_get_sensitive (named (win, "usage-up")));
+  usage_mouse (GDK_BUTTON_PRESS, w / 2, h / 2, 1);
+  CHECK (usage_where_ends ("/usage/weigh") && usage_rows () == 6);
+  {
+    GtkTreeModel *model;
+    GtkTreeIter   row;
+    gchar        *chosen = NULL;
+
+    if (gtk_tree_selection_get_selected (
+            gtk_tree_view_get_selection (GTK_TREE_VIEW (list)), &model, &row))
+      gtk_tree_model_get (model, &row, 2, &chosen, -1);
+    CHECK (g_strcmp0 (chosen, "video") == 0);
+    g_free (chosen);
+  }
+
+  /* the map: the largest at the top left, open, its name on a strip */
+  gtk_toggle_button_set_active (
+      GTK_TOGGLE_BUTTON (named (win, "usage-map")), TRUE);
+  take_picture (win, "tools-disk-usage-map.png");
+  /* and in the dark */
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                      g_variant_new_boolean (TRUE));
+  take_picture (win, "tools-disk-usage-map-dark.png");
+  gtk_toggle_button_set_active (
+      GTK_TOGGLE_BUTTON (named (win, "usage-rings")), TRUE);
+  take_picture (win, "tools-disk-usage-rings-dark.png");
+  gtk_toggle_button_set_active (
+      GTK_TOGGLE_BUTTON (named (win, "usage-map")), TRUE);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "dark-theme",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (200);
+  usage_mouse (GDK_MOTION_NOTIFY, 60, 60, 0);
+  CHECK (g_str_has_prefix (usage_status (), "film.mkv — "));
+  usage_mouse (GDK_BUTTON_PRESS, 16, 11, 1);
+  CHECK (usage_where_ends ("/usage/weigh/video") && usage_rows () == 2);
+  gtk_button_clicked (GTK_BUTTON (named (win, "usage-up")));
+  CHECK (usage_where_ends ("/usage/weigh"));
+
+  /* Enter on a row goes in too; of many files the smaller ones are one */
+  {
+    GtkTreePath *path = gtk_tree_path_new_from_indices (3, -1);
+
+    gtk_tree_view_row_activated (GTK_TREE_VIEW (list), path,
+                                 gtk_tree_view_get_column (GTK_TREE_VIEW (list),
+                                                           0));
+    gtk_tree_path_free (path);
+  }
+  wait_ms (150);
+  CHECK (usage_where_ends ("/usage/weigh/cache"));
+  CHECK (usage_rows () == 65 && usage_row_is (0, "16 smaller files"));
+  take_picture (win, "tools-disk-usage-many.png");
+
+  /* the program's panel goes where one is here */
+  gtk_button_clicked (GTK_BUTTON (named (win, "usage-show")));
+  wait_ms (300);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), cache_uri) == 0);
+
+  /* counted again: from the folder it was opened on */
+  gtk_button_clicked (GTK_BUTTON (named (win, "usage-again")));
+  WAIT_FOR (usage_drawn ());
+  CHECK (usage_where_ends ("/usage/weigh") && usage_rows () == 6);
+  gtk_widget_destroy (win);
+  wait_ms (200);
+  CHECK (usage_window () == NULL);
+
+  /* from Tools: the folder the panel shows; closed while it still counts */
+  show (0, "usage/weigh/docs");
+  plugin_action ("disk-usage.here", NULL);
+  WAIT_FOR (usage_window () != NULL);
+  if (usage_window () != NULL)
+    gtk_widget_destroy (usage_window ());
+  wait_ms (400);
+  plugin_action ("disk-usage.here", NULL);
+  WAIT_FOR (usage_drawn ());
+  CHECK (usage_where_ends ("/usage/weigh/docs"));
+  CHECK (usage_rows () == 2 && usage_row_is (0, "report.pdf"));
+  /* Esc closes it */
+  if (usage_window () != NULL)
+    {
+      GdkEvent *key = gdk_event_new (GDK_KEY_PRESS);
+
+      key->key.window = g_object_ref (gtk_widget_get_window (usage_window ()));
+      key->key.send_event = TRUE;
+      key->key.keyval = GDK_KEY_Escape;
+      gtk_widget_event (usage_window (), key);
+      gdk_event_free (key);
+    }
+  wait_ms (300);
+  CHECK (usage_window () == NULL);
+  g_free (cache_uri);
+}
+
 /* The second page of Properties: by its boxes, by its number, applied. */
 static void
 change_permissions (GtkWidget *dialog)
@@ -2279,6 +2611,7 @@ run_all (gpointer unused)
     test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
     test_compare,
     test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_link,
+    test_link_here, test_disk_usage,
     test_permissions, test_terminal, test_terminal_menu,
     test_language,
   };

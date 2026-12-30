@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.32.1',
+  version: '0.33.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -243,7 +243,7 @@ endif
 
 # Every plugin built here: "meson test" builds only what the tests depend
 # on, and the tests count and use them all.
-optional_plugins = (unix_plugins +
+optional_plugins = (unix_plugins + [disk_usage_plugin] +
   (have_compress ? [compress_plugin] : []) +
   (libarchive.found() ? [archive_preview_plugin] : []) +
   (poppler.found() ? [pdf_preview_plugin] : []) +

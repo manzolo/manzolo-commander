@@ -1272,6 +1272,21 @@ msgstr "F4 Modifica"
 msgid "F5 Copy"
 msgstr "F5 Copia"
 
+msgid "F5 Copy to…"
+msgstr "F5 Copia in…"
+
+msgid "F6 Move to…"
+msgstr "F6 Sposta in…"
+
+msgid "Copy to another folder (F5)"
+msgstr "Copia in un'altra cartella (F5)"
+
+msgid "Move to another folder (F6)"
+msgstr "Sposta in un'altra cartella (F6)"
+
+msgid "There is one panel only: View › One Panel (Ctrl+P) brings the other one back"
+msgstr "C'è un pannello solo: Vista › Un pannello (Ctrl+P) fa tornare l'altro"
+
 msgid "F6 Move"
 msgstr "F6 Sposta"
 
@@ -1889,6 +1904,9 @@ msgstr "%u collegamenti creati in %s"
 
 msgid "Create Link in the Other Panel…"
 msgstr "Crea collegamento nell'altro pannello…"
+
+msgid "Create Link Here…"
+msgstr "Crea collegamento qui…"
 
 msgid "Symbolic links to the selected items"
 msgstr "Collegamenti simbolici agli elementi selezionati"
@@ -2623,3 +2641,123 @@ msgstr "Sposta _giù"
 
 msgid "One panel, with the places at its side (Ctrl+P)"
 msgstr "Un pannello, con i luoghi a lato (Ctrl+P)"
+
+msgid "Smaller items"
+msgstr "Elementi più piccoli"
+
+msgid "%u smaller files"
+msgstr "%u file più piccoli"
+
+msgid "1 file"
+msgstr "1 file"
+
+msgid "< 1 %"
+msgstr "< 1 %"
+
+msgid "%.0f %%"
+msgstr "%.0f %%"
+
+msgid "%s — on another disk: not counted"
+msgstr "%s — su un altro disco: non contata"
+
+msgid "%s — %s, %s, %s (not all of it could be read)"
+msgstr "%s — %s, %s, %s (non si è potuta leggere tutta)"
+
+msgid "%s — %s, %s, %s"
+msgstr "%s — %s, %s, %s"
+
+msgid "%s — %s, %s"
+msgstr "%s — %s, %s"
+
+msgid "%s on the disk in %s"
+msgstr "%s sul disco in %s"
+
+msgid "1 folder could not be read"
+msgstr "1 cartella non si è potuta leggere"
+
+msgid " · %u folders could not be read"
+msgstr " · %u cartelle non si sono potute leggere"
+
+msgid "1 folder is on another disk: not counted"
+msgstr "1 cartella è su un altro disco: non contata"
+
+msgid " · %u folders are on other disks: not counted"
+msgstr " · %u cartelle sono su altri dischi: non contate"
+
+msgid "stopped before the end: only what was counted"
+msgstr "fermato prima della fine: solo quello che era stato contato"
+
+msgid "Nothing in here takes any room"
+msgstr "Qui dentro niente occupa spazio"
+
+msgid "other disk"
+msgstr "altro disco"
+
+msgid "Disk Usage — %s"
+msgstr "Spazio occupato — %s"
+
+msgid "A click: the folder above"
+msgstr "Un clic: la cartella sopra"
+
+msgid "Look Inside"
+msgstr "Guarda dentro"
+
+msgid "Show in the Panel"
+msgstr "Mostra nel pannello"
+
+msgid "%s in %s, %u folders"
+msgstr "%s in %s, %u cartelle"
+
+msgid "Stopped before anything was counted"
+msgstr "Fermato prima di contare qualcosa"
+
+msgid "This folder cannot be read"
+msgstr "Questa cartella non si può leggere"
+
+msgid "Counting what is in here…"
+msgstr "Conto quello che c'è qui dentro…"
+
+msgid "Share"
+msgstr "Quota"
+
+msgid "_Stop and Show What Was Counted"
+msgstr "_Ferma e mostra quello che è stato contato"
+
+msgid "Disk Usage"
+msgstr "Spazio occupato"
+
+msgid "The folder above (Backspace)"
+msgstr "La cartella sopra (Backspace)"
+
+msgid "_Rings"
+msgstr "_Anelli"
+
+msgid "_Map"
+msgstr "_Mappa"
+
+msgid "The folder in the middle, what it holds round it: each ring one level further in"
+msgstr "La cartella al centro, intorno quello che contiene: ogni anello un livello più dentro"
+
+msgid "Every rectangle as large as what it stands for, the folders with theirs inside"
+msgstr "Ogni rettangolo grande quanto ciò che rappresenta, le cartelle con i loro dentro"
+
+msgid "Show in the _Panel"
+msgstr "Mostra nel _pannello"
+
+msgid "The program's panel goes to the folder chosen here"
+msgstr "Il pannello del programma va alla cartella scelta qui"
+
+msgid "Count again (F5)"
+msgstr "Conta di nuovo (F5)"
+
+msgid "Only the folders of this computer can be counted: this one is somewhere else."
+msgstr "Si possono contare solo le cartelle di questo computer: questa è altrove."
+
+msgid "Disk Usage…"
+msgstr "Spazio occupato…"
+
+msgid "_Disk Usage of This Folder…"
+msgstr "_Spazio occupato in questa cartella…"
+
+msgid "What takes the room in a folder, drawn as rings or as a map"
+msgstr "Che cosa occupa lo spazio in una cartella, disegnato ad anelli o a mappa"

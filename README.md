@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.32.1: the two panels, the file operations and the plugin
+This is version 0.33.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -145,7 +145,10 @@ deleted, renamed or compressed, and what failed.
   bookmarks and the disks stand in a column at the left, each disk with a
   thin bar of how full it is; with Ctrl+C, Ctrl+X and Ctrl+V it works like a
   file manager with one panel. The preview (F9) takes the place of the
-  other panel; the same item brings the two panels back
+  other panel; the same item brings the two panels back. With one panel F5
+  and F6 are *Copy to…* and *Move to…*: they ask where, starting from the
+  folder shown, and Swap, Same Folder and Compare Folders, which need two
+  panels, are off and say so
 - A folder that may wait on the network (sftp, smb, an sshfs or NFS mount)
   is opened in the background, at start or from the panel: the panel stays
   where it is saying *Connecting…*, and gives up after 15 seconds without
@@ -188,6 +191,20 @@ deleted, renamed or compressed, and what failed.
   then the size, and the total of the marked rows includes it. Links are
   counted as links, never followed; folders that cannot be read are left
   out and said so. Kept while the panel stays in that folder
+- Disk Usage (the `disk-usage` plugin): *Tools › Disk Usage of This
+  Folder…*, or *Disk Usage…* on a folder in the context menu, opens a
+  window that shows what takes the room in it. At the left what the folder
+  holds, the largest first, each with its share; at the right a drawing, as
+  *Rings* (the folder in the middle, what it holds round it, each ring one
+  level further in) or as a *Map* (every rectangle as large as what it
+  stands for, the folders open with theirs inside). A click goes into a
+  folder, a click in the middle or Backspace comes back, *Show in the
+  Panel* takes the program there. It counts the room taken on the disk, as
+  `du` does: links are never followed, a file with several names is counted
+  once, folders on another disk are left out and said so, and so are those
+  that cannot be read. Counting can be stopped: what was counted till then
+  is shown. Of the files of each folder the 64 largest are drawn one by
+  one, the others together. Only for the folders of this computer
 - Find Files (Alt+F7 or Ctrl+Shift+F, *Tools › Find Files…*): under the
   folder of the active panel, by name (`report`, or `*.pdf;*.odt`), by what
   is written in the file, or both. It works in the background and can be
@@ -243,7 +260,8 @@ deleted, renamed or compressed, and what failed.
   only, not what a folder holds
 - *Create Link in the Other Panel…* in the context menu (the `links` plugin,
   on Linux): symbolic links to what is selected, with the whole path or a
-  relative one. A name that is taken is never written over
+  relative one. A name that is taken is never written over. With one panel,
+  or the same folder on both sides, it is *Create Link Here…*
 - On Windows, *Go › Wastebasket* opens the Recycle Bin, and *Windows
   Properties* in the context menu the window that Explorer shows
 - Back to the window, the local folders shown are read again: what other
@@ -629,7 +647,10 @@ model, but not installed: the checksums are in *Properties*.
 - A `McAction`: an entry of the context menu, with an optional `applies` that
   decides for which selections it is shown. External viewers and editors are
   actions that start a program. API 4 also accepts a `McAction` through
-  `register_menu_action` for a command under Go, independent of the selection.
+  `register_menu_action` for a command under Go, independent of the selection,
+  and API 8 through `register_tool_action` for one under Tools
+  ([`plugins/disk-usage/`](plugins/disk-usage/disk-usage.c) has one, and a
+  window of its own that counts in a thread).
   `open_location(window, uri)` opens a folder in the active panel;
   `leave_location(window, uri)` moves both panels out before unmounting and
   refuses while a file operation is running. These callbacks run on the main
@@ -668,8 +689,8 @@ through it by themselves.
 
 - What a plugin registers must stay valid until the program ends: use
   static data. A loaded plugin is never unloaded.
-- The current `MC_PLUGIN_API_VERSION` is 7. Versions 4 to 7 only append
-  host callbacks, so API 3 to 6 binaries still load, with the version they
+- The current `MC_PLUGIN_API_VERSION` is 8. Versions 4 to 8 only append
+  host callbacks, so API 3 to 7 binaries still load, with the version they
   were made for. Other API versions are refused before their code runs.
   Existing plugins also build unchanged against `include/mc-plugin.h`.
   A second plugin with the same name is refused. API 3's
@@ -746,6 +767,11 @@ None of these needs a display (Compress and the archives need libarchive):
   dialog, from the question about the key to the password. Skipped where
   `sshd` is missing
 - `links`: links made in a known tree, all or none, never over something
+- `disk-usage`: a known tree counted to the byte, and the room on the disk
+  against what `du` says; a file with two names, a link that would never
+  end, a folder that cannot be read, the smaller files together; where the
+  pieces of the rings and of the map go, and which one is under the mouse.
+  Its window is driven by `gui-tools`
 - `ssh-places-dialog` (on its own Broadway display): the real *Go › SSH
   Places…* dialog, save, connect, both panels out on Disconnect
 - `media-player` (on its own Broadway display): the player of
@@ -824,6 +850,7 @@ plugins/seven-zip.c, plugins/job-dialog.c   the program 7z, and a job with its
                       progress, for the plugins that need them
 plugins/sftp/         files of a server over SSH, with libssh2 (Windows)
 plugins/links/        Create Link in the Other Panel
+plugins/disk-usage/   Disk Usage: the count, the geometry, the window
 plugins/example/      a plugin to start from
 tests/                the tests, and three libraries that must be refused
 ```
