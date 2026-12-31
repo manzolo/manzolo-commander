@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.35.0: the two panels, the file operations and the plugin
+This is version 0.36.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -235,7 +235,19 @@ them again.
   and Up) go round, Ctrl+W, the × or the middle button close. Each has its
   own Back and Forward, and they are there again next time. The strip shows
   only when there is more than one
-- Terminal Here (F12): in the folder of the active panel. In the context menu
+- A terminal under the panels (F12, the last key of the row at the bottom, or
+  its button in the toolbar): one shell, in the folder of the active panel.
+  While the keyboard is in the panels the shell follows them: enter a folder,
+  or go to the other panel, and it does a `cd` there (not while a program is
+  running in it, and not for an archive or a server). With the keyboard in
+  the terminal every key is the shell's, Tab and Ctrl+C included: F12 hides
+  it and its shell goes on, Ctrl+Tab goes back to the panels and leaves it
+  open, Ctrl+Shift+C and Ctrl+Shift+V copy and paste. F12 from the panels,
+  with the terminal open, goes into it. Closing the window while a command is
+  running says so first. It is the terminal widget of GNOME (VTE,
+  `libvte-2.91-0`), looked for when F12 is pressed: without it, and on
+  Windows, F12 opens the terminal of the desktop
+- Terminal Here (Shift+F12): a terminal of its own, in the folder of the active panel. In the context menu
   of a folder it is *Terminal in “name”*, and opens in that one. On an SSH server it is a shell of the
   server, already in that folder, opened by `ssh` with the key chosen in SSH
   Places. The desktop's, or
@@ -276,7 +288,7 @@ them again.
   is the program's own choice: with the dark theme off it is light even on
   a dark desktop (the light twin of the desktop's theme, or Adwaita)
 - *Edit › Preferences…* (Ctrl+,): colours, dark theme, icons and language;
-  what the panels show, and what is around them; the programs of F4 and F12.
+  what the panels show, and what is around them; the programs of F4 and Shift+F12.
   Each choice takes effect at once
 - The language, in the Preferences: English, or Italian. It changes at once, plugins
   included, and is kept (`view/language` in `settings.ini`); English until
@@ -327,7 +339,8 @@ them again.
 | Ctrl+M | Rename many files |
 | Ctrl+T, Ctrl+W | New tab, close it |
 | Ctrl+Tab, Ctrl+Shift+Tab | The next tab, the one before |
-| F12 | Terminal here |
+| F12 | The terminal under the panels: show, go into it, hide |
+| Shift+F12 | Terminal here, in a window of its own |
 | Alt+F7 or Ctrl+Shift+F | Find files |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
@@ -927,6 +940,7 @@ tui/viewer.c          F3 in the terminal
 src/app.c             the application: actions, menu bar, shortcuts, settings
 src/window.c          the window: the two panels, the commands, the jobs
 src/sheet.c           a question asked inside the window, over the panels
+src/shellpane.c       the terminal under the panels (VTE, loaded when asked for)
 src/pathbar.c, src/pathhints.c     the path to click or type, and its hints
 src/panel.c           a panel: path bar, list, marks, sorting
 src/preview.c         the preview pane, and the previewers of images and text

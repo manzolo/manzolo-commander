@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.35.0',
+  version: '0.36.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -111,6 +111,7 @@ core = static_library('commander-core',
   'src/renamedialog.c',
   'src/searchdialog.c',
   'src/sheet.c',
+  'src/shellpane.c',
   'src/syncdialog.c',
   'src/window.c',
   include_directories: [public_inc, include_directories('src')],
@@ -387,6 +388,7 @@ install_data(
   'data' / 'toolbar' / 'refresh.svg',
   'data' / 'toolbar' / 'rename.svg',
   'data' / 'toolbar' / 'swap.svg',
+  'data' / 'toolbar' / 'terminal.svg',
   'data' / 'toolbar' / 'up.svg',
   install_dir: icons_dir / 'toolbar',
 )

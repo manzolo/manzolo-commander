@@ -13,6 +13,7 @@
 #include "pathhints.h"
 #include "settings.h"
 #include "sheet.h"
+#include "shellpane.h"
 #include "syncdialog.h"
 #include "vfs.h"
 #include "window.h"
@@ -1446,6 +1447,116 @@ test_terminal (void)
   g_free (path);
 }
 
+/* ---- the terminal under the panels (F12) ---------------------------------------------- */
+
+#ifdef G_OS_UNIX
+static gboolean
+shell_is_in (const gchar *relative)
+{
+  McShellPane *pane = mc_window_get_shell (window ());
+  gchar       *path = path_of (relative);
+  gchar       *real = g_canonicalize_filename (path, NULL);
+  gchar       *now = pane != NULL ? mc_shell_pane_get_folder (pane) : NULL;
+  gboolean     same = g_strcmp0 (now, real) == 0;
+
+  g_free (now);
+  g_free (real);
+  g_free (path);
+  return same;
+}
+
+static gboolean
+shell_action_is (gboolean on)
+{
+  GVariant *state = g_action_group_get_action_state (
+      G_ACTION_GROUP (window ()), "shell");
+  gboolean  same = g_variant_get_boolean (state) == on;
+
+  g_variant_unref (state);
+  return same;
+}
+#endif
+
+static void
+test_shell (void)
+{
+#ifdef G_OS_UNIX
+  McShellPane *pane;
+  GtkWidget   *widget;
+  gchar       *line;
+
+  /* What is written at the prompt: quoted, and safe for a name that looks
+   * like an option. */
+  line = mc_shell_pane_line_for ("/tmp/it's here");
+  CHECK (g_strcmp0 (line, " cd -- '/tmp/it'\\''s here'\n") == 0);
+  g_free (line);
+  if (!mc_shell_pane_available ())
+    {
+      g_print ("no VTE library here: the terminal under the panels is not tried\n");
+      return;
+    }
+  g_setenv ("SHELL", "/bin/sh", TRUE);
+  write_file ("shell/one/a.txt", "x");
+  write_file ("shell/two/b.txt", "x");
+  show (0, "shell/one");
+  mc_panel_grab_focus (panel (0));
+  CHECK (mc_window_get_shell (window ()) == NULL);
+  CHECK (shell_action_is (FALSE));
+
+  /* F12: a shell in the folder of the active panel, with the keyboard. */
+  win_action ("shell");
+  pane = mc_window_get_shell (window ());
+  CHECK (pane != NULL);
+  if (pane == NULL)
+    return;
+  widget = mc_shell_pane_get_widget (pane);
+  CHECK (gtk_widget_get_visible (widget));
+  CHECK (shell_action_is (TRUE));
+  CHECK (mc_shell_pane_has_focus (pane));
+  WAIT_FOR (shell_is_in ("shell/one"));
+  CHECK (!mc_shell_pane_is_busy (pane));
+  take_picture (window (), "tools-shell.png");
+
+  /* With the focus in it, the panel may go elsewhere: the shell stays. */
+  show (0, "shell/two");
+  WAIT_FOR (shows (0, "shell/two"));
+  wait_ms (600);
+  CHECK (shell_is_in ("shell/one"));
+  /* Back in the panels, a folder entered takes the shell along. */
+  mc_panel_grab_focus (panel (0));
+  CHECK (!mc_shell_pane_has_focus (pane));
+  show (0, "shell");
+  WAIT_FOR (shell_is_in ("shell"));
+  /* ...and the other panel, when it becomes the active one. */
+  show (1, "shell/two");
+  WAIT_FOR (shows (1, "shell/two"));
+  mc_panel_grab_focus (panel (1));
+  WAIT_FOR (shell_is_in ("shell/two"));
+  mc_panel_grab_focus (panel (0));
+  WAIT_FOR (shell_is_in ("shell"));
+
+  /* F12 again: hidden, the panels have the keyboard, the shell goes on. */
+  mc_shell_pane_grab_focus (pane);
+  win_action ("shell");
+  CHECK (!gtk_widget_get_visible (widget));
+  CHECK (shell_action_is (FALSE));
+  CHECK (mc_shell_pane_is_running (pane));
+  /* Hidden, it does not follow... */
+  show (0, "shell/one");
+  WAIT_FOR (shows (0, "shell/one"));
+  wait_ms (600);
+  CHECK (shell_is_in ("shell"));
+  /* ...and shown again it is the same shell, taken where the panel is. */
+  win_action ("shell");
+  CHECK (mc_window_get_shell (window ()) == pane);
+  CHECK (gtk_widget_get_visible (widget));
+  WAIT_FOR (shell_is_in ("shell/one"));
+  win_action ("shell");
+  CHECK (!gtk_widget_get_visible (widget));
+  mc_panel_grab_focus (panel (0));
+#endif
+}
+
 /* ---- inside an archive -------------------------------------------------------------- */
 
 static gchar *opened;
@@ -2630,7 +2741,7 @@ run_all (gpointer unused)
     test_compare,
     test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_link,
     test_link_here, test_disk_usage,
-    test_permissions, test_terminal, test_terminal_menu,
+    test_permissions, test_terminal, test_terminal_menu, test_shell,
     test_language,
   };
   guint i;

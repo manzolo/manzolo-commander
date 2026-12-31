@@ -889,7 +889,7 @@ toolbar_icons_found (void)
           all = FALSE;
         }
     }
-  return all && buttons == 18;
+  return all && buttons == 19;
 }
 
 static GtkWidget *
@@ -4411,7 +4411,8 @@ test_menus (void)
     "app.drive-bar", "app.activity-log", "app.column-ext", "app.column-size",
     "app.column-modified", "app.column-permissions", "win.select-all",
     "win.filter", "win.refresh", "win.fullscreen", "win.find",
-    "win.multi-rename", "win.compare", "win.terminal", "app.plugins",
+    "win.multi-rename", "win.compare", "win.terminal", "win.shell",
+    "app.plugins",
     "app.about", "app.preferences", "win.clip-cut", "win.clip-copy",
     "win.clip-paste", "app.single-panel", "app.icons-view",
   };

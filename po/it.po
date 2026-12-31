@@ -2157,8 +2157,8 @@ msgstr "Il nome di un programma. Se non è installato, F4 apre il file con il su
 msgid "The desktop's"
 msgstr "Quello del desktop"
 
-msgid "_Terminal (F12)"
-msgstr "_Terminale (F12)"
+msgid "_Terminal (Shift+F12)"
+msgstr "_Terminale (Shift+F12)"
 
 msgid "The command that starts it. Empty: the desktop's terminal."
 msgstr "Il comando che lo avvia. Vuoto: il terminale del desktop."
@@ -2857,3 +2857,19 @@ msgstr "Apri nell'altro _pannello"
 
 msgid "On the disk “%s”"
 msgstr "Sul disco «%s»"
+
+# The terminal under the panels (F12).
+msgid "Terminal _Under the Panels"
+msgstr "Terminale sotto i _pannelli"
+
+msgid "F12 Terminal"
+msgstr "F12 Terminale"
+
+msgid "Terminal under the panels (F12; Shift+F12 opens one of its own)"
+msgstr "Terminale sotto i pannelli (F12; Shift+F12 ne apre uno a sé)"
+
+msgid "Hide the terminal: its shell goes on (F12)"
+msgstr "Nascondi il terminale: la sua shell continua (F12)"
+
+msgid "A command is still running in the terminal: closing the window stops it. Close again to do so."
+msgstr "Nel terminale c'è ancora un comando in esecuzione: chiudere la finestra lo ferma. Chiudi di nuovo per farlo."

@@ -299,7 +299,7 @@ mc_preferences_show (GtkApplication *app, GtkWindow *parent)
   widget = program_entry ("terminal", settings_get ()->terminal,
                           _("The desktop's"),
                           G_CALLBACK (on_terminal_changed));
-  add_row (part, _("_Terminal (F12)"), widget,
+  add_row (part, _("_Terminal (Shift+F12)"), widget,
            _("The command that starts it. Empty: the desktop's terminal."),
            names, values);
   g_object_unref (names);

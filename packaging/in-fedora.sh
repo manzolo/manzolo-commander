@@ -33,7 +33,7 @@ Summary: Light two-panel file manager, extensible with plugins
 License: MIT
 URL: https://github.com/manzolo/$name
 Requires: librsvg2, hicolor-icon-theme
-Recommends: 7zip, git-core, fuse-sshfs, gvfs-fuse, gvfs-smb, gstreamer1-plugins-good-gtk
+Recommends: 7zip, git-core, vte291, fuse-sshfs, gvfs-fuse, gvfs-smb, gstreamer1-plugins-good-gtk
 
 %description
 A file manager in C and GTK3 in the tradition of Midnight Commander and Total

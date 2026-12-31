@@ -29,6 +29,7 @@
 #include "settings.h"
 #include "sheet.h"
 #include "syncdialog.h"
+#include "shellpane.h"
 #include "terminal.h"
 #include "untrash.h"
 #include "vfs.h"
@@ -79,6 +80,14 @@ typedef struct {
   GtkWidget *preview_viewport;
   McPreview *preview_box;     /* exists only while the box is shown */
   gboolean   restore_preview_height;
+
+  /* The terminal under everything (F12): see shellpane.h. */
+  GtkWidget *shell_split;     /* panels and preview above, the terminal below */
+#ifdef G_OS_UNIX
+  McShellPane *shell;         /* NULL until asked for */
+  gchar       *shell_followed;    /* the folder it was last taken to */
+  gboolean     shell_warned;      /* closing was refused once, and said */
+#endif
 
   GPtrArray *bookmarks;       /* McBookmark*, as the bar shows them */
   GtkWidget *bookmark_bar;
@@ -3746,7 +3755,7 @@ on_panel_disconnect (McPanel *panel, gpointer user_data)
   disconnect_panel (user_data, panel);
 }
 
-/* F12: in the folder of the active panel. */
+/* Shift+F12: a terminal of its own, in the folder of the active panel. */
 static void
 on_terminal (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
@@ -3772,6 +3781,214 @@ on_terminal_in (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
   open_terminal (user_data, entry != NULL ? entry->uri
                                           : mc_panel_get_location (panel));
+}
+
+/* ---- the terminal under the panels (F12) --------------------------------- */
+
+static void
+set_shell_state (McWindow *w, gboolean shown)
+{
+  GAction *action = g_action_map_lookup_action (G_ACTION_MAP (w->window),
+                                                "shell");
+
+  g_simple_action_set_state (G_SIMPLE_ACTION (action),
+                             g_variant_new_boolean (shown));
+}
+
+#ifdef G_OS_UNIX
+static const gchar *
+user_shell (void)
+{
+  const gchar *shell = g_getenv ("SHELL");
+
+  return shell != NULL && g_path_is_absolute (shell) ? shell : "/bin/sh";
+}
+
+/* The folder of the active panel as the shell knows it: a path on this
+ * computer. NULL for an archive, the wastebasket, a server. */
+static gchar *
+shell_folder_of (McWindow *w)
+{
+  const gchar *here = mc_panel_get_location (active_panel (w));
+  GFile       *file = here != NULL && mc_vfs_for_uri (here) == mc_vfs_gio ()
+                      && g_str_has_prefix (here, "file://")
+      ? g_file_new_for_uri (here) : NULL;
+  gchar       *dir = file != NULL ? g_file_get_path (file) : NULL;
+
+  g_clear_object (&file);
+  if (dir != NULL && !g_file_test (dir, G_FILE_TEST_IS_DIR))
+    g_clear_pointer (&dir, g_free);
+  return dir;
+}
+
+static gboolean
+shell_shown (McWindow *w)
+{
+  return w->shell != NULL &&
+         gtk_widget_get_visible (mc_shell_pane_get_widget (w->shell));
+}
+
+/* The shell goes where the active panel is, while the keyboard is in the
+ * panels: with the focus in the terminal its folder is the user's business.
+ * Asked once for each folder, so that a "cd" typed by hand is not undone by
+ * the next move of the cursor. */
+static void
+shell_follow (McWindow *w)
+{
+  gchar *dir;
+
+  if (!shell_shown (w) || mc_shell_pane_has_focus (w->shell))
+    return;
+  dir = shell_folder_of (w);
+  if (dir != NULL && g_strcmp0 (dir, w->shell_followed) != 0)
+    {
+      mc_shell_pane_go_to (w->shell, dir);
+      g_free (w->shell_followed);
+      w->shell_followed = g_strdup (dir);
+    }
+  g_free (dir);
+}
+
+static void
+set_shell_shown (McWindow *w, gboolean shown)
+{
+  gtk_widget_set_visible (mc_shell_pane_get_widget (w->shell), shown);
+  set_shell_state (w, shown);
+  if (shown)
+    mc_shell_pane_grab_focus (w->shell);
+  else
+    mc_panel_grab_focus (active_panel (w));
+}
+
+/* "exit", or a shell that did not start: the panels have the window back. */
+static void
+on_shell_ended (const GError *error, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  g_clear_pointer (&w->shell_followed, g_free);
+  if (shell_shown (w))
+    set_shell_shown (w, FALSE);
+  if (error != NULL)
+    notify (w, GTK_MESSAGE_ERROR, "%s", error->message);
+}
+
+/* Shows the terminal, with a shell in the folder of the active panel. FALSE
+ * where there is no VTE. */
+static gboolean
+show_shell (McWindow *w)
+{
+  gchar *dir = shell_folder_of (w);
+
+  if (w->shell == NULL)
+    {
+      gint height = gtk_widget_get_allocated_height (w->shell_split);
+
+      w->shell = mc_shell_pane_new ("win.shell", on_shell_ended, w);
+      if (w->shell == NULL)
+        {
+          g_free (dir);
+          return FALSE;
+        }
+      gtk_paned_pack2 (GTK_PANED (w->shell_split),
+                       mc_shell_pane_get_widget (w->shell), FALSE, FALSE);
+      /* A third of the window, and no more than a dozen lines: the file
+       * lists are what the window is for. */
+      gtk_paned_set_position (GTK_PANED (w->shell_split),
+                              height - MIN (height / 3, 260));
+    }
+  if (!mc_shell_pane_is_running (w->shell))
+    mc_shell_pane_start (w->shell, user_shell (),
+                         dir != NULL ? dir : g_get_home_dir ());
+  else if (dir != NULL)
+    mc_shell_pane_go_to (w->shell, dir);
+  g_free (w->shell_followed);
+  w->shell_followed = dir;
+  set_shell_shown (w, TRUE);
+  return TRUE;
+}
+
+/* With the focus in the terminal every key is its own, Ctrl+C and Tab
+ * included, but for the few that act on it. F12 with the terminal open and
+ * the focus in the panels goes to it: it hides it from inside. */
+static gboolean
+shell_key (McWindow *w, GdkEventKey *event)
+{
+  static const gchar *const kept[] = { "shell", "terminal", "fullscreen" };
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (w->window));
+  guint           state = event->state & gtk_accelerator_get_default_mod_mask ();
+  guint           key = gdk_keyval_to_lower (event->keyval);
+  gsize           i;
+
+  if (!shell_shown (w))
+    return FALSE;
+  if (!mc_shell_pane_has_focus (w->shell))
+    {
+      if (key != GDK_KEY_F12 || state != 0)
+        return FALSE;
+      mc_shell_pane_grab_focus (w->shell);
+      return TRUE;
+    }
+  for (i = 0; app != NULL && i < G_N_ELEMENTS (kept); i++)
+    {
+      gchar   *action = g_strconcat ("win.", kept[i], NULL);
+      gchar  **accels = gtk_application_get_accels_for_action (app, action);
+      gboolean its = FALSE;
+      gsize    j;
+
+      for (j = 0; accels[j] != NULL; j++)
+        {
+          guint           accel_key;
+          GdkModifierType accel_state;
+
+          gtk_accelerator_parse (accels[j], &accel_key, &accel_state);
+          its |= accel_key != 0 && accel_key == key && accel_state == state;
+        }
+      g_strfreev (accels);
+      g_free (action);
+      if (its)
+        {
+          g_action_group_activate_action (G_ACTION_GROUP (w->window), kept[i],
+                                          NULL);
+          return TRUE;
+        }
+    }
+  if (state == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && key == GDK_KEY_c)
+    mc_shell_pane_copy (w->shell);
+  else if (state == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && key == GDK_KEY_v)
+    mc_shell_pane_paste (w->shell);
+  /* Back to the panels, the terminal left open. */
+  else if (state == GDK_CONTROL_MASK
+           && (event->keyval == GDK_KEY_Tab
+               || event->keyval == GDK_KEY_ISO_Left_Tab))
+    mc_panel_grab_focus (active_panel (w));
+  else
+    gtk_window_propagate_key_event (GTK_WINDOW (w->window), event);
+  return TRUE;
+}
+#endif
+
+/* F12: the terminal under the panels, shown or hidden; its shell goes on
+ * while it is hidden. Where it cannot be (no VTE library, Windows) the key
+ * opens the terminal of the desktop, as it always did. */
+static void
+on_shell_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+#ifdef G_OS_UNIX
+  if (!g_variant_get_boolean (state))
+    {
+      if (w->shell != NULL)
+        set_shell_shown (w, FALSE);
+      return;
+    }
+  if (show_shell (w))
+    return;
+#endif
+  set_shell_state (w, FALSE);
+  if (g_variant_get_boolean (state))
+    open_terminal (w, mc_panel_get_location (active_panel (w)));
 }
 
 static void
@@ -4239,6 +4456,11 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
     }
   else if (w->preview_box != NULL && panel == w->panels[w->active])
     show_in_preview_box (w, mc_panel_get_cursor_entry (panel));
+#ifdef G_OS_UNIX
+  /* A folder just entered puts the cursor on its first line. */
+  if (panel == w->panels[w->active])
+    shell_follow (w);
+#endif
   update_commands (w);
 }
 
@@ -4516,6 +4738,10 @@ on_window_key (GtkWidget *widget, GdkEventKey *event,
       mc_sheet_key (mc_sheet_shown (GTK_OVERLAY (w->stage)), event);
       return TRUE;
     }
+#ifdef G_OS_UNIX
+  if (shell_key (w, event))
+    return TRUE;
+#endif
   if (!w->full)
     return FALSE;
   preview = settings_get ()->preview ? w->previews[1 - w->active]
@@ -4740,6 +4966,7 @@ static const GActionEntry window_actions[] = {
   { "undo-delete", on_undo_delete },
   { "find", on_find },
   { "terminal", on_terminal },
+  { "shell", NULL, NULL, "false", on_shell_changed },
   { "terminal-in", on_terminal_in },
   { "new-tab", on_new_tab },
   { "close-tab", on_close_tab },
@@ -5058,6 +5285,9 @@ on_panel_focused (McPanel *panel, gpointer user_data)
     apply_bars_setting (w);
   if (w->sides[0] != NULL)
     update_preview (w);
+#ifdef G_OS_UNIX
+  shell_follow (w);
+#endif
   update_commands (w);
 }
 
@@ -5447,6 +5677,20 @@ on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   /* A job in progress has its own way to be stopped. */
   if (w->busy)
     return TRUE;
+#ifdef G_OS_UNIX
+  /* A command still running in the terminal would end with the window:
+   * said once, with the terminal in sight; closing again closes. */
+  if (w->shell != NULL && mc_shell_pane_is_busy (w->shell) && !w->shell_warned)
+    {
+      w->shell_warned = TRUE;
+      if (!shell_shown (w))
+        set_shell_shown (w, TRUE);
+      notify (w, GTK_MESSAGE_WARNING,
+              _("A command is still running in the terminal: closing the "
+                "window stops it. Close again to do so."));
+      return TRUE;
+    }
+#endif
 
   remember_state (w);
   return FALSE;
@@ -5623,6 +5867,8 @@ build_toolbar (McWindow *w)
       "app.icons-view", TRUE },
     { "preview-side", N_ ("Preview in the other panel (F9)"), "app.preview", TRUE },
     { "swap", N_ ("Swap the panels (Ctrl+U)"), "win.swap" },
+    { "terminal", N_ ("Terminal under the panels (F12; Shift+F12 opens one "
+                      "of its own)"), "win.shell", TRUE },
     { NULL },
     { "bookmark", N_ ("Bookmark this folder (Ctrl+D)"), "win.add-bookmark" },
   };
@@ -6877,6 +7123,7 @@ build_key_bar (void)
     { N_ ("F7 New Folder"), "win.make-directory" },
     { N_ ("F8 Delete"), "win.delete" },
     { N_ ("F10 Quit"), "app.quit" },
+    { N_ ("F12 Terminal"), "win.shell" },
   };
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gsize      i;
@@ -7133,7 +7380,12 @@ mc_window_new (GtkApplication *app)
                    TRUE, FALSE);
   gtk_paned_set_position (GTK_PANED (w->places_split), settings->places_width);
   rebuild_places (w);
-  gtk_box_pack_start (GTK_BOX (under), w->places_split, TRUE, TRUE, 0);
+  /* ...and under all of it the terminal, when asked for (F12). */
+  w->shell_split = gtk_paned_new (GTK_ORIENTATION_VERTICAL);
+  gtk_widget_set_name (w->shell_split, "shell-split");
+  gtk_widget_set_can_focus (w->shell_split, FALSE);
+  gtk_paned_pack1 (GTK_PANED (w->shell_split), w->places_split, TRUE, FALSE);
+  gtk_box_pack_start (GTK_BOX (under), w->shell_split, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (under), build_activity (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (under), build_notice (w), FALSE, FALSE, 0);
   w->stage = gtk_overlay_new ();
@@ -7221,6 +7473,18 @@ mc_window_get_preview (GtkWidget *window, gint side)
   McWindow *w = get_data (window);
 
   return w != NULL && (side == 0 || side == 1) ? w->previews[side] : NULL;
+}
+
+gpointer
+mc_window_get_shell (GtkWidget *window)
+{
+#ifdef G_OS_UNIX
+  McWindow *w = get_data (window);
+
+  return w != NULL ? w->shell : NULL;
+#else
+  return NULL;
+#endif
 }
 
 gpointer

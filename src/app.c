@@ -149,6 +149,19 @@ static const gchar STYLE[] =
     "  background-color: @theme_base_color; "
     "  border: 1px solid alpha(@theme_selected_bg_color, 0.55); }"
     ".mc-preview-frame > border { border: none; }"
+    /* the terminal under the panels: a dark well, whatever the theme (the
+     * ground is the page of shellpane.c) */
+    "#shell-box { padding: 0; }"
+    "#shell-well { background-color: #1c1c1f; padding: 6px 4px 6px 8px; "
+    "  border-top: 1px solid alpha(@theme_selected_bg_color, 0.55); }"
+    "#shell-close { color: #dedede; min-width: 20px; min-height: 20px; "
+    "  padding: 1px; border-radius: 4px; }"
+    "#shell-close:hover { background: rgba(255, 255, 255, 0.18); }"
+    "#shell-well scrollbar, #shell-well scrollbar trough { "
+    "  background: transparent; border: none; }"
+    "#shell-well scrollbar slider { background-color: rgba(255, 255, 255, 0.28); }"
+    "#shell-well scrollbar slider:hover { "
+    "  background-color: rgba(255, 255, 255, 0.45); }"
     /* bookmarks over the left panel, disks over the right one: flat entries of
      * one strip, ruled like the column titles */
     "#bars { padding: 0; "
@@ -919,6 +932,7 @@ setup_menubar (GtkApplication *app)
     { N_ ("_Rename Many Files…"), "win.multi-rename" },
     { N_ ("_Compare Folders…"), "win.compare" },
     { NULL },
+    { N_ ("Terminal _Under the Panels"), "win.shell" },
     { N_ ("_Terminal Here"), "win.terminal" },
   };
   static const MenuItem help_items[] = {
@@ -961,7 +975,8 @@ setup_shortcuts (GtkApplication *app)
     { "win.filter", { "<Primary>f" } },
     { "win.new-tab", { "<Primary>t" } },
     { "win.close-tab", { "<Primary>w" } },
-    { "win.terminal", { "F12" } },
+    { "win.shell", { "F12" } },
+    { "win.terminal", { "<Shift>F12" } },
     { "win.find", { "<Alt>F7", "<Primary><Shift>f" } },
     { "win.delete-for-good", { "<Shift>F8" } },
     { "app.quit", { "F10", "<Primary>q" } },

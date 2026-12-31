@@ -95,5 +95,7 @@ guint    mc_window_get_n_bookmarks (GtkWidget *window);
 gpointer mc_window_get_preview     (GtkWidget *window, gint side);
 /* The McPreview* below both panels, NULL while hidden. */
 gpointer mc_window_get_preview_box (GtkWidget *window);
+/* The terminal under the panels (McShellPane*): NULL until F12 asked for it. */
+gpointer mc_window_get_shell       (GtkWidget *window);
 
 #endif
