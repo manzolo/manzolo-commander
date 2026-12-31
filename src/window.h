@@ -29,6 +29,10 @@ gboolean mc_window_leave_location (GtkWidget *window, const gchar *uri);
  * NULL puts back the monitor. mc_window_refresh_drives() reads it again. */
 void mc_window_set_drives_source (GPtrArray *(*source) (void));
 
+/* What the right button offers on the drive at that place of the bar (for
+ * the tests). Free with g_object_unref(). */
+GMenuModel *mc_window_get_drive_menu (GtkWidget *window, guint index);
+
 /* What the right button would offer now, on the active panel's cursor (for
  * the tests). Free with g_object_unref(). */
 GMenuModel *mc_window_get_context_model (GtkWidget *window);

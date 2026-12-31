@@ -1,6 +1,7 @@
 /* app.c - the application: its actions, its menu bar and its shortcuts. */
 #include "app.h"
 #include "accents.h"
+#include "dates.h"
 
 #include <string.h>
 
@@ -183,6 +184,16 @@ static const gchar STYLE[] =
     ".mc-places-title { padding: 9px 10px 3px 10px; font-size: 0.80em; "
     "  font-weight: bold; color: alpha(@theme_fg_color, 0.55); }"
     ".mc-places progressbar { margin: 0 12px 5px 36px; }"
+    /* the parts of one disk: its name, and a line that holds them together */
+    ".mc-places-disk { padding: 6px 10px 2px 12px; font-size: 0.80em; "
+    "  font-style: italic; color: alpha(@theme_fg_color, 0.65); }"
+    ".mc-places button.mc-places-part { margin-left: 14px; "
+    "  border-left: 2px solid alpha(@theme_selected_bg_color, 0.55); }"
+    ".mc-places progressbar.mc-places-part { margin-left: 50px; }"
+    ".mc-drive-group { margin: 1px 3px; border-radius: 5px; "
+    "  border: 1px solid alpha(@theme_selected_bg_color, 0.45); }"
+    ".mc-drive-group-name { padding: 0 2px 0 7px; font-size: 0.80em; "
+    "  font-style: italic; color: alpha(@theme_fg_color, 0.65); }"
     ".mc-places progressbar trough, .mc-places progressbar progress { "
     "  min-height: 3px; }"
     ".mc-bar-arrow { min-width: 26px; min-height: 22px; padding: 0; "
@@ -550,6 +561,20 @@ on_colours_changed (GSimpleAction *action, GVariant *state,
     mc_window_apply_settings (window);
 }
 
+/* How the panels write the dates. */
+static void
+on_dates_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
+{
+  GtkWidget *window = main_window (user_data);
+
+  settings_get ()->dates =
+      mc_date_style_find (g_variant_get_string (state, NULL))->id;
+  g_simple_action_set_state (
+      action, g_variant_new_string (settings_get ()->dates));
+  if (window != NULL)
+    mc_window_apply_settings (window);
+}
+
 /* ---- application actions ------------------------------------------------ */
 
 static void
@@ -677,6 +702,7 @@ static const GActionEntry app_actions[] = {
   { "preview-box", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
   { "colours", NULL, "s", "'indigo'", on_colours_changed },
+  { "dates", NULL, "s", "'iso'", on_dates_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
   { "single-panel", NULL, NULL, "false", on_toggle_changed },
@@ -1032,6 +1058,11 @@ on_startup (GApplication *app, gpointer user_data)
       G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app),
                                                    "colours")),
       g_variant_new_string (settings_get ()->colours));
+
+  g_simple_action_set_state (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app),
+                                                   "dates")),
+      g_variant_new_string (settings_get ()->dates));
 
   gtk_css_provider_load_from_data (css, STYLE, -1, NULL);
   gtk_style_context_add_provider_for_screen (

@@ -4062,6 +4062,274 @@ fake_drives (void)
   return mc_drives_collect (fake_volumes, NULL);
 }
 
+/* The same two, and a USB disk of two partitions, both mounted, that can
+ * be powered off; the disk not mounted mounts on a folder of the test. */
+static GList *usb_volumes;
+
+static GPtrArray *
+usb_drives (void)
+{
+  if (usb_volumes == NULL)
+    {
+      const gchar *parts[] = { "T7_data", "T7 boot" };
+      GDrive      *disk = fake_disk ("Fake_T7");
+      gchar       *root;
+      guint        i;
+
+      usb_volumes = g_list_copy (fake_volumes);
+      ((FakeVolume *) usb_volumes->next->data)->root = path_of ("backup");
+      for (i = 0; i < G_N_ELEMENTS (parts); i++)
+        {
+          GVolume *volume;
+
+          root = path_of (i == 0 ? "t7/data" : "t7/boot");
+          volume = fake_volume (parts[i], fake_mount (parts[i], root, FALSE),
+                                FALSE);
+          ((FakeVolume *) volume)->disk = g_strdup ("/disks/T7");
+          ((FakeVolume *) volume)->drive = disk;
+          usb_volumes = g_list_append (usb_volumes, volume);
+          g_free (root);
+        }
+    }
+  return mc_drives_collect (usb_volumes, NULL);
+}
+
+/* The actions of a drive's menu, in order: "win.drive-open;…". With
+ * `label`, the words of the last row instead. */
+static gchar *
+drive_menu_says (guint index, gboolean label)
+{
+  GMenuModel *menu = mc_window_get_drive_menu (window (), index);
+  GString    *all = g_string_new (NULL);
+  gchar      *last = NULL;
+  gint        s, i;
+
+  for (s = 0; s < g_menu_model_get_n_items (menu); s++)
+    {
+      GMenuModel *section = g_menu_model_get_item_link (menu, s,
+                                                        G_MENU_LINK_SECTION);
+
+      for (i = 0; section != NULL && i < g_menu_model_get_n_items (section); i++)
+        {
+          gchar *action = NULL;
+
+          g_menu_model_get_item_attribute (section, i, G_MENU_ATTRIBUTE_ACTION,
+                                           "s", &action);
+          g_string_append_printf (all, "%s;", action);
+          g_free (action);
+          g_free (last);
+          last = NULL;
+          g_menu_model_get_item_attribute (section, i, G_MENU_ATTRIBUTE_LABEL,
+                                           "s", &last);
+        }
+      g_clear_object (&section);
+    }
+  g_object_unref (menu);
+  if (label)
+    {
+      g_string_free (all, TRUE);
+      return last;
+    }
+  g_free (last);
+  return g_string_free (all, FALSE);
+}
+
+static gboolean
+drive_menu_is (guint index, const gchar *expected)
+{
+  gchar   *actions = drive_menu_says (index, FALSE);
+  gboolean same = g_str_equal (actions, expected);
+
+  if (!same)
+    g_printerr ("drive %u: %s\n", index, actions);
+  g_free (actions);
+  return same;
+}
+
+/* The right button on a disk: open and mount, unmount and eject, and a USB
+ * disk powered off with all its partitions. */
+static void
+test_drive_menu (void)
+{
+  gchar *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+  gchar *data = uri_of ("t7/data"), *boot = uri_of ("t7/boot");
+  gchar *backup = uri_of ("backup");
+  gchar *label;
+
+  write_file ("t7/data/a.txt", "a");
+  write_file ("t7/boot/b.txt", "b");
+  write_file ("backup/c.txt", "c");
+  mc_drives_set_power (&fake_power);
+  mc_window_set_drives_source (usb_drives);
+  mc_window_refresh_drives (window ());
+  g_string_truncate (fake_asked, 0);
+
+  CHECK (!settings_get ()->single_panel);
+  CHECK (drive_menu_is (0, "win.drive-open;win.drive-open-tab;"
+                           "win.drive-open-other;win.drive-unmount;"
+                           "win.drive-eject;"));
+  CHECK (drive_menu_is (1, "win.drive-open;win.drive-mount;"));
+  CHECK (drive_menu_is (2, "win.drive-open;win.drive-open-tab;"
+                           "win.drive-open-other;win.drive-unmount;"
+                           "win.drive-power-off;"));
+  CHECK (drive_menu_is (9, ""));
+  /* the row says which disk, and an underscore of its name is not a key */
+  label = drive_menu_says (2, TRUE);
+  CHECK (label != NULL && strstr (label, "“Fake__T7”") != NULL);
+  g_free (label);
+  /* on top of the menu the disk it is a part of; none for a disk alone */
+  {
+    GMenuModel *menu = mc_window_get_drive_menu (window (), 3);
+    gchar      *title = NULL;
+
+    g_menu_model_get_item_attribute (menu, 0, G_MENU_ATTRIBUTE_LABEL, "s",
+                                     &title);
+    CHECK (g_strcmp0 (title, "Fake_T7") == 0);
+    g_free (title);
+    g_object_unref (menu);
+    menu = mc_window_get_drive_menu (window (), 0);
+    CHECK (!g_menu_model_get_item_attribute (menu, 0, G_MENU_ATTRIBUTE_LABEL,
+                                             "s", &title));
+    g_object_unref (menu);
+  }
+  /* the two parts of the disk stand under its name, in the bar and, with
+   * one panel, in the column; the tip of each says the disk too */
+  {
+    GtkWidget *bar = find_widget (window (), is_named, "drive-bar");
+    GtkWidget *part = find_widget (bar, is_button_labelled, "T7 boot");
+    gchar     *tip = part != NULL ? gtk_widget_get_tooltip_text (part) : NULL;
+
+    CHECK (find_widget (bar, is_label_containing, "Fake_T7") != NULL);
+    CHECK (tip != NULL && strstr (tip, "On the disk “Fake_T7”") != NULL);
+    g_free (tip);
+    part = find_widget (bar, is_button_labelled, "STICK");
+    tip = part != NULL ? gtk_widget_get_tooltip_text (part) : NULL;
+    CHECK (tip != NULL && strstr (tip, "On the disk") == NULL);
+    g_free (tip);
+    g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                        g_variant_new_boolean (TRUE));
+    wait_ms (300);
+    take_snapshot ("34-disk-parts.png");
+    g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                        g_variant_new_boolean (FALSE));
+    wait_ms (300);
+  }
+
+  /* Mount: mounted, and the panels stay where they are */
+  mc_panel_set_location (panel (0), home);
+  mc_panel_set_location (panel (1), home);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "drive-mount",
+                                  g_variant_new_uint32 (1));
+  wait_ms (200);
+  CHECK (g_str_equal (fake_asked->str, "mount Backup disk;"));
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), home) == 0);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), home) == 0);
+  CHECK (logged (window (), "Mounted “Backup disk”"));
+  CHECK (drive_menu_is (1, "win.drive-open;win.drive-open-tab;"
+                           "win.drive-open-other;win.drive-unmount;"));
+  /* mounted already: nothing more is asked */
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "drive-mount",
+                                  g_variant_new_uint32 (1));
+  wait_ms (100);
+  CHECK (g_str_equal (fake_asked->str, "mount Backup disk;"));
+
+  /* Open: the active panel goes there */
+  mc_panel_grab_focus (panel (0));
+  g_action_group_activate_action (G_ACTION_GROUP (window ()), "drive-open",
+                                  g_variant_new_uint32 (1));
+  wait_ms (100);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), backup) == 0);
+  /* in the other panel: that one goes, this one stays and stays active */
+  g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                  "drive-open-other", g_variant_new_uint32 (2));
+  wait_ms (100);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), data) == 0);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), backup) == 0);
+  /* in a tab of its own, in front */
+  {
+    guint tabs = mc_panel_get_n_tabs (panel (0));
+
+    g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                    "drive-open-tab", g_variant_new_uint32 (3));
+    wait_ms (100);
+    CHECK (mc_panel_get_n_tabs (panel (0)) == tabs + 1);
+    CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), boot) == 0);
+    mc_panel_close_tab (panel (0), tabs);
+    CHECK (mc_panel_get_n_tabs (panel (0)) == tabs);
+  }
+
+  /* a disk that cannot be powered off is not */
+  g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                  "drive-power-off", g_variant_new_uint32 (0));
+  wait_ms (100);
+  CHECK (g_str_equal (fake_asked->str, "mount Backup disk;"));
+
+  /* Power off, asked on one partition: the panels leave both, both are
+   * unmounted, then the disk is told */
+  mc_panel_set_location (panel (0), data);
+  mc_panel_set_location (panel (1), boot);
+  g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                  "drive-power-off", g_variant_new_uint32 (3));
+  wait_ms (300);
+  CHECK (g_str_equal (fake_asked->str,
+                      "mount Backup disk;unmount T7_data;unmount T7 boot;"
+                      "power off /disks/T7;"));
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), home) == 0);
+  CHECK (g_strcmp0 (mc_panel_get_location (panel (1)), home) == 0);
+  CHECK (logged (window (), "Powered off “Fake_T7”: it can be unplugged"));
+
+  mc_drives_set_power (NULL);
+  g_free (home);
+  g_free (data);
+  g_free (boot);
+  g_free (backup);
+}
+
+/* How Modified is written: three ways, from the Preferences or the action,
+ * and the rows shown follow at once. */
+static void
+test_dates (void)
+{
+  gchar *folder = uri_of ("dated");
+  gchar *text;
+
+  write_file ("dated/now.txt", "x");
+  mc_panel_set_location (panel (0), folder);
+  text = row_text (0, "now.txt", 3);
+  CHECK (text != NULL && g_regex_match_simple (
+      "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$", text, 0, 0));
+  g_free (text);
+
+  g_action_group_activate_action (G_ACTION_GROUP (app), "dates",
+                                  g_variant_new_string ("near"));
+  CHECK (g_str_equal (settings_get ()->dates, "near"));
+  text = row_text (0, "now.txt", 3);
+  CHECK (text != NULL && g_regex_match_simple ("^Today [0-9]{2}:[0-9]{2}$",
+                                               text, 0, 0));
+  g_free (text);
+  /* a folder read afterwards is written the same way */
+  mc_panel_reload (panel (0));
+  text = row_text (0, "now.txt", 3);
+  CHECK (text != NULL && g_str_has_prefix (text, "Today "));
+  g_free (text);
+
+  g_action_group_activate_action (G_ACTION_GROUP (app), "dates",
+                                  g_variant_new_string ("words"));
+  text = row_text (0, "now.txt", 3);
+  CHECK (text != NULL && g_regex_match_simple (
+      "^[0-9]{1,2} [A-Z][a-z]{2} [0-9]{4}, [0-9]{2}:[0-9]{2}$", text, 0, 0));
+  g_free (text);
+
+  /* what is not a style is the first one */
+  g_action_group_activate_action (G_ACTION_GROUP (app), "dates",
+                                  g_variant_new_string ("no such"));
+  CHECK (g_str_equal (settings_get ()->dates, "iso"));
+  text = row_text (0, "now.txt", 3);
+  CHECK (text != NULL && g_ascii_isdigit (text[0]) && text[4] == '-');
+  g_free (text);
+  g_free (folder);
+}
+
 /* ---- the menu bar and the Preferences ------------------------------------ */
 
 /* The keys (Alt+letter) of one menu are all different, and every row does
@@ -4253,6 +4521,14 @@ test_preferences (void)
   g_action_group_activate_action (G_ACTION_GROUP (app), "colours",
                                   g_variant_new_string ("indigo"));
   CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (preference ("colours"))), "indigo") == 0);
+
+  /* how the dates are written, both ways */
+  gtk_combo_box_set_active_id (GTK_COMBO_BOX (preference ("dates")), "near");
+  wait_ms (200);
+  CHECK (g_str_equal (s->dates, "near"));
+  g_action_group_activate_action (G_ACTION_GROUP (app), "dates",
+                                  g_variant_new_string ("iso"));
+  CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (preference ("dates"))), "iso") == 0);
 
   /* a check box is the action, sensitive and with its state */
   check = find_widget (first, is_check_for, "app.dark-theme");
@@ -4789,6 +5065,9 @@ test_drives (void)
                         "eject STICK;eject STICK;eject STICK;"));
   }
 
+  test_drive_menu ();
+  test_dates ();
+
   mc_window_set_drives_source (NULL);
   g_free (uri);
   g_free (inside);
@@ -5050,6 +5329,26 @@ search_key (GtkWidget *box, guint keyval)
   gdk_event_free (event);
 }
 
+/* A turn of the wheel over the grid of the large icons. */
+static void
+grid_wheel (GtkWidget *grid, GdkScrollDirection direction, gdouble delta_y,
+            GdkModifierType state)
+{
+  GdkEvent *event = gdk_event_new (GDK_SCROLL);
+  GdkSeat  *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+
+  event->any.window = g_object_ref (gtk_widget_get_window (grid));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+  event->scroll.direction = direction;
+  event->scroll.delta_y = delta_y;
+  event->scroll.state = state;
+  event->scroll.x = 20;
+  event->scroll.y = 20;
+  gtk_widget_event (grid, event);
+  gdk_event_free (event);
+}
+
 /* A key for the grid of the large icons. */
 static void
 grid_key_with (GtkWidget *grid, guint keyval, GdkModifierType state)
@@ -5258,6 +5557,26 @@ test_single_panel (void)
         grid_key_with (grid, GDK_KEY_minus, GDK_CONTROL_MASK);
         CHECK (mc_panel_get_icon_size (panel (0)) == 48);
         grid_key_with (grid, GDK_KEY_0, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 64);
+        wait_ms (300);
+
+        /* Ctrl and the wheel do the same: up is larger, down smaller, a
+         * touchpad after a whole notch of small moves; without Ctrl the
+         * wheel is the grid's, to scroll */
+        grid_wheel (grid, GDK_SCROLL_UP, 0, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 96);
+        CHECK (settings_get ()->icon_size == 96);
+        grid_wheel (grid, GDK_SCROLL_DOWN, 0, GDK_CONTROL_MASK);
+        grid_wheel (grid, GDK_SCROLL_DOWN, 0, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 48);
+        grid_wheel (grid, GDK_SCROLL_DOWN, 0, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 48);
+        grid_wheel (grid, GDK_SCROLL_SMOOTH, -0.5, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 48);
+        grid_wheel (grid, GDK_SCROLL_SMOOTH, -0.5, GDK_CONTROL_MASK);
+        CHECK (mc_panel_get_icon_size (panel (0)) == 64);
+        grid_wheel (grid, GDK_SCROLL_UP, 0, 0);
+        grid_wheel (grid, GDK_SCROLL_SMOOTH, -1, 0);
         CHECK (mc_panel_get_icon_size (panel (0)) == 64);
         wait_ms (300);
 

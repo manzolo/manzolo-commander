@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.34.0',
+  version: '0.35.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -69,6 +69,7 @@ engine = static_library('commander-engine',
   'src/activity.c',
   'src/bookmarks.c',
   'src/checksums.c',
+  'src/dates.c',
   'src/dirsize.c',
   'src/drives.c',
   'src/foldersync.c',
@@ -263,7 +264,7 @@ unix_tests = ['vfs', 'dirsize']
 suite_of = {'filemanager1': 'window', 'vfs': 'unix', 'dirsize': 'unix'}
 foreach name : ['operations', 'vfs', 'plugin', 'settings', 'bookmarks', 'pathhints', 'activity',
              'dirsize', 'properties', 'preview',
-             'checksums', 'filemanager1', 'drives', 'search', 'multirename', 'foldersync', 'terminal',
+             'checksums', 'dates', 'filemanager1', 'drives', 'search', 'multirename', 'foldersync', 'terminal',
              'remote']
   if on_windows and name in unix_tests
     continue

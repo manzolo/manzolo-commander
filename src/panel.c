@@ -5,6 +5,7 @@
  * marked while the cursor moves on. Commands act on the marked rows or,
  * with none marked, on the row under the cursor.
  */
+#include "dates.h"
 #include "dirsize.h"
 #include "namematch.h"
 #include "i18n.h"
@@ -47,6 +48,8 @@ struct _McPanel {
   GtkWidget         *views;             /* the stack of the two */
   gboolean           icons;             /* the grid is the one shown */
   gint               icon_size;
+  const gchar       *dates;      /* the id of a McDateStyle */
+  gdouble            wheel;      /* of a touchpad, not yet a whole step */
   GtkCellRenderer   *grid_picture, *grid_text;
   GHashTable        *thumbs;            /* "name/mtime" -> GdkPixbuf: the
                                          * pictures of the folder, small */
@@ -218,21 +221,6 @@ compare_entries (gconstpointer a, gconstpointer b, gpointer user_data)
                            p->sort_column, p->sort_descending);
 }
 
-static gchar *
-format_date (gint64 mtime)
-{
-  GDateTime *when;
-  gchar     *text;
-
-  if (mtime == 0)
-    return g_strdup ("");
-  when = g_date_time_new_from_unix_local (mtime);
-  if (when == NULL)
-    return g_strdup ("");
-  text = g_date_time_format (when, "%Y-%m-%d %H:%M");
-  g_date_time_unref (when);
-  return text;
-}
 
 /* A folder shows nothing in the Size column until it is measured. */
 static gchar *
@@ -295,7 +283,7 @@ append_row (McPanel *p, McEntry *entry)
   GtkTreeIter iter;
   gchar      *name = g_filename_display_name (entry->name);
   gchar      *size = size_text (p, entry);
-  gchar      *date = format_date (entry->mtime);
+  gchar      *date = mc_date_text (entry->mtime, p->dates, NULL);
   gchar      *mode = mc_entry_format_mode (entry);
   /* "report.pdf" is written "report" and, in its own column, "pdf"; a
    * folder keeps its whole name. */
@@ -2806,6 +2794,54 @@ fit_column_at_edge (McPanel *p, GdkEventButton *event)
   return found;
 }
 
+/* Ctrl and the wheel over the large icons: larger and smaller, as Ctrl with
+ * + and - do. The window has those keys, so it is told as if they were
+ * pressed. */
+static gboolean
+on_grid_scroll (GtkWidget *widget, GdkEventScroll *event, gpointer user_data)
+{
+  McPanel            *p = user_data;
+  GdkScrollDirection  direction;
+  gdouble             dx, dy;
+  gint                steps = 0;
+
+  if ((event->state & gtk_accelerator_get_default_mod_mask ()) !=
+          GDK_CONTROL_MASK ||
+      p->callbacks.key_pressed == NULL)
+    return FALSE;
+  if (gdk_event_get_pointer_emulated ((GdkEvent *) event))
+    return TRUE;                /* the same turn, told a second time */
+
+  if (gdk_event_get_scroll_direction ((GdkEvent *) event, &direction))
+    {
+      if (direction == GDK_SCROLL_UP)
+        steps = 1;
+      else if (direction == GDK_SCROLL_DOWN)
+        steps = -1;
+    }
+  else if (gdk_event_get_scroll_deltas ((GdkEvent *) event, &dx, &dy))
+    {
+      /* a wheel says 1 at each notch, a touchpad many small ones */
+      p->wheel -= dy;
+      steps = (gint) p->wheel;
+      p->wheel -= steps;
+    }
+
+  for (; steps != 0; steps += steps > 0 ? -1 : 1)
+    {
+      GdkEvent *key = gdk_event_new (GDK_KEY_PRESS);
+
+      key->key.window = g_object_ref (gtk_widget_get_window (widget));
+      key->key.send_event = TRUE;
+      key->key.time = event->time;
+      key->key.state = GDK_CONTROL_MASK;
+      key->key.keyval = steps > 0 ? GDK_KEY_plus : GDK_KEY_minus;
+      p->callbacks.key_pressed (p, &key->key, p->callbacks.user_data);
+      gdk_event_free (key);
+    }
+  return TRUE;                  /* and the grid does not scroll */
+}
+
 static gboolean
 on_view_button_press (GtkWidget *widget, GdkEventButton *event,
                       gpointer user_data)
@@ -3572,6 +3608,32 @@ size_grid (McPanel *p)
 }
 
 void
+mc_panel_set_dates (McPanel *p, const gchar *style)
+{
+  const gchar  *id = mc_date_style_find (style)->id;
+  GtkTreeModel *model = GTK_TREE_MODEL (p->store);
+  GtkTreeIter   iter;
+  gboolean      more;
+
+  if (id == p->dates)
+    return;
+  p->dates = id;
+  for (more = gtk_tree_model_get_iter_first (model, &iter); more;
+       more = gtk_tree_model_iter_next (model, &iter))
+    {
+      McEntry *entry = NULL;
+      gchar   *date;
+
+      gtk_tree_model_get (model, &iter, COL_ENTRY, &entry, -1);
+      if (entry == NULL)
+        continue;               /* ".." */
+      date = mc_date_text (entry->mtime, p->dates, NULL);
+      gtk_list_store_set (p->store, &iter, COL_DATE, date, -1);
+      g_free (date);
+    }
+}
+
+void
 mc_panel_set_icon_size (McPanel *p, gint size)
 {
   static const gint sizes[] = { 48, 64, 96, 128 };
@@ -3819,6 +3881,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
     gtk_icon_view_set_selection_mode (GTK_ICON_VIEW (p->grid),
                                       GTK_SELECTION_BROWSE);
     p->icon_size = 64;
+    p->dates = mc_date_style_find (NULL)->id;
     p->grid_picture = picture;
     p->grid_text = text;
     gtk_icon_view_set_row_spacing (GTK_ICON_VIEW (p->grid), 4);
@@ -3966,6 +4029,7 @@ mc_panel_new (const McPanelCallbacks *callbacks)
                     G_CALLBACK (on_view_key_press), p);
   g_signal_connect (p->grid, "button-press-event",
                     G_CALLBACK (on_view_button_press), p);
+  g_signal_connect (p->grid, "scroll-event", G_CALLBACK (on_grid_scroll), p);
   g_signal_connect (p->grid, "focus-in-event", G_CALLBACK (on_focus_in), p);
   g_signal_connect (p->grid, "selection-changed",
                     G_CALLBACK (on_grid_selection_changed), p);

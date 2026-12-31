@@ -21,6 +21,7 @@ typedef struct {
   gboolean single_panel;  /* one panel, bookmarks and disks in a column */
   gboolean icons_view;    /* that one panel as large icons, not as a list */
   gint     icon_size;     /* of those icons: 48, 64, 96 or 128 */
+  const gchar *dates;     /* the id of one of mc_date_styles, never NULL */
   gint     places_width;  /* of that column */
   gboolean column_ext;    /* the panels' columns besides the name */
   gboolean column_size;

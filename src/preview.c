@@ -5,6 +5,8 @@
 
 #include "localcopy.h"
 #include "plugin.h"
+#include "dates.h"
+#include "settings.h"
 #include "i18n.h"
 #include "preview.h"
 #include "vfs.h"
@@ -269,13 +271,7 @@ mc_preview_choose (const McEntry *entry)
 static gchar *
 format_date (gint64 mtime)
 {
-  GDateTime *date = mtime > 0 ? g_date_time_new_from_unix_local (mtime) : NULL;
-  gchar     *text = date != NULL ? g_date_time_format (date, "%Y-%m-%d %H:%M")
-                                 : g_strdup ("");
-
-  if (date != NULL)
-    g_date_time_unref (date);
-  return text;
+  return mc_date_text (mtime > 0 ? mtime : 0, settings_get ()->dates, NULL);
 }
 
 /* The card: the icon of the kind of file, its name and details, and why

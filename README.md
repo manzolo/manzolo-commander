@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.34.0: the two panels, the file operations and the plugin
+This is version 0.35.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -125,7 +125,12 @@ them again.
   location, a disk without a wastebasket) is offered for deletion for good
 - USB sticks, discs and network places after the bookmarks: a click opens
   one (mounting it first, asking for a password if it has one), the right
-  button ejects or unmounts it; a panel inside it goes home first. Each bar
+  button has a menu: open it (here, in a new tab or in the other panel),
+  mount, unmount or eject it, and power off a USB disk with all its
+  partitions, to unplug it; a panel inside it goes home first. The
+  partitions of one disk stand together under the disk's name, in the bar
+  and in the column of the one panel, and the menu says the disk and the
+  device (`Samsung PSSD T7 · /dev/sdd3`). Each bar
   scrolls sideways with the wheel, or with the ‹ › arrows at its sides that
   show when there is more on that side, and *View › Bookmarks Bar* and *Disks Bar* hide them; the
   disks follow the bookmarks, with no gap when those are hidden
@@ -141,8 +146,9 @@ them again.
   panels, are off and say so
 - *View › Large Icons, with One Panel* (Ctrl+I, and an icon of the bar):
   that one panel as a grid of large icons in place of the list, a picture
-  (JPEG, PNG, GIF, WebP, SVG…) drawn as itself. Ctrl with + and - goes
-  through four sizes, 48, 64, 96 and 128 pixels, and Ctrl+0 is back at 64.
+  (JPEG, PNG, GIF, WebP, SVG…) drawn as itself. Ctrl with + and -, or with
+  the wheel of the mouse, goes through four sizes, 48, 64, 96 and 128
+  pixels, and Ctrl+0 is back at 64.
   The cursor, the marks, the keys, the right button and dragging are those
   of the list, and both the view and the size are remembered. With two
   panels the lists stay, and the command is off
@@ -159,7 +165,11 @@ them again.
   and Permissions shown or not, in both panels, remembered; a click on Ext
   sorts by extension. Without the Ext column the names are whole again. Every
   column can be dragged wider or narrower, Name too; a double click on
-  the right edge of a title makes its column as wide as what is in it
+  the right edge of a title makes its column as wide as what is in it. How
+  Modified is written is chosen in *Preferences › Panels › Dates*: in
+  numbers (`2025-10-06 16:31`, as ever), with the month in words
+  (`6 Oct 2025, 16:31`), or the near days by name (`Today 16:31`,
+  `Yesterday 19:14`, `6 Oct, 16:31` within the year, `6 Oct 2025` before)
 - The panels follow the folder: a file that another program adds, changes
   or removes shows by itself, and a folder that is deleted leaves the panel
   on the nearest one above. Coming back to the window from another program

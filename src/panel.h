@@ -118,6 +118,10 @@ void mc_panel_set_columns (McPanel *panel, gboolean ext, gboolean size,
                            gboolean date, gboolean mode);
 gboolean mc_panel_column_shown (McPanel *panel, const gchar *title);
 
+/* How the Modified column is written: the id of one of mc_date_styles
+ * (dates.h). The rows shown are written again. */
+void mc_panel_set_dates (McPanel *panel, const gchar *style);
+
 /* Makes the column of this title as wide as the widest thing in it: what
  * a double click on the right edge of its title does. */
 void mc_panel_fit_column (McPanel *panel, const gchar *title);

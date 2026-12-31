@@ -121,8 +121,11 @@ ui_init (const gchar *accent, UiScheme scheme)
    * not, at least the letters are. */
   if (!g_get_charset (NULL))
     setlocale (LC_CTYPE, "C.UTF-8");
-  set_escdelay (25);
   initscr ();
+  /* After initscr(), which reads ESCDELAY from the environment and would
+   * put it back: with 300 there, Esc closed a question a third of a second
+   * late. What Esc alone is, is decided in ui_read_key(). */
+  set_escdelay (25);
   raw ();                       /* Ctrl+Z, Ctrl+Q and Ctrl+C are keys here */
   noecho ();
   nonl ();

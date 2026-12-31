@@ -1,6 +1,8 @@
 /* searchdialog.c - the window that finds files. See searchdialog.h. */
 #include "searchdialog.h"
 
+#include "dates.h"
+#include "settings.h"
 #include "i18n.h"
 #include "search.h"
 
@@ -147,18 +149,13 @@ add_row (McSearchDialog *d, const McEntry *entry, const gchar *root)
   gchar     *folder = folder_text (root, entry);
   gchar     *size = entry->is_dir ? g_strdup ("<DIR>")
                                   : g_format_size (entry->size);
-  GDateTime *when = entry->mtime != 0
-      ? g_date_time_new_from_unix_local (entry->mtime) : NULL;
-  gchar     *date = when != NULL ? g_date_time_format (when, "%Y-%m-%d %H:%M")
-                                 : g_strdup ("");
+  gchar     *date = mc_date_text (entry->mtime, settings_get ()->dates, NULL);
 
   gtk_list_store_insert_with_values (d->store, NULL, -1, COL_ICON, icon,
                                      COL_NAME, name, COL_FOLDER, folder,
                                      COL_SIZE, size, COL_DATE, date,
                                      COL_URI, entry->uri, -1);
   d->shown++;
-  if (when != NULL)
-    g_date_time_unref (when);
   g_free (date);
   g_free (size);
   g_free (folder);

@@ -1,6 +1,7 @@
 /* settings.c - the few preferences kept between runs, in a key file. */
 #include "settings.h"
 #include "accents.h"
+#include "dates.h"
 
 #define GROUP_VIEW   "view"
 #define GROUP_WINDOW "window"
@@ -37,6 +38,7 @@ settings_set_defaults (Settings *s)
   s->drive_bar = TRUE;
   s->single_panel = FALSE;
   s->icon_size = 64;
+  s->dates = mc_date_style_find (NULL)->id;
   s->places_width = 200;
   s->column_ext = TRUE;
   s->column_size = TRUE;
@@ -190,6 +192,14 @@ settings_load_from (Settings *s, const gchar *path)
       s->icons_view = read_boolean (kf, GROUP_VIEW, "icons", s->icons_view);
       s->icon_size = read_integer (kf, GROUP_VIEW, "icon-size", s->icon_size,
                                    48, 128);
+      {
+        gchar *dates = NULL;
+
+        read_string (kf, GROUP_VIEW, "dates", &dates);
+        if (dates != NULL)
+          s->dates = mc_date_style_find (dates)->id;
+        g_free (dates);
+      }
       s->places_width = read_integer (kf, GROUP_VIEW, "places-width",
                                       s->places_width, 80, 2000);
       s->column_ext = read_boolean (kf, GROUP_VIEW, "column-ext",
@@ -237,6 +247,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "single-panel", s->single_panel);
   g_key_file_set_boolean (kf, GROUP_VIEW, "icons", s->icons_view);
   g_key_file_set_integer (kf, GROUP_VIEW, "icon-size", s->icon_size);
+  g_key_file_set_string (kf, GROUP_VIEW, "dates", s->dates);
   g_key_file_set_integer (kf, GROUP_VIEW, "places-width", s->places_width);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-ext", s->column_ext);
   g_key_file_set_boolean (kf, GROUP_VIEW, "column-size", s->column_size);

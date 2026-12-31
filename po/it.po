@@ -1254,8 +1254,8 @@ msgstr "_Espelli"
 msgid "_Unmount"
 msgstr "_Smonta"
 
-msgid "%s — the right button ejects or unmounts it"
-msgstr "%s — il tasto destro lo espelle o lo smonta"
+msgid "%s — the right button for what can be done with it"
+msgstr "%s — col tasto destro quello che ci si può fare"
 
 msgid "Not mounted yet: a click mounts and opens it"
 msgstr "Non ancora montato: un clic lo monta e lo apre"
@@ -2776,3 +2776,84 @@ msgstr "_Spazio occupato in questa cartella…"
 
 msgid "What takes the room in a folder, drawn as rings or as a map"
 msgstr "Che cosa occupa lo spazio in una cartella, disegnato ad anelli o a mappa"
+
+msgid "_Mount"
+msgstr "_Monta"
+
+msgid "_Power Off “%s”, to Unplug It"
+msgstr "S_pegni «%s», per staccarlo"
+
+msgid "Cannot power the disk off"
+msgstr "Impossibile spegnere il disco"
+
+msgid "Error — “%s” is still on: %s"
+msgstr "Errore — «%s» è ancora acceso: %s"
+
+msgid "Powered off “%s”: it can be unplugged"
+msgstr "Spento «%s»: si può staccare"
+
+msgid "_Dates"
+msgstr "_Date"
+
+msgid "How Modified is written: in numbers, with the month in words, or the near days by name."
+msgstr "Come si scrive Modificato: in numeri, col mese in lettere, o i giorni vicini per nome."
+
+msgid "2025-10-06 16:31"
+msgstr "2025-10-06 16:31"
+
+msgid "6 Oct 2025, 16:31"
+msgstr "6 ott 2025, 16:31"
+
+msgid "Today, Yesterday, 6 Oct"
+msgstr "Oggi, Ieri, 6 ott"
+
+msgid "Today %s"
+msgstr "Oggi %s"
+
+msgid "Yesterday %s"
+msgstr "Ieri %s"
+
+msgid "Jan"
+msgstr "gen"
+
+msgid "Feb"
+msgstr "feb"
+
+msgid "Mar"
+msgstr "mar"
+
+msgid "Apr"
+msgstr "apr"
+
+msgid "May"
+msgstr "mag"
+
+msgid "Jun"
+msgstr "giu"
+
+msgid "Jul"
+msgstr "lug"
+
+msgid "Aug"
+msgstr "ago"
+
+msgid "Sep"
+msgstr "set"
+
+msgid "Oct"
+msgstr "ott"
+
+msgid "Nov"
+msgstr "nov"
+
+msgid "Dec"
+msgstr "dic"
+
+msgid "Open in a New _Tab"
+msgstr "Apri in una nuova _scheda"
+
+msgid "Open in the Other _Panel"
+msgstr "Apri nell'altro _pannello"
+
+msgid "On the disk “%s”"
+msgstr "Sul disco «%s»"

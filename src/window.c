@@ -10,6 +10,7 @@
 #include "bookmarks.h"
 #include "drives.h"
 #include "dirsize.h"
+#include "dates.h"
 #include "i18n.h"
 #include "localcopy.h"
 #include "operations.h"
@@ -3979,8 +3980,8 @@ describe_preview (McWindow *w, gint side, const McEntry *entry)
   size = entry->is_dir ? g_strdup ("") : g_format_size (entry->size);
   date = entry->mtime > 0 ? g_date_time_new_from_unix_local (entry->mtime)
                           : NULL;
-  when = date != NULL ? g_date_time_format (date, "%Y-%m-%d %H:%M")
-                      : g_strdup ("");
+  when = mc_date_text (entry->mtime > 0 ? entry->mtime : 0,
+                       settings_get ()->dates, NULL);
   details = g_strconcat (size, *size != '\0' && *when != '\0' ? ", " : "",
                          when, NULL);
   gtk_label_set_text (GTK_LABEL (w->preview_kind[side]), title);
@@ -4256,6 +4257,11 @@ static void apply_bars_setting (McWindow *w);
 static gboolean is_fullscreen (GtkWidget *window);
 static void on_drive_eject (GSimpleAction *a, GVariant *p, gpointer d);
 static void on_drive_unmount (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_drive_open (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_drive_mount (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_drive_power_off (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_drive_open_tab (GSimpleAction *a, GVariant *p, gpointer d);
+static void on_drive_open_other (GSimpleAction *a, GVariant *p, gpointer d);
 static void on_mount_removed (GVolumeMonitor *monitor, GMount *mount,
                               gpointer user_data);
 
@@ -4723,6 +4729,11 @@ static const GActionEntry window_actions[] = {
   { "open-with-other", on_open_with_other },
   { "drive-eject", on_drive_eject, "u" },
   { "drive-unmount", on_drive_unmount, "u" },
+  { "drive-open", on_drive_open, "u" },
+  { "drive-mount", on_drive_mount, "u" },
+  { "drive-power-off", on_drive_power_off, "u" },
+  { "drive-open-tab", on_drive_open_tab, "u" },
+  { "drive-open-other", on_drive_open_other, "u" },
   { "delete-for-good", on_delete_for_good },
   { "restore", on_restore },
   { "multi-rename", on_multi_rename },
@@ -5801,6 +5812,9 @@ go_to_drive (McWindow *w, const McDrive *drive)
 typedef struct {
   McWindow *w;                  /* NULL: closed meanwhile */
   gchar    *name;
+  gboolean  stay;               /* mounted, and the panel stays where it is */
+  gchar    *power;              /* the disk to power off, once unmounted */
+  GPtrArray *mounts;            /* GMount*, still to unmount before that */
 } DriveRequest;
 
 static DriveRequest *
@@ -5836,6 +5850,8 @@ drive_request_free (DriveRequest *r)
 {
   if (r->w != NULL)
     g_ptr_array_remove (r->w->requests, r);
+  g_clear_pointer (&r->mounts, g_ptr_array_unref);
+  g_free (r->power);
   g_free (r->name);
   g_free (r);
 }
@@ -5889,12 +5905,35 @@ on_volume_mounted (GObject *source, GAsyncResult *result, gpointer user_data)
           McDrive drive = { NULL, NULL, NULL, mount };
 
           log_activity (r->w, _("Mounted “%s”"), r->name);
-          go_to_drive (r->w, &drive);
+          if (!r->stay)
+            go_to_drive (r->w, &drive);
           g_object_unref (mount);
         }
       rebuild_drive_bar (r->w);
     }
   drive_request_free (r);
+}
+
+/* The active panel shows what is on the drive, mounted first if it is not;
+ * `stay`: mounted only, the panel stays where it is. */
+static void
+open_drive (McWindow *w, McDrive *drive, gboolean stay)
+{
+  if (drive->mount != NULL)
+    {
+      if (!stay)
+        go_to_drive (w, drive);
+    }
+  else if (drive->volume != NULL)
+    {
+      DriveRequest    *r = drive_request_new (w, drive);
+      GMountOperation *op = gtk_mount_operation_new (GTK_WINDOW (w->window));
+
+      r->stay = stay;
+      g_volume_mount (drive->volume, G_MOUNT_MOUNT_NONE, op, NULL,
+                      on_volume_mounted, r);
+      g_object_unref (op);
+    }
 }
 
 static void
@@ -5903,18 +5942,167 @@ on_drive_clicked (GtkButton *button, gpointer user_data)
   McWindow *w = user_data;
   McDrive  *drive = drive_of (w, G_OBJECT (button));
 
-  if (drive == NULL)
-    return;
-  if (drive->mount != NULL)
-    go_to_drive (w, drive);
-  else if (drive->volume != NULL)
-    {
-      DriveRequest *r = drive_request_new (w, drive);
+  if (drive != NULL)
+    open_drive (w, drive, FALSE);
+}
 
-      g_volume_mount (drive->volume, G_MOUNT_MOUNT_NONE,
-                      gtk_mount_operation_new (GTK_WINDOW (w->window)), NULL,
-                      on_volume_mounted, r);
+static McDrive *
+drive_at (McWindow *w, guint index)
+{
+  return w->drives != NULL && index < w->drives->len
+             ? g_ptr_array_index (w->drives, index) : NULL;
+}
+
+static void
+on_drive_open (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McDrive *drive = drive_at (user_data, g_variant_get_uint32 (parameter));
+
+  if (drive != NULL)
+    open_drive (user_data, drive, FALSE);
+}
+
+/* What is on a mounted drive, in a tab of its own of the active panel. */
+static void
+on_drive_open_tab (GSimpleAction *action, GVariant *parameter,
+                   gpointer user_data)
+{
+  McWindow *w = user_data;
+  McDrive  *drive = drive_at (w, g_variant_get_uint32 (parameter));
+  gchar    *uri = drive != NULL ? mc_drive_get_uri (drive) : NULL;
+
+  if (uri != NULL)
+    {
+      mc_panel_add_tab (active_panel (w), uri, FALSE);
+      mc_panel_grab_focus (active_panel (w));
     }
+  g_free (uri);
+}
+
+/* The same, in the panel that is not the active one, which stays so. */
+static void
+on_drive_open_other (GSimpleAction *action, GVariant *parameter,
+                     gpointer user_data)
+{
+  McWindow *w = user_data;
+  McDrive  *drive = drive_at (w, g_variant_get_uint32 (parameter));
+  gchar    *uri = drive != NULL ? mc_drive_get_uri (drive) : NULL;
+
+  if (uri != NULL && !settings_get ()->single_panel)
+    mc_panel_set_location (other_panel (w), uri);
+  g_free (uri);
+}
+
+static void
+on_drive_mount (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  McDrive *drive = drive_at (user_data, g_variant_get_uint32 (parameter));
+
+  if (drive != NULL && mc_drive_can_mount (drive))
+    open_drive (user_data, drive, TRUE);
+}
+
+/* Powering a disk off: its partitions are unmounted one after the other,
+ * then the disk is told. The first that cannot be unmounted stops it. */
+static void power_off_step (DriveRequest *r);
+
+static void
+power_off_failed (DriveRequest *r, GError *error)
+{
+  if (r->w != NULL &&
+      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+    {
+      show_error (r->w, _("Cannot power the disk off"), error->message);
+      log_activity (r->w, _("Error — “%s” is still on: %s"), r->name,
+                    error->message);
+    }
+  g_error_free (error);
+  if (r->w != NULL)
+    rebuild_drive_bar (r->w);
+  drive_request_free (r);
+}
+
+static void
+on_power_unmounted (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  DriveRequest *r = user_data;
+  GError       *error = NULL;
+
+  if (g_mount_unmount_with_operation_finish (G_MOUNT (source), result, &error))
+    power_off_step (r);
+  else
+    power_off_failed (r, error);
+}
+
+static void
+on_powered_off (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  DriveRequest *r = user_data;
+  GError       *error = NULL;
+
+  if (!mc_drive_power_off_finish (result, &error))
+    {
+      power_off_failed (r, error);
+      return;
+    }
+  if (r->w != NULL)
+    {
+      log_activity (r->w, _("Powered off “%s”: it can be unplugged"), r->name);
+      rebuild_drive_bar (r->w);
+    }
+  drive_request_free (r);
+}
+
+static void
+power_off_step (DriveRequest *r)
+{
+  if (r->mounts->len > 0)
+    {
+      GMount          *mount = g_object_ref (g_ptr_array_index (r->mounts, 0));
+      GMountOperation *op = gtk_mount_operation_new (
+          r->w != NULL ? GTK_WINDOW (r->w->window) : NULL);
+
+      g_ptr_array_remove_index (r->mounts, 0);
+      g_mount_unmount_with_operation (mount, G_MOUNT_UNMOUNT_NONE, op, NULL,
+                                      on_power_unmounted, r);
+      g_object_unref (op);
+      g_object_unref (mount);
+    }
+  else
+    mc_drive_power_off (r->power, on_powered_off, r);
+}
+
+static void
+on_drive_power_off (GSimpleAction *action, GVariant *parameter,
+                    gpointer user_data)
+{
+  McWindow     *w = user_data;
+  McDrive      *drive = drive_at (w, g_variant_get_uint32 (parameter));
+  gchar        *id = drive != NULL ? mc_drive_power_id (drive) : NULL;
+  DriveRequest *r;
+  guint         i;
+
+  if (id == NULL)
+    return;
+  r = drive_request_new (w, drive);
+  g_free (r->name);
+  r->name = mc_drive_power_name (drive);
+  r->power = id;
+  r->mounts = g_ptr_array_new_with_free_func (g_object_unref);
+  /* every partition of that disk goes with it */
+  for (i = 0; i < w->drives->len; i++)
+    {
+      McDrive *other = g_ptr_array_index (w->drives, i);
+      gchar   *its = other->mount != NULL ? mc_drive_power_id (other) : NULL;
+
+      if (g_strcmp0 (its, id) == 0)
+        {
+          leave_drive (w, other);
+          g_ptr_array_add (r->mounts, g_object_ref (other->mount));
+        }
+      g_free (its);
+    }
+  power_off_step (r);
 }
 
 static void
@@ -6002,6 +6190,93 @@ on_drive_unmount (GSimpleAction *action, GVariant *parameter,
   take_drive_away (user_data, g_variant_get_uint32 (parameter), FALSE);
 }
 
+static void
+append_drive_item (GMenu *menu, const gchar *label, const gchar *icon_name,
+                   const gchar *action, guint index)
+{
+  GMenuItem *item = g_menu_item_new (label, NULL);
+  GIcon     *icon = g_themed_icon_new (icon_name);
+
+  g_menu_item_set_icon (item, icon);
+  g_object_unref (icon);
+  g_menu_item_set_action_and_target (item, action, "u", index);
+  g_menu_append_item (menu, item);
+  g_object_unref (item);
+}
+
+/* What the right button offers on the drive at `index`: to open it always,
+ * then what that drive can do. */
+static GMenu *
+drive_menu (McWindow *w, guint index)
+{
+  McDrive *drive = drive_at (w, index);
+  GMenu   *menu = g_menu_new (), *section;
+  gchar   *power, *device, *title;
+
+  if (drive == NULL)
+    return menu;
+  /* On top, which disk it is and where the system has it:
+   * "Samsung PSSD T7 · /dev/sdd3" */
+  device = mc_drive_get_device (drive);
+  title = drive->disk_name != NULL && device != NULL
+              ? g_strdup_printf ("%s · %s", drive->disk_name, device)
+              : g_strdup (drive->disk_name != NULL ? drive->disk_name : device);
+  section = g_menu_new ();
+  append_drive_item (section, _("_Open"), "folder-open-symbolic",
+                     "win.drive-open", index);
+  if (drive->mount != NULL)
+    {
+      append_drive_item (section, _("Open in a New _Tab"), "tab-new-symbolic",
+                         "win.drive-open-tab", index);
+      if (!settings_get ()->single_panel)
+        append_drive_item (section, _("Open in the Other _Panel"),
+                           "go-next-symbolic", "win.drive-open-other", index);
+    }
+  if (mc_drive_can_mount (drive))
+    append_drive_item (section, _("_Mount"), "drive-harddisk-symbolic",
+                       "win.drive-mount", index);
+  g_menu_append_section (menu, title, G_MENU_MODEL (section));
+  g_object_unref (section);
+  g_free (title);
+  g_free (device);
+
+  section = g_menu_new ();
+  if (mc_drive_can_unmount (drive))
+    append_drive_item (section, _("_Unmount"), "media-playback-stop-symbolic",
+                       "win.drive-unmount", index);
+  if (mc_drive_can_eject (drive))
+    append_drive_item (section, _("_Eject"), "media-eject-symbolic",
+                       "win.drive-eject", index);
+  power = mc_drive_power_id (drive);
+  if (power != NULL)
+    {
+      /* the name of the whole disk: its other partitions go too; an
+       * underscore in it is not a key */
+      gchar  *name = mc_drive_power_name (drive);
+      gchar **parts = g_strsplit (name, "_", -1);
+      gchar  *plain = g_strjoinv ("__", parts);
+      gchar  *label = g_strdup_printf (_("_Power Off “%s”, to Unplug It"),
+                                       plain);
+
+      append_drive_item (section, label, "system-shutdown-symbolic",
+                         "win.drive-power-off", index);
+      g_free (label);
+      g_free (plain);
+      g_strfreev (parts);
+      g_free (name);
+      g_free (power);
+    }
+  g_menu_append_section (menu, NULL, G_MENU_MODEL (section));
+  g_object_unref (section);
+  return menu;
+}
+
+GMenuModel *
+mc_window_get_drive_menu (GtkWidget *window, guint index)
+{
+  return G_MENU_MODEL (drive_menu (get_data (window), index));
+}
+
 /* The right button on a drive: what can be done with it. */
 static gboolean
 on_drive_button_press (GtkWidget *button, GdkEventButton *event,
@@ -6016,25 +6291,7 @@ on_drive_button_press (GtkWidget *button, GdkEventButton *event,
   if (drive == NULL || event->type != GDK_BUTTON_PRESS ||
       event->button != GDK_BUTTON_SECONDARY)
     return FALSE;
-  if (!mc_drive_can_eject (drive) && !mc_drive_can_unmount (drive))
-    return TRUE;
-  menu = g_menu_new ();
-  if (mc_drive_can_eject (drive))
-    {
-      GMenuItem *item = g_menu_item_new (_("_Eject"), NULL);
-
-      g_menu_item_set_action_and_target (item, "win.drive-eject", "u", index);
-      g_menu_append_item (menu, item);
-      g_object_unref (item);
-    }
-  if (mc_drive_can_unmount (drive))
-    {
-      GMenuItem *item = g_menu_item_new (_("_Unmount"), NULL);
-
-      g_menu_item_set_action_and_target (item, "win.drive-unmount", "u", index);
-      g_menu_append_item (menu, item);
-      g_object_unref (item);
-    }
+  menu = drive_menu (w, index);
   drop_context_menu (w);
   w->context_menu = gtk_menu_new_from_model (G_MENU_MODEL (menu));
   g_object_ref_sink (w->context_menu);
@@ -6065,9 +6322,14 @@ drive_button (McWindow *w, guint i)
   McDrive   *drive = g_ptr_array_index (w->drives, i);
   GtkWidget *button = gtk_button_new_with_label (drive->name);
   gchar     *uri = mc_drive_get_uri (drive);
-  gchar     *tip = uri != NULL
-      ? g_strdup_printf (_("%s — the right button ejects or unmounts it"), uri)
+  gchar     *what = uri != NULL
+      ? g_strdup_printf (_("%s — the right button for what can be done with it"), uri)
       : g_strdup (_("Not mounted yet: a click mounts and opens it"));
+  /* which disk it is a part of, on a line of its own */
+  gchar     *on = drive->disk_name != NULL
+      ? g_strdup_printf (_("On the disk “%s”"), drive->disk_name) : NULL;
+  gchar     *tip = on != NULL ? g_strconcat (what, "\n", on, NULL)
+                              : g_strdup (what);
   /* The program's picture of the kind (USB, NVMe...), alone: beside
    * the theme's names the theme would win, and it draws them all
    * alike. The theme's own for a kind that is not known. */
@@ -6092,6 +6354,8 @@ drive_button (McWindow *w, guint i)
   g_signal_connect (button, "button-press-event",
                     G_CALLBACK (on_drive_button_press), w);
   g_free (tip);
+  g_free (what);
+  g_free (on);
   g_free (uri);
   return button;
 }
@@ -6112,9 +6376,32 @@ rebuild_drive_bar (McWindow *w)
     g_ptr_array_unref (w->drives);
   w->drives = drives_source ();
 
+  /* The parts of one disk in a frame of their own, its name in front. */
   for (i = 0; i < w->drives->len; i++)
-    gtk_box_pack_start (GTK_BOX (w->drive_bar), drive_button (w, i), FALSE,
-                        FALSE, 0);
+    {
+      McDrive   *drive = g_ptr_array_index (w->drives, i);
+      guint      parts = mc_drives_on_same_disk (w->drives, i), j;
+      GtkWidget *group, *name;
+
+      if (parts < 2)
+        {
+          gtk_box_pack_start (GTK_BOX (w->drive_bar), drive_button (w, i),
+                              FALSE, FALSE, 0);
+          continue;
+        }
+      group = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+      gtk_style_context_add_class (gtk_widget_get_style_context (group),
+                                   "mc-drive-group");
+      name = gtk_label_new (drive->disk_name);
+      gtk_style_context_add_class (gtk_widget_get_style_context (name),
+                                   "mc-drive-group-name");
+      gtk_box_pack_start (GTK_BOX (group), name, FALSE, FALSE, 0);
+      for (j = 0; j < parts; j++)
+        gtk_box_pack_start (GTK_BOX (group), drive_button (w, i + j), FALSE,
+                            FALSE, 0);
+      gtk_box_pack_start (GTK_BOX (w->drive_bar), group, FALSE, FALSE, 0);
+      i += parts - 1;
+    }
   gtk_widget_show_all (w->drive_bar);
   rebuild_places (w);
   if (w->bars != NULL)
@@ -6510,15 +6797,38 @@ rebuild_places (McWindow *w)
       add_places_title (w, _("Disks"));
       for (i = 0; i < w->drives->len; i++)
         {
-          McDrive *drive = g_ptr_array_index (w->drives, i);
+          McDrive   *drive = g_ptr_array_index (w->drives, i);
+          McDrive   *before = i > 0 ? g_ptr_array_index (w->drives, i - 1)
+                                    : NULL;
+          gboolean   part = mc_drives_on_same_disk (w->drives, i) > 1;
+          GtkWidget *button = drive_button (w, i);
 
-          add_place (w, drive_button (w, i));
+          /* The parts of one disk under its name, a line at their left. */
+          if (part && (before == NULL || before->disk != drive->disk))
+            {
+              GtkWidget *name = gtk_label_new (drive->disk_name);
+
+              gtk_label_set_xalign (GTK_LABEL (name), 0.0);
+              gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
+              gtk_style_context_add_class (
+                  gtk_widget_get_style_context (name), "mc-places-disk");
+              gtk_box_pack_start (GTK_BOX (w->places_box), name, FALSE, FALSE,
+                                  0);
+            }
+          if (part)
+            gtk_style_context_add_class (
+                gtk_widget_get_style_context (button), "mc-places-part");
+          add_place (w, button);
           /* Only for what is mounted on this computer: asking a server
            * may wait. */
           if (drive->mount != NULL && drive_is_local (drive))
             {
               GtkWidget *bar = gtk_progress_bar_new ();
               GFile     *root = g_mount_get_root (drive->mount);
+
+              if (part)
+                gtk_style_context_add_class (
+                    gtk_widget_get_style_context (bar), "mc-places-part");
 
               gtk_widget_set_no_show_all (bar, TRUE);
               gtk_box_pack_start (GTK_BOX (w->places_box), bar, FALSE, FALSE, 0);
@@ -6882,6 +7192,8 @@ mc_window_apply_settings (GtkWidget *window)
     mc_panel_grab_focus (active_panel (w));
   mc_panel_set_show_hidden (w->panels[0], settings_get ()->show_hidden);
   mc_panel_set_show_hidden (w->panels[1], settings_get ()->show_hidden);
+  mc_panel_set_dates (w->panels[0], settings_get ()->dates);
+  mc_panel_set_dates (w->panels[1], settings_get ()->dates);
   for (gint i = 0; i < 2; i++)
     mc_panel_set_columns (w->panels[i], settings_get ()->column_ext,
                           settings_get ()->column_size,

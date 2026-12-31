@@ -141,6 +141,50 @@ test_kind_of_volume (void)
   g_list_free (volumes);
 }
 
+/* The parts of one disk stand together where the first was, whatever
+ * the order they were found in, and each knows how many they are. */
+static void
+test_same_disk (void)
+{
+  GDrive    *t7 = fake_disk ("Fake T7"), *stick = fake_disk ("Stick");
+  GVolume   *a = fake_volume ("EFI", NULL, FALSE);
+  GVolume   *b = fake_volume ("Data", NULL, FALSE);      /* no disk known */
+  GVolume   *c = fake_volume ("T7 2TB", NULL, FALSE);
+  GVolume   *e = fake_volume ("One", NULL, FALSE);
+  GVolume   *f = fake_volume ("Ventoy", NULL, FALSE);
+  GList     *volumes = NULL;
+  GPtrArray *d;
+
+  ((FakeVolume *) a)->drive = t7;
+  ((FakeVolume *) c)->drive = t7;
+  ((FakeVolume *) f)->drive = t7;
+  ((FakeVolume *) e)->drive = stick;
+  volumes = g_list_append (volumes, a);
+  volumes = g_list_append (volumes, b);
+  volumes = g_list_append (volumes, c);
+  volumes = g_list_append (volumes, e);
+  volumes = g_list_append (volumes, f);
+  d = mc_drives_collect (volumes, NULL);
+
+  g_assert_cmpuint (d->len, ==, 5);
+  g_assert_cmpstr (at (d, 0)->name, ==, "EFI");
+  g_assert_cmpstr (at (d, 1)->name, ==, "T7 2TB");
+  g_assert_cmpstr (at (d, 2)->name, ==, "Ventoy");
+  g_assert_cmpstr (at (d, 3)->name, ==, "Data");
+  g_assert_cmpstr (at (d, 4)->name, ==, "One");
+  g_assert_cmpstr (at (d, 0)->disk_name, ==, "Fake T7");
+  g_assert_cmpstr (at (d, 2)->disk_name, ==, "Fake T7");
+  g_assert_null (at (d, 3)->disk_name);
+  g_assert_cmpstr (at (d, 4)->disk_name, ==, "Stick");
+  g_assert_cmpuint (mc_drives_on_same_disk (d, 0), ==, 3);
+  g_assert_cmpuint (mc_drives_on_same_disk (d, 2), ==, 3);
+  g_assert_cmpuint (mc_drives_on_same_disk (d, 3), ==, 1);
+  g_assert_cmpuint (mc_drives_on_same_disk (d, 4), ==, 1);
+  g_assert_cmpuint (mc_drives_on_same_disk (d, 9), ==, 0);
+  g_ptr_array_unref (d);
+  g_list_free (volumes);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -148,5 +192,6 @@ main (int argc, char **argv)
   g_test_add_func ("/drives/collect", test_collect);
   g_test_add_func ("/drives/kind", test_kind);
   g_test_add_func ("/drives/kind-of-volume", test_kind_of_volume);
+  g_test_add_func ("/drives/same-disk", test_same_disk);
   return g_test_run ();
 }

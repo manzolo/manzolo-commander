@@ -2,6 +2,7 @@
 #include "preferences.h"
 
 #include "accents.h"
+#include "dates.h"
 #include "i18n.h"
 #include "settings.h"
 
@@ -271,6 +272,13 @@ mc_preferences_show (GtkApplication *app, GtkWindow *parent)
   add_check (part, _("_Size"), NULL, "app.column-size");
   add_check (part, _("_Modified"), NULL, "app.column-modified");
   add_check (part, _("_Permissions"), NULL, "app.column-permissions");
+  widget = gtk_combo_box_text_new ();
+  for (i = 0; i < mc_n_date_styles; i++)
+    append_words (widget, mc_date_styles[i].id, _(mc_date_styles[i].label));
+  follow_action (widget, app, "dates");
+  add_row (part, _("_Dates"), widget,
+           _("How Modified is written: in numbers, with the month in "
+             "words, or the near days by name."), names, values);
   part = add_section (page, _("Around the panels"));
   add_check (part, _("Book_marks Bar"), NULL, "app.bookmark-bar");
   add_check (part, _("Dis_ks Bar"), NULL, "app.drive-bar");
