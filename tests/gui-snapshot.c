@@ -268,6 +268,22 @@ is_button_labelled (GtkWidget *widget, gconstpointer label)
          g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), label) == 0;
 }
 
+/* A row of the column of the places, by its name. */
+static gboolean
+is_place (GtkWidget *widget, gconstpointer name)
+{
+  return GTK_IS_BUTTON (widget) &&
+         g_strcmp0 (g_object_get_data (G_OBJECT (widget), "mc-place"), name) == 0;
+}
+
+static gboolean
+is_here (GtkWidget *widget)
+{
+  return widget != NULL &&
+         gtk_style_context_has_class (gtk_widget_get_style_context (widget),
+                                      "mc-here");
+}
+
 static gboolean
 is_label_containing (GtkWidget *widget, gconstpointer text)
 {
@@ -427,6 +443,14 @@ wait_ms (guint ms)
     if (!g_main_context_iteration (NULL, FALSE))
       g_usleep (5000);
 }
+
+/* Waits for something that comes a moment later, ten seconds at most. */
+#define WAIT_FOR(cond) \
+  G_STMT_START { \
+    guint tries_; \
+    for (tries_ = 0; !(cond) && tries_ < 500; tries_++) \
+      wait_ms (20); \
+  } G_STMT_END
 
 static GtkWidget *find_descendant (GtkWidget *root, GType type);
 
@@ -5473,11 +5497,89 @@ test_single_panel (void)
   CHECK (settings_get ()->single_panel);
   CHECK (gtk_widget_get_visible (places) && !gtk_widget_get_visible (bars));
   CHECK (gtk_widget_get_mapped (list_of (0)) && !gtk_widget_get_mapped (list_of (1)));
-  CHECK (find_widget (box, is_button_labelled, "Home") != NULL);
-  stick = find_widget (box, is_button_labelled, "STICK");
+  CHECK (find_widget (box, is_place, "Home") != NULL);
+  stick = find_widget (box, is_place, "STICK");
   CHECK (stick != NULL);
-  CHECK (find_widget (box, is_button_labelled, "Backup disk") != NULL);
+  CHECK (find_widget (box, is_place, "Backup disk") != NULL);
+  /* what is not mounted says so, what is says how much room it has */
+  CHECK (find_widget (find_widget (box, is_place, "Backup disk"),
+                      is_label_containing, "Not mounted") != NULL);
+  WAIT_FOR (find_widget (stick, is_label_containing, " free of ") != NULL);
+  CHECK (find_widget (stick, is_label_containing, " free of ") != NULL);
   take_snapshot ("32-single-panel.png");
+
+  /* the row of the folder the panel is in is marked, and only that one */
+  {
+    gchar     *home = g_filename_to_uri (g_get_home_dir (), NULL, NULL);
+    gchar     *was = g_strdup (mc_panel_get_location (panel (0)));
+    GtkWidget *row = find_widget (box, is_place, "Home");
+
+    CHECK (!is_here (row) && !is_here (stick));
+    mc_panel_set_location (panel (0), home);
+    WAIT_FOR (is_here (row));
+    CHECK (is_here (row) && !is_here (stick));
+    mc_panel_set_location (panel (0), stick_uri);
+    WAIT_FOR (is_here (stick));
+    CHECK (is_here (stick) && !is_here (row));
+    mc_panel_set_location (panel (0), was);
+    WAIT_FOR (!is_here (stick));
+    CHECK (!is_here (stick) && !is_here (row));
+    g_free (was);
+    g_free (home);
+  }
+
+  /* the wastebasket is a place of its own, whatever bookmarks were saved */
+  if (mc_op_trash_browsable ())
+    {
+      GtkWidget *trash = find_widget (box, is_place, "Wastebasket");
+
+      CHECK (trash != NULL);
+      CHECK (trash != NULL &&
+             find_widget (trash, is_named, "trash-picture") != NULL);
+    }
+
+  /* a disk with two parts is one thing: its name once, how many parts are
+   * mounted, one button that sends the whole disk away, its parts inside */
+  {
+    GtkWidget *away, *part;
+
+    write_file ("t7/data/a.txt", "a");
+    write_file ("t7/boot/b.txt", "b");
+    mc_drives_set_power (&fake_power);
+    mc_window_set_drives_source (usb_drives);
+    mc_window_refresh_drives (window ());
+    wait_ms (300);
+    box = find_widget (window (), is_named, "places-box");
+    CHECK (find_widget (box, is_label_containing, "Fake_T7") != NULL);
+    CHECK (find_widget (box, is_label_containing, "2 of 2 mounted") != NULL);
+    part = find_widget (box, is_place, "T7_data");
+    CHECK (part != NULL && find_widget (box, is_place, "T7 boot") != NULL);
+    away = find_widget (box, is_named, "disk-away");
+    CHECK (away != NULL);
+    if (away != NULL && part != NULL)
+      {
+        const gchar *action = gtk_actionable_get_action_name (GTK_ACTIONABLE (away));
+
+        CHECK (g_strcmp0 (action, "win.drive-power-off") == 0);
+        /* outside its parts: a click on it does not open one */
+        CHECK (!gtk_widget_is_ancestor (away, part));
+      }
+    WAIT_FOR (find_widget (part, is_label_containing, " free of ") != NULL);
+    take_snapshot ("32-single-panel-disk.png");
+    CHECK (find_widget (part, is_label_containing, " free of ") != NULL);
+    mc_drives_set_power (NULL);
+    mc_window_refresh_drives (window ());
+    wait_ms (300);
+    box = find_widget (window (), is_named, "places-box");
+    /* GIO does not say that this disk can be sent away: no button then */
+    CHECK (find_widget (box, is_named, "disk-away") == NULL);
+    mc_window_set_drives_source (fake_drives);
+    mc_window_refresh_drives (window ());
+    wait_ms (300);
+    box = find_widget (window (), is_named, "places-box");
+    stick = find_widget (box, is_place, "STICK");
+    CHECK (stick != NULL);
+  }
 
   /* Large icons, for the one panel: the same rows in a grid, with the same
    * cursor, marks and keys; a picture is shown as itself. */
@@ -5631,7 +5733,7 @@ test_single_panel (void)
     g_free (png);
     g_free (folder);
     /* the column of the places was made again with the settings */
-    stick = find_widget (box, is_button_labelled, "STICK");
+    stick = find_widget (box, is_place, "STICK");
     CHECK (stick != NULL);
   }
 
@@ -5732,8 +5834,9 @@ test_single_panel (void)
                                       g_variant_new_boolean (FALSE));
   wait_ms (300);
   box = find_widget (window (), is_named, "places-box");
-  CHECK (box != NULL && find_widget (box, is_button_labelled, "Home") == NULL);
-  CHECK (box != NULL && find_widget (box, is_button_labelled, "STICK") != NULL);
+  CHECK (box != NULL && find_widget (box, is_place, "Home") == NULL);
+  CHECK (box != NULL && find_widget (box, is_place, "Wastebasket") == NULL);
+  CHECK (box != NULL && find_widget (box, is_place, "STICK") != NULL);
   g_action_group_change_action_state (G_ACTION_GROUP (app), "bookmark-bar",
                                       g_variant_new_boolean (TRUE));
 

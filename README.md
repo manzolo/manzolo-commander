@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.36.0: the two panels, the file operations and the plugin
+This is version 0.37.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -137,8 +137,14 @@ them again.
 - Each disk with the picture of what it is: USB, NVMe, SSD, hard disk,
   disc, memory card, network place, phone
 - *View › One Panel, Places at the Side*: the other panel goes, and the
-  bookmarks and the disks stand in a column at the left, each disk with a
-  thin bar of how full it is; with Ctrl+C, Ctrl+X and Ctrl+V it works like a
+  bookmarks and the disks stand in a column at the left. The row of the
+  folder the panel is in is marked; the wastebasket is always there under
+  the bookmarks, whatever bookmarks were saved, and its picture says
+  whether it is empty; each disk has a thin bar of how full it is and how
+  much room is left, or says that it is not mounted; a disk with several
+  partitions is one frame, with its name, how many of them are mounted and
+  one button that powers the whole disk off (or ejects it), and its
+  partitions inside. With Ctrl+C, Ctrl+X and Ctrl+V it works like a
   file manager with one panel. The preview (F9) takes the place of the
   other panel; the same item brings the two panels back. With one panel F5
   and F6 are *Copy to…* and *Move to…*: they ask where, starting from the

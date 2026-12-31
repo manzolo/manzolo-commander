@@ -115,6 +115,9 @@ typedef struct {
   GtkWidget      *places;         /* its scroller */
   GtkWidget      *places_box;
   GtkWidget      *places_split;   /* the column | the panels */
+  gchar          *places_here;    /* the folder whose row is marked now */
+  GtkWidget      *trash_badge;    /* its picture: empty or not */
+  GFileMonitor   *trash_monitor;
 
   /* A short notice at the bottom, gone by itself after a few seconds. */
   GtkWidget *notice;          /* GtkRevealer */
@@ -4443,6 +4446,8 @@ update_preview (McWindow *w)
     }
 }
 
+static void update_place_here (McWindow *w);
+
 static void
 on_cursor_moved (McPanel *panel, gpointer user_data)
 {
@@ -4461,6 +4466,8 @@ on_cursor_moved (McPanel *panel, gpointer user_data)
   if (panel == w->panels[w->active])
     shell_follow (w);
 #endif
+  if (panel == w->panels[w->active])
+    update_place_here (w);
   update_commands (w);
 }
 
@@ -5288,6 +5295,7 @@ on_panel_focused (McPanel *panel, gpointer user_data)
 #ifdef G_OS_UNIX
   shell_follow (w);
 #endif
+  update_place_here (w);
   update_commands (w);
 }
 
@@ -5633,6 +5641,16 @@ mc_window_free (gpointer data)
   drive_requests_pass (w, NULL);
   g_ptr_array_unref (w->requests);
   g_hash_table_unref (w->why_not);
+  g_free (w->places_here);
+  if (w->trash_badge != NULL)
+    g_object_remove_weak_pointer (G_OBJECT (w->trash_badge),
+                                  (gpointer *) &w->trash_badge);
+  if (w->trash_monitor != NULL)
+    {
+      g_signal_handlers_disconnect_by_data (w->trash_monitor, w);
+      g_file_monitor_cancel (w->trash_monitor);
+      g_object_unref (w->trash_monitor);
+    }
   g_free (w);
 }
 
@@ -6561,12 +6579,12 @@ has_own_icon (const gchar *name)
   return TRUE;
 }
 
-/* The button of the disk `i` of w->drives, for the bar or for the column. */
-static GtkWidget *
-drive_button (McWindow *w, guint i)
+/* What a button of the disk `i` does and says, in the bar and in the
+ * column alike. */
+static void
+wire_drive_button (McWindow *w, GtkWidget *button, guint i)
 {
   McDrive   *drive = g_ptr_array_index (w->drives, i);
-  GtkWidget *button = gtk_button_new_with_label (drive->name);
   gchar     *uri = mc_drive_get_uri (drive);
   gchar     *what = uri != NULL
       ? g_strdup_printf (_("%s — the right button for what can be done with it"), uri)
@@ -6576,22 +6594,7 @@ drive_button (McWindow *w, guint i)
       ? g_strdup_printf (_("On the disk “%s”"), drive->disk_name) : NULL;
   gchar     *tip = on != NULL ? g_strconcat (what, "\n", on, NULL)
                               : g_strdup (what);
-  /* The program's picture of the kind (USB, NVMe...), alone: beside
-   * the theme's names the theme would win, and it draws them all
-   * alike. The theme's own for a kind that is not known. */
-  const gchar *own = mc_drive_kind_icon_name (drive->kind);
-  GIcon     *icon = own != NULL && has_own_icon (own)
-                        ? g_themed_icon_new (own)
-                        : drive->icon != NULL ? g_object_ref (drive->icon) : NULL;
 
-  if (icon != NULL)
-    {
-      gtk_button_set_image (GTK_BUTTON (button),
-                            gtk_image_new_from_gicon (icon,
-                                                      GTK_ICON_SIZE_SMALL_TOOLBAR));
-      g_object_unref (icon);
-    }
-  gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
   gtk_widget_set_can_focus (button, FALSE);
   gtk_widget_set_tooltip_text (button, tip);
@@ -6603,6 +6606,37 @@ drive_button (McWindow *w, guint i)
   g_free (what);
   g_free (on);
   g_free (uri);
+}
+
+/* The picture of a disk: the program's own of the kind (USB, NVMe...),
+ * alone: beside the theme's names the theme would win, and it draws them
+ * all alike. The theme's own for a kind that is not known. May be NULL. */
+static GIcon *
+drive_icon (const McDrive *drive)
+{
+  const gchar *own = mc_drive_kind_icon_name (drive->kind);
+
+  return own != NULL && has_own_icon (own)
+             ? g_themed_icon_new (own)
+             : drive->icon != NULL ? g_object_ref (drive->icon) : NULL;
+}
+
+/* The button of the disk `i` of w->drives, for the bar. */
+static GtkWidget *
+drive_button (McWindow *w, guint i)
+{
+  McDrive   *drive = g_ptr_array_index (w->drives, i);
+  GtkWidget *button = gtk_button_new_with_label (drive->name);
+  GIcon     *icon = drive_icon (drive);
+  if (icon != NULL)
+    {
+      gtk_button_set_image (GTK_BUTTON (button),
+                            gtk_image_new_from_gicon (icon,
+                                                      GTK_ICON_SIZE_SMALL_TOOLBAR));
+      g_object_unref (icon);
+    }
+  gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
+  wire_drive_button (w, button, i);
   return button;
 }
 
@@ -6892,7 +6926,33 @@ apply_bars_setting (McWindow *w)
       gtk_widget_set_visible (w->sides[i], side_shown (w, i));
 }
 
-/* The button of the bookmark `i`, for the bar or for the column. */
+/* Is the wastebasket a place to go to, here? */
+static gboolean
+trash_is_a_place (void)
+{
+#ifdef G_OS_WIN32
+  return TRUE;
+#else
+  return mc_op_trash_browsable ();
+#endif
+}
+
+static gboolean
+trash_is_bookmarked (McWindow *w)
+{
+  guint i;
+
+  for (i = 0; w->bookmarks != NULL && i < w->bookmarks->len; i++)
+    {
+      McBookmark *b = g_ptr_array_index (w->bookmarks, i);
+
+      if (b->uri != NULL && g_str_has_prefix (b->uri, "trash:"))
+        return TRUE;
+    }
+  return FALSE;
+}
+
+/* The button of the bookmark `i`, for the bar. */
 static GtkWidget *
 bookmark_button (McWindow *w, guint i)
 {
@@ -6928,33 +6988,26 @@ rebuild_bookmark_bar (McWindow *w)
   for (i = 0; i < w->bookmarks->len; i++)
     gtk_box_pack_start (GTK_BOX (w->bookmark_bar), bookmark_button (w, i),
                         FALSE, FALSE, 0);
+  /* The wastebasket is always there, also for who saved the bookmarks
+   * before it was one of them. */
+  if (trash_is_a_place () && !trash_is_bookmarked (w))
+    {
+      GtkWidget *button = gtk_button_new_with_label (_("Wastebasket"));
+
+      gtk_button_set_image (GTK_BUTTON (button),
+                            gtk_image_new_from_icon_name (
+                                "user-trash", GTK_ICON_SIZE_SMALL_TOOLBAR));
+      gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
+      gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+      gtk_widget_set_can_focus (button, FALSE);
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.go-trash");
+      gtk_box_pack_start (GTK_BOX (w->bookmark_bar), button, FALSE, FALSE, 0);
+    }
   gtk_widget_show_all (w->bookmark_bar);
   rebuild_places (w);
 }
 
 /* ---- the places at the side of the one panel ----------------------------- */
-
-static void
-ellipsize_labels (GtkWidget *widget, gpointer unused)
-{
-  if (GTK_IS_LABEL (widget))
-    gtk_label_set_ellipsize (GTK_LABEL (widget), PANGO_ELLIPSIZE_END);
-  else if (GTK_IS_CONTAINER (widget))
-    gtk_container_foreach (GTK_CONTAINER (widget), ellipsize_labels, NULL);
-}
-
-/* A button of the bars, as a row of the column: at the left, and cut
- * short where the column is narrow. */
-static void
-add_place (McWindow *w, GtkWidget *button)
-{
-  GtkWidget *inside = gtk_bin_get_child (GTK_BIN (button));
-
-  if (inside != NULL)
-    gtk_widget_set_halign (inside, GTK_ALIGN_START);
-  ellipsize_labels (button, NULL);
-  gtk_box_pack_start (GTK_BOX (w->places_box), button, FALSE, FALSE, 0);
-}
 
 static void
 add_places_title (McWindow *w, const gchar *text)
@@ -6968,7 +7021,74 @@ add_places_title (McWindow *w, const gchar *text)
   gtk_box_pack_start (GTK_BOX (w->places_box), label, FALSE, FALSE, 0);
 }
 
-/* How full a disk is, known a moment later: its thin bar appears then. */
+static GtkWidget *
+place_label (const gchar *text, const gchar *css_class)
+{
+  GtkWidget *label = gtk_label_new (text);
+
+  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+  if (css_class != NULL)
+    gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                                 css_class);
+  return label;
+}
+
+/* The outline of an icon, where the theme has one: in the column a
+ * desktop, a download folder and a music folder are told apart, and the
+ * coloured folders of many themes are all alike. */
+static GtkWidget *
+place_image (const gchar *name)
+{
+  gchar     *outline = g_str_has_suffix (name, "-symbolic")
+                           ? g_strdup (name)
+                           : g_strconcat (name, "-symbolic", NULL);
+  GtkWidget *image = gtk_image_new_from_icon_name (
+      gtk_icon_theme_has_icon (gtk_icon_theme_get_default (), outline)
+          ? outline : name,
+      GTK_ICON_SIZE_MENU);
+
+  g_free (outline);
+  return image;
+}
+
+/* A row of the column: a flat button as wide as the column, which the
+ * tests and the mark of "you are here" find by "mc-place" (its name). */
+static GtkWidget *
+place_row (const gchar *name, GtkWidget *content)
+{
+  GtkWidget *button = gtk_button_new ();
+
+  gtk_container_add (GTK_CONTAINER (button), content);
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_can_focus (button, FALSE);
+  g_object_set_data_full (G_OBJECT (button), "mc-place", g_strdup (name),
+                          g_free);
+  return button;
+}
+
+/* icon | name ............ what is at the end (may be NULL) */
+static GtkWidget *
+place_line (GtkWidget *image, const gchar *name, GtkWidget *end)
+{
+  GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
+  GtkWidget *check = gtk_image_new_from_icon_name ("object-select-symbolic",
+                                                   GTK_ICON_SIZE_MENU);
+
+  gtk_box_pack_start (GTK_BOX (line), image, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (line), place_label (name, NULL), TRUE, TRUE, 0);
+  if (end != NULL)
+    gtk_box_pack_end (GTK_BOX (line), end, FALSE, FALSE, 0);
+  /* shown on the row of the folder the panel is in */
+  gtk_widget_set_no_show_all (check, TRUE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (check),
+                               "mc-place-check");
+  gtk_box_pack_end (GTK_BOX (line), check, FALSE, FALSE, 0);
+  return line;
+}
+
+/* How full a disk is, known a moment later: its thin bar appears then,
+ * and under it how much room is left. */
 static void
 on_place_room (GObject *source, GAsyncResult *result, gpointer bar)
 {
@@ -6987,15 +7107,24 @@ on_place_room (GObject *source, GAsyncResult *result, gpointer bar)
       /* The column may have been made again meanwhile: the bar is gone. */
       if (size > 0 && room <= size && gtk_widget_get_parent (bar) != NULL)
         {
-          gchar *free_text = g_format_size (room);
-          gchar *whole = g_format_size (size);
-          gchar *tip = g_strdup_printf (_("%s free of %s"), free_text, whole);
+          GtkWidget *caption = g_object_get_data (bar, "mc-caption");
+          gdouble    full = 1.0 - (gdouble) room / (gdouble) size;
+          gchar     *free_text = g_format_size (room);
+          gchar     *whole = g_format_size (size);
+          gchar     *text = g_strdup_printf (_("%s free of %s"), free_text, whole);
 
-          gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (bar),
-                                         1.0 - (gdouble) room / (gdouble) size);
-          gtk_widget_set_tooltip_text (bar, tip);
+          gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (bar), full);
+          /* nearly full: the bar says so with its colour */
+          if (full > 0.90)
+            gtk_style_context_add_class (gtk_widget_get_style_context (bar),
+                                         "mc-full");
           gtk_widget_show (bar);
-          g_free (tip);
+          if (caption != NULL)
+            {
+              gtk_label_set_text (GTK_LABEL (caption), text);
+              gtk_widget_show (caption);
+            }
+          g_free (text);
           g_free (whole);
           g_free (free_text);
         }
@@ -7016,8 +7145,339 @@ drive_is_local (const McDrive *drive)
   return local;
 }
 
-/* The column: the bookmarks, then the disks, each under its title. What
- * View > Bookmarks Bar and Disks Bar hide is not here either. */
+/* The row of the disk `i`: its name, how full it is and how much room is
+ * left; "Not mounted" for one that is not. `front` stands before the name:
+ * the picture of the disk, or the dot of a part of one. */
+static GtkWidget *
+drive_row (McWindow *w, guint i, GtkWidget *front)
+{
+  McDrive   *drive = g_ptr_array_index (w->drives, i);
+  GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
+  GtkWidget *text = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *name = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  GtkWidget *check = gtk_image_new_from_icon_name ("object-select-symbolic",
+                                                   GTK_ICON_SIZE_MENU);
+  GtkWidget *caption = place_label (NULL, "mc-place-caption");
+  GtkWidget *button;
+
+  gtk_widget_set_valign (front, GTK_ALIGN_START);
+  gtk_box_pack_start (GTK_BOX (line), front, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (name),
+                      place_label (drive->name, "mc-place-strong"), TRUE, TRUE,
+                      0);
+  gtk_widget_set_no_show_all (check, TRUE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (check),
+                               "mc-place-check");
+  gtk_box_pack_end (GTK_BOX (name), check, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (text), name, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (line), text, TRUE, TRUE, 0);
+  button = place_row (drive->name, line);
+  wire_drive_button (w, button, i);
+
+  /* Only for what is mounted on this computer: asking a server may wait. */
+  if (drive->mount != NULL && drive_is_local (drive))
+    {
+      GtkWidget *bar = gtk_progress_bar_new ();
+      GFile     *root = g_mount_get_root (drive->mount);
+
+      gtk_widget_set_no_show_all (bar, TRUE);
+      gtk_widget_set_no_show_all (caption, TRUE);
+      g_object_set_data (G_OBJECT (bar), "mc-caption", caption);
+      gtk_box_pack_start (GTK_BOX (text), bar, FALSE, FALSE, 0);
+      g_file_query_filesystem_info_async (
+          root,
+          G_FILE_ATTRIBUTE_FILESYSTEM_SIZE ","
+          G_FILE_ATTRIBUTE_FILESYSTEM_FREE,
+          G_PRIORITY_DEFAULT, NULL, on_place_room, g_object_ref (bar));
+      g_object_unref (root);
+    }
+  else if (drive->mount == NULL)
+    {
+      gtk_label_set_text (GTK_LABEL (caption), _("Not mounted"));
+      gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                                   "mc-off");
+    }
+  else
+    gtk_widget_set_no_show_all (caption, TRUE);
+  gtk_box_pack_start (GTK_BOX (text), caption, FALSE, FALSE, 0);
+  return button;
+}
+
+static GtkWidget *
+drive_image (const McDrive *drive)
+{
+  GIcon     *icon = drive_icon (drive);
+  GtkWidget *image = icon != NULL
+      ? gtk_image_new_from_gicon (icon, GTK_ICON_SIZE_MENU)
+      : gtk_image_new_from_icon_name ("drive-harddisk-symbolic",
+                                      GTK_ICON_SIZE_MENU);
+
+  g_clear_object (&icon);
+  return image;
+}
+
+/* A disk with several parts, as one thing: its name and how many of its
+ * parts are mounted, one button that sends the whole disk away, then its
+ * parts, a full dot for a mounted one and an empty one for the others. */
+static GtkWidget *
+disk_card (McWindow *w, guint first, guint parts)
+{
+  McDrive   *drive = g_ptr_array_index (w->drives, first);
+  GtkWidget *card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
+  GtkWidget *text = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *image = drive_image (drive);
+  gchar     *power = mc_drive_power_id (drive);
+  gchar     *about;
+  guint      mounted = 0, j, eject = parts;
+
+  for (j = 0; j < parts; j++)
+    {
+      McDrive *part = g_ptr_array_index (w->drives, first + j);
+
+      if (part->mount != NULL)
+        mounted++;
+      if (eject == parts && mc_drive_can_eject (part))
+        eject = j;
+    }
+  gtk_style_context_add_class (gtk_widget_get_style_context (card),
+                               "mc-disk-card");
+  gtk_style_context_add_class (gtk_widget_get_style_context (head),
+                               "mc-disk-card-head");
+  gtk_widget_set_valign (image, GTK_ALIGN_CENTER);
+  gtk_box_pack_start (GTK_BOX (head), image, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (text),
+                      place_label (drive->disk_name, "mc-place-strong"),
+                      FALSE, FALSE, 0);
+  /* short: beside it there is the button, and the column is narrow */
+  about = g_strdup_printf (_("%u of %u mounted"), mounted, parts);
+  gtk_box_pack_start (GTK_BOX (text), place_label (about, "mc-place-caption"),
+                      FALSE, FALSE, 0);
+  g_free (about);
+  /* the whole name, where the column cuts it */
+  gtk_widget_set_tooltip_text (head, drive->disk_name);
+  gtk_box_pack_start (GTK_BOX (head), text, TRUE, TRUE, 0);
+  if (power != NULL || eject < parts)
+    {
+      GtkWidget *away = gtk_button_new_from_icon_name ("media-eject-symbolic",
+                                                       GTK_ICON_SIZE_MENU);
+      gchar     *tip = power != NULL
+          ? g_strdup_printf (_("Power off “%s”, to unplug it: all its parts "
+                               "are unmounted first"), drive->disk_name)
+          : g_strdup_printf (_("Eject “%s”"), drive->disk_name);
+
+      gtk_widget_set_name (away, "disk-away");
+      gtk_widget_set_can_focus (away, FALSE);
+      gtk_widget_set_valign (away, GTK_ALIGN_CENTER);
+      gtk_widget_set_tooltip_text (away, tip);
+      gtk_style_context_add_class (gtk_widget_get_style_context (away),
+                                   "mc-eject");
+      gtk_actionable_set_action_target_value (
+          GTK_ACTIONABLE (away),
+          g_variant_new_uint32 (power != NULL ? first : first + eject));
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (away),
+                                      power != NULL ? "win.drive-power-off"
+                                                    : "win.drive-eject");
+      gtk_box_pack_end (GTK_BOX (head), away, FALSE, FALSE, 0);
+      g_free (tip);
+    }
+  g_free (power);
+  gtk_box_pack_start (GTK_BOX (card), head, FALSE, FALSE, 0);
+  for (j = 0; j < parts; j++)
+    {
+      McDrive   *part = g_ptr_array_index (w->drives, first + j);
+      GtkWidget *dot = gtk_label_new (part->mount != NULL ? "●" : "○");
+
+      gtk_style_context_add_class (gtk_widget_get_style_context (dot),
+                                   "mc-place-dot");
+      gtk_box_pack_start (GTK_BOX (card), drive_row (w, first + j, dot),
+                          FALSE, FALSE, 0);
+    }
+  return card;
+}
+
+/* ---- the wastebasket, a place of the column ------------------------------ */
+
+static void
+on_trash_counted (GObject *source, GAsyncResult *result, gpointer image)
+{
+  GFileInfo *info = g_file_query_info_finish (G_FILE (source), result, NULL);
+
+  if (info != NULL && gtk_widget_get_parent (image) != NULL)
+    {
+      gboolean     full = g_file_info_get_attribute_uint32 (
+          info, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT) > 0;
+      const gchar *name = full ? "user-trash-full-symbolic"
+                               : "user-trash-symbolic";
+
+      if (!gtk_icon_theme_has_icon (gtk_icon_theme_get_default (), name))
+        name = full ? "user-trash-full" : "user-trash";
+      gtk_image_set_from_icon_name (GTK_IMAGE (image), name, GTK_ICON_SIZE_MENU);
+      /* for the tests, and for who cannot tell the two pictures apart */
+      g_object_set_data (G_OBJECT (image), "mc-trash-full",
+                         GINT_TO_POINTER (full));
+      gtk_widget_set_tooltip_text (image, full ? _("It holds something")
+                                               : _("It is empty"));
+    }
+  g_clear_object (&info);
+  g_object_unref (image);
+}
+
+/* Empty or not: the picture of the wastebasket says it. */
+static void
+count_trash (McWindow *w)
+{
+  GFile *trash;
+
+  if (w->trash_badge == NULL || !mc_op_trash_browsable ())
+    return;
+  trash = g_file_new_for_uri ("trash:///");
+  g_file_query_info_async (trash, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT,
+                           G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT, NULL,
+                           on_trash_counted, g_object_ref (w->trash_badge));
+  g_object_unref (trash);
+}
+
+static void
+on_trash_changed (GFileMonitor *monitor, GFile *file, GFile *other,
+                  GFileMonitorEvent event, gpointer user_data)
+{
+  count_trash (user_data);
+}
+
+static GtkWidget *
+trash_row (McWindow *w)
+{
+  GtkWidget *badge = place_image ("user-trash");
+  GtkWidget *button = place_row (
+      _("Wastebasket"), place_line (badge, _("Wastebasket"), NULL));
+
+  gtk_widget_set_name (badge, "trash-picture");
+  gtk_widget_set_tooltip_text (
+      button, _("What was deleted and can still be put back; File › Empty "
+                "Wastebasket deletes it for good"));
+  g_object_set_data (G_OBJECT (button), "mc-place-trash", GINT_TO_POINTER (1));
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.go-trash");
+  if (w->trash_badge != NULL)
+    g_object_remove_weak_pointer (G_OBJECT (w->trash_badge),
+                                  (gpointer *) &w->trash_badge);
+  w->trash_badge = badge;
+  g_object_add_weak_pointer (G_OBJECT (badge), (gpointer *) &w->trash_badge);
+  if (w->trash_monitor == NULL && mc_op_trash_browsable ())
+    {
+      GFile *trash = g_file_new_for_uri ("trash:///");
+
+      w->trash_monitor = g_file_monitor_directory (trash, G_FILE_MONITOR_NONE,
+                                                   NULL, NULL);
+      if (w->trash_monitor != NULL)
+        g_signal_connect (w->trash_monitor, "changed",
+                          G_CALLBACK (on_trash_changed), w);
+      g_object_unref (trash);
+    }
+  count_trash (w);
+  return button;
+}
+
+/* ---- "you are here": the row of the folder the panel is in --------------- */
+
+typedef struct {
+  McWindow    *w;
+  const gchar *uri;
+  GFile       *here;
+  GtkWidget   *row;
+  gint         rank;
+} PlaceSearch;
+
+/* A bookmark of that very folder first, then the wastebasket, then the
+ * disk the folder is on. */
+static void
+find_place_here (GtkWidget *widget, gpointer data)
+{
+  PlaceSearch *s = data;
+
+  if (GTK_IS_BUTTON (widget) && g_object_get_data (G_OBJECT (widget), "mc-place"))
+    {
+      const gchar *uri = g_object_get_data (G_OBJECT (widget), "mc-place-uri");
+      gint         rank = 0;
+
+      if (uri != NULL)
+        {
+          GFile *file = g_file_new_for_uri (uri);
+
+          rank = g_file_equal (file, s->here) ? 3 : 0;
+          g_object_unref (file);
+        }
+      else if (g_object_get_data (G_OBJECT (widget), "mc-place-trash"))
+        rank = g_str_has_prefix (s->uri, "trash:") ? 2 : 0;
+      else
+        {
+          McDrive *drive = drive_of (s->w, G_OBJECT (widget));
+
+          rank = drive != NULL && mc_drive_contains (drive, s->uri) ? 1 : 0;
+        }
+      if (rank > s->rank)
+        {
+          s->rank = rank;
+          s->row = widget;
+        }
+    }
+  else if (GTK_IS_CONTAINER (widget))
+    gtk_container_foreach (GTK_CONTAINER (widget), find_place_here, s);
+}
+
+static void
+show_place_check (GtkWidget *widget, gpointer shown)
+{
+  if (GTK_IS_IMAGE (widget) &&
+      gtk_style_context_has_class (gtk_widget_get_style_context (widget),
+                                   "mc-place-check"))
+    gtk_widget_set_visible (widget, GPOINTER_TO_INT (shown));
+  else if (GTK_IS_CONTAINER (widget))
+    gtk_container_foreach (GTK_CONTAINER (widget), show_place_check, shown);
+}
+
+static void
+mark_place_here (GtkWidget *widget, gpointer row)
+{
+  if (GTK_IS_BUTTON (widget) && g_object_get_data (G_OBJECT (widget), "mc-place"))
+    {
+      GtkStyleContext *style = gtk_widget_get_style_context (widget);
+
+      if (widget == row)
+        gtk_style_context_add_class (style, "mc-here");
+      else
+        gtk_style_context_remove_class (style, "mc-here");
+      show_place_check (widget, GINT_TO_POINTER (widget == row));
+    }
+  else if (GTK_IS_CONTAINER (widget))
+    gtk_container_foreach (GTK_CONTAINER (widget), mark_place_here, row);
+}
+
+/* Called as the cursor moves: it does something only in another folder. */
+static void
+update_place_here (McWindow *w)
+{
+  const gchar *uri;
+  PlaceSearch  s = { w, NULL, NULL, NULL, 0 };
+
+  if (w->places_box == NULL || !settings_get ()->single_panel ||
+      w->panels[w->active] == NULL)
+    return;
+  uri = mc_panel_get_location (w->panels[w->active]);
+  if (uri == NULL || g_strcmp0 (uri, w->places_here) == 0)
+    return;
+  g_free (w->places_here);
+  w->places_here = g_strdup (uri);
+  s.uri = uri;
+  s.here = g_file_new_for_uri (uri);
+  find_place_here (w->places_box, &s);
+  mark_place_here (w->places_box, s.row);
+  g_object_unref (s.here);
+}
+
+/* The column: the bookmarks and the wastebasket, then the disks, each
+ * under its title. What View > Bookmarks Bar and Disks Bar hide is not
+ * here either. */
 static void
 rebuild_places (McWindow *w)
 {
@@ -7031,63 +7491,62 @@ rebuild_places (McWindow *w)
   for (l = children; l != NULL; l = l->next)
     gtk_widget_destroy (l->data);
   g_list_free (children);
+  g_clear_pointer (&w->places_here, g_free);
 
-  if (s->bookmark_bar && w->bookmarks != NULL && w->bookmarks->len > 0)
+  if (s->bookmark_bar && w->bookmarks != NULL)
     {
       add_places_title (w, _("Bookmarks"));
       for (i = 0; i < w->bookmarks->len; i++)
-        add_place (w, bookmark_button (w, i));
+        {
+          McBookmark *b = g_ptr_array_index (w->bookmarks, i);
+          GtkWidget  *button;
+
+          /* the wastebasket has its own row, under the others */
+          if (b->uri != NULL && g_str_has_prefix (b->uri, "trash:") &&
+              trash_is_a_place ())
+            continue;
+          button = place_row (b->name,
+                              place_line (place_image (b->icon), b->name, NULL));
+          gtk_widget_set_tooltip_text (button, b->uri);
+          g_object_set_data (G_OBJECT (button), "mc-index", GUINT_TO_POINTER (i));
+          g_object_set_data_full (G_OBJECT (button), "mc-place-uri",
+                                  g_strdup (b->uri), g_free);
+          g_signal_connect (button, "clicked",
+                            G_CALLBACK (on_bookmark_clicked), w);
+          g_signal_connect (button, "button-press-event",
+                            G_CALLBACK (on_bookmark_button_press), w);
+          gtk_box_pack_start (GTK_BOX (w->places_box), button, FALSE, FALSE, 0);
+        }
+      if (trash_is_a_place ())
+        gtk_box_pack_start (GTK_BOX (w->places_box), trash_row (w), FALSE,
+                            FALSE, 0);
     }
   if (s->drive_bar && w->drives != NULL && w->drives->len > 0)
     {
+      if (s->bookmark_bar && w->bookmarks != NULL)
+        gtk_box_pack_start (GTK_BOX (w->places_box),
+                            gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
+                            FALSE, FALSE, 0);
       add_places_title (w, _("Disks"));
       for (i = 0; i < w->drives->len; i++)
         {
-          McDrive   *drive = g_ptr_array_index (w->drives, i);
-          McDrive   *before = i > 0 ? g_ptr_array_index (w->drives, i - 1)
-                                    : NULL;
-          gboolean   part = mc_drives_on_same_disk (w->drives, i) > 1;
-          GtkWidget *button = drive_button (w, i);
+          guint parts = mc_drives_on_same_disk (w->drives, i);
 
-          /* The parts of one disk under its name, a line at their left. */
-          if (part && (before == NULL || before->disk != drive->disk))
+          if (parts > 1)
             {
-              GtkWidget *name = gtk_label_new (drive->disk_name);
-
-              gtk_label_set_xalign (GTK_LABEL (name), 0.0);
-              gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
-              gtk_style_context_add_class (
-                  gtk_widget_get_style_context (name), "mc-places-disk");
-              gtk_box_pack_start (GTK_BOX (w->places_box), name, FALSE, FALSE,
-                                  0);
+              gtk_box_pack_start (GTK_BOX (w->places_box),
+                                  disk_card (w, i, parts), FALSE, FALSE, 0);
+              i += parts - 1;
             }
-          if (part)
-            gtk_style_context_add_class (
-                gtk_widget_get_style_context (button), "mc-places-part");
-          add_place (w, button);
-          /* Only for what is mounted on this computer: asking a server
-           * may wait. */
-          if (drive->mount != NULL && drive_is_local (drive))
-            {
-              GtkWidget *bar = gtk_progress_bar_new ();
-              GFile     *root = g_mount_get_root (drive->mount);
-
-              if (part)
-                gtk_style_context_add_class (
-                    gtk_widget_get_style_context (bar), "mc-places-part");
-
-              gtk_widget_set_no_show_all (bar, TRUE);
-              gtk_box_pack_start (GTK_BOX (w->places_box), bar, FALSE, FALSE, 0);
-              g_file_query_filesystem_info_async (
-                  root,
-                  G_FILE_ATTRIBUTE_FILESYSTEM_SIZE ","
-                  G_FILE_ATTRIBUTE_FILESYSTEM_FREE,
-                  G_PRIORITY_DEFAULT, NULL, on_place_room, g_object_ref (bar));
-              g_object_unref (root);
-            }
+          else
+            gtk_box_pack_start (
+                GTK_BOX (w->places_box),
+                drive_row (w, i, drive_image (g_ptr_array_index (w->drives, i))),
+                FALSE, FALSE, 0);
         }
     }
   gtk_widget_show_all (w->places_box);
+  update_place_here (w);
 }
 
 static GtkWidget *

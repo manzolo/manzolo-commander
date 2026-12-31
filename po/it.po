@@ -2873,3 +2873,27 @@ msgstr "Nascondi il terminale: la sua shell continua (F12)"
 
 msgid "A command is still running in the terminal: closing the window stops it. Close again to do so."
 msgstr "Nel terminale c'è ancora un comando in esecuzione: chiudere la finestra lo ferma. Chiudi di nuovo per farlo."
+
+msgid "Not mounted"
+msgstr "Non montato"
+
+#, c-format
+msgid "%u of %u mounted"
+msgstr "%u su %u montate"
+
+#, c-format
+msgid "Power off “%s”, to unplug it: all its parts are unmounted first"
+msgstr "Spegni «%s» per staccarlo: prima vengono smontate tutte le sue partizioni"
+
+#, c-format
+msgid "Eject “%s”"
+msgstr "Espelli «%s»"
+
+msgid "It holds something"
+msgstr "Contiene qualcosa"
+
+msgid "It is empty"
+msgstr "È vuoto"
+
+msgid "What was deleted and can still be put back; File › Empty Wastebasket deletes it for good"
+msgstr "Ciò che è stato eliminato e si può ancora rimettere a posto; File › Svuota il cestino lo elimina per sempre"
