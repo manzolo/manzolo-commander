@@ -618,35 +618,14 @@ msgstr "%u trovati — %s"
 msgid "Find Files"
 msgstr "Trova file"
 
-msgid "report, or *.pdf;*.odt; empty: any"
-msgstr "relazione, oppure *.pdf;*.odt; vuoto: tutti"
-
-msgid "Containing _text:"
-msgstr "Che contiene il _testo:"
-
-msgid "empty: any file"
-msgstr "vuoto: qualsiasi file"
-
-msgid "_Match case in the text"
-msgstr "_Maiuscole/minuscole nel testo"
-
 msgid "_Hidden files too"
 msgstr "Anche i file _nascosti"
-
-msgid "_Go to It"
-msgstr "_Vai al file"
 
 msgid "_Stop"
 msgstr "_Ferma"
 
-msgid "_Search"
-msgstr "_Cerca"
-
 msgid "Searching…"
 msgstr "Cerco…"
-
-msgid "In:"
-msgstr "In:"
 
 msgid "Delete"
 msgstr "Elimina"
@@ -2924,3 +2903,252 @@ msgstr "%s — un clic mostra le sue partizioni"
 
 msgid "%s — a click hides its partitions"
 msgstr "%s — un clic nasconde le sue partizioni"
+
+msgid "_Keyboard Shortcuts"
+msgstr "S_corciatoie da tastiera"
+
+msgid "Find Files — %s"
+msgstr "Trova file — %s"
+
+msgid "Type some words: the files they are written in come here, each with its line."
+msgstr "Scrivi qualche parola: qui arrivano i file che la contengono, ognuno con la sua riga."
+
+msgid "Type a part of the name, or choose a kind: what is found comes here as you type."
+msgstr "Scrivi una parte del nome, o scegli un tipo: quello che si trova arriva qui mentre scrivi."
+
+msgid "Words written in the files"
+msgstr "Parole scritte nei file"
+
+msgid "report, or *.pdf;*.odt"
+msgstr "relazione, oppure *.pdf;*.odt"
+
+msgid "In the _Names"
+msgstr "Nei _nomi"
+
+msgid "In the _Files"
+msgstr "Nei _file"
+
+msgid "Only in the files named:"
+msgstr "Solo nei file chiamati:"
+
+msgid "any; or *.txt;*.md"
+msgstr "tutti; oppure *.txt;*.md"
+
+msgid "All"
+msgstr "Tutti"
+
+msgid "Folders"
+msgstr "Cartelle"
+
+msgid "Documents"
+msgstr "Documenti"
+
+msgid "Images"
+msgstr "Immagini"
+
+msgid "Music"
+msgstr "Musica"
+
+msgid "Videos"
+msgstr "Video"
+
+msgid "Any date"
+msgstr "Ogni data"
+
+msgid "Today"
+msgstr "Oggi"
+
+msgid "Last 7 days"
+msgstr "Ultimi 7 giorni"
+
+msgid "Last 30 days"
+msgstr "Ultimi 30 giorni"
+
+msgid "This year"
+msgstr "Quest'anno"
+
+msgid "Any size"
+msgstr "Ogni peso"
+
+msgid "Up to 1 MB"
+msgstr "Fino a 1 MB"
+
+msgid "Over 1 MB"
+msgstr "Oltre 1 MB"
+
+msgid "Over 100 MB"
+msgstr "Oltre 100 MB"
+
+msgid "Over 1 GB"
+msgstr "Oltre 1 GB"
+
+msgid "Hidden too"
+msgstr "Anche nascosti"
+
+msgid "Hidden files and folders too"
+msgstr "Anche i file e le cartelle nascosti"
+
+msgid "Match case in the text"
+msgstr "Distingui maiuscole e minuscole nel testo"
+
+msgid "F3, or Ctrl+Enter"
+msgstr "F3, oppure Ctrl+Invio"
+
+msgid "Open, or go into the folder"
+msgstr "Apri, o entra nella cartella"
+
+msgid "Open with the default program"
+msgstr "Apri con il programma predefinito"
+
+msgid "Copy to the other panel"
+msgstr "Copia nell'altro pannello"
+
+msgid "Move to the other panel"
+msgstr "Sposta nell'altro pannello"
+
+msgid "Rename many files at once"
+msgstr "Rinomina molti file insieme"
+
+msgid "Move to the wastebasket"
+msgstr "Sposta nel cestino"
+
+msgid "Delete for good"
+msgstr "Elimina per sempre"
+
+msgid "Put back what was deleted or renamed"
+msgstr "Rimetti a posto ciò che è stato eliminato o rinominato"
+
+msgid "Copy, cut and paste"
+msgstr "Copia, taglia e incolla"
+
+msgid "The properties of a file"
+msgstr "Le proprietà di un file"
+
+msgid "All that can be done with a file"
+msgstr "Tutto quello che si può fare con un file"
+
+msgid "The size of a folder: the room it takes"
+msgstr "Il peso di una cartella: lo spazio che occupa"
+
+msgid "Finding"
+msgstr "Trovare"
+
+msgid "Find files, in the folders inside too"
+msgstr "Trova file, anche nelle cartelle interne"
+
+msgid "Show only some names"
+msgstr "Mostra solo alcuni nomi"
+
+msgid "Jump to a name: type its first letters"
+msgstr "Salta a un nome: scrivi le prime lettere"
+
+msgid "Marking"
+msgstr "Marcare"
+
+msgid "Mark, and go to the next one"
+msgstr "Marca, e passa al successivo"
+
+msgid "Mark the one under the cursor"
+msgstr "Marca quello sotto il cursore"
+
+msgid "Mark all"
+msgstr "Marca tutto"
+
+msgid "Mark the others instead"
+msgstr "Marca gli altri al posto di questi"
+
+msgid "Going round"
+msgstr "Muoversi"
+
+msgid "The other panel"
+msgstr "L'altro pannello"
+
+msgid "The folder above"
+msgstr "La cartella superiore"
+
+msgid "Back"
+msgstr "Indietro"
+
+msgid "Forward"
+msgstr "Avanti"
+
+msgid "The home folder"
+msgstr "La cartella Home"
+
+msgid "Type a path"
+msgstr "Scrivi un percorso"
+
+msgid "Recent folders and bookmarks"
+msgstr "Cartelle recenti e segnalibri"
+
+msgid "Bookmark this folder"
+msgstr "Aggiungi la cartella ai segnalibri"
+
+msgid "Read the folder again"
+msgstr "Rileggi la cartella"
+
+msgid "Panels"
+msgstr "Pannelli"
+
+msgid "One panel, or two"
+msgstr "Un pannello, o due"
+
+msgid "The same folder in the other panel"
+msgstr "La stessa cartella nell'altro pannello"
+
+msgid "New tab"
+msgstr "Nuova scheda"
+
+msgid "Close the tab"
+msgstr "Chiudi la scheda"
+
+msgid "The next tab, the one before"
+msgstr "La scheda successiva, la precedente"
+
+msgid "What one sees"
+msgstr "Cosa si vede"
+
+msgid "Preview in the other panel"
+msgstr "Anteprima nell'altro pannello"
+
+msgid "Preview below the panels"
+msgstr "Anteprima sotto i pannelli"
+
+msgid "Preview on the whole screen"
+msgstr "Anteprima a tutto schermo"
+
+msgid "Hidden files"
+msgstr "File nascosti"
+
+msgid "Large icons, with one panel"
+msgstr "Icone grandi, con un pannello"
+
+msgid "Full screen"
+msgstr "Schermo intero"
+
+msgid "The program"
+msgstr "Il programma"
+
+msgid "The menus"
+msgstr "I menu"
+
+msgid "Terminal under the panels"
+msgstr "Terminale sotto i pannelli"
+
+msgid "Terminal in a window of its own"
+msgstr "Terminale in una finestra a parte"
+
+msgid "These shortcuts"
+msgstr "Queste scorciatoie"
+
+msgid "Keyboard Shortcuts"
+msgstr "Scorciatoie da tastiera"
+
+msgid "What you want to do, or a key"
+msgstr "Cosa vuoi fare, oppure un tasto"
+
+msgid "No shortcut for that"
+msgstr "Nessuna scorciatoia per questo"
+
+msgid "Find files (Alt+F7)"
+msgstr "Trova file (Alt+F7)"

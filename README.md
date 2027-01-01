@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.38.0: the two panels, the file operations and the plugin
+This is version 0.39.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -27,6 +27,11 @@ icons of the bar follow it), the colours, and Manzolo Icons (when the
 [icon theme](https://github.com/manzolo/manzolo-icons) is installed).
 *View › Activity Log* lists what was copied, moved, deleted, renamed or
 compressed, and what failed.
+
+![Find Files: what was found by folder, and the file chosen at the side](docs/screenshots/find.png)
+
+**Find Files (Alt+F7).** It looks while one types, in the names or in what is
+written in the files; Enter takes the panel to the one chosen.
 
 ![One panel, with the places at its side](docs/screenshots/single-panel.png)
 
@@ -212,13 +217,22 @@ them again.
   then the size, and the total of the marked rows includes it. Links are
   counted as links, never followed; folders that cannot be read are left
   out and said so. Kept while the panel stays in that folder
-- Find Files (Alt+F7 or Ctrl+Shift+F, *Tools › Find Files…*): under the
-  folder of the active panel, by name (`report`, or `*.pdf;*.odt`), by what
-  is written in the file, or both. It works in the background and can be
-  stopped; Enter on a result takes the panel there, with the cursor on the
-  file, and opening the window again shows the results as they were. Links
-  to folders are not followed. The text is looked for in every file as it is
-  (UTF-8 and Latin-1): not inside a PDF, an ODT or an archive
+- Find Files (Alt+F7 or Ctrl+Shift+F, the lens of the toolbar, *Tools › Find
+  Files…*): a window of its own that looks under the folder of the active
+  panel while one types, by name (`report`, or `*.pdf;*.odt`) or by what is
+  written in the files, each then with its line. What is found is grouped by
+  folder, the letters sought in colour, the file chosen shown at the side.
+  Buttons choose the kind (folders, documents, images, music, videos,
+  archives), the date and the size. The arrows move in the list while one
+  types; Enter takes the panel there, with the cursor on the file, F3 or
+  Ctrl+Enter opens it, and opening the window again shows the results as they
+  were. Links to folders are not followed. The text is looked for in every
+  file as it is (UTF-8 and Latin-1): not inside a PDF, an ODT or an archive
+- All the keys in a window (F1, *Help › Keyboard Shortcuts*), with a field to
+  look for one by what it does
+- Without the mouse: Alt pressed and let go opens the menus, and again closes
+  them; the Menu key, or Shift+F10, opens what can be done with the file at
+  the cursor, beside it
 - A filter (Ctrl+F, *View › Filter…*): a field under the list, where typing
   leaves only the names that contain it (`*.pdf;*.odt` for kinds). The arrows
   move the cursor meanwhile, Enter goes to the list, Esc shows every row
@@ -354,6 +368,9 @@ them again.
 | F12 | The terminal under the panels: show, go into it, hide |
 | Shift+F12 | Terminal here, in a window of its own |
 | Alt+F7 or Ctrl+Shift+F | Find files |
+| F1 | All the keys |
+| Alt | The menus; not in the terminal, where it is for what runs there |
+| Menu or Shift+F10 | What can be done with the file at the cursor |
 | F10 or Ctrl+Q | Quit |
 | Ctrl+H | Hidden files |
 | F9 | Preview |
@@ -965,6 +982,7 @@ src/activity.c        bounded, timestamped session activity (no disk storage)
 src/bookmarks.c       the bookmarks: kept, read back, reordered
 src/operations.c      copy, move, delete and the wastebasket, on any pair of providers
 src/search.c, src/searchdialog.c   finding files, and its window
+src/shortcuts.c, src/altmenu.c     the window with the keys, the menus with Alt
 src/namematch.c       names chosen by what one types
 src/multirename.c, src/renamedialog.c   new names for many files
 src/foldersync.c, src/syncdialog.c   comparing two folders

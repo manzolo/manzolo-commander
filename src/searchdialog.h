@@ -2,19 +2,24 @@
 #ifndef MANZOLO_COMMANDER_SEARCHDIALOG_H
 #define MANZOLO_COMMANDER_SEARCHDIALOG_H
 
-#include <gtk/gtk.h>
+#include "mc-plugin.h"
 
 typedef struct _McSearchDialog McSearchDialog;
 
-/* `go` is called with the location of the result chosen. */
+typedef struct {
+  /* The panel goes where the file is, with the cursor on it. */
+  void (*go)   (const gchar *uri, gpointer data);
+  /* As Enter would do in a panel. */
+  void (*open) (const McEntry *entry, gpointer data);
+} McSearchActions;
+
 McSearchDialog *mc_search_dialog_new  (GtkWindow *parent,
-                                       void (*go) (const gchar *uri,
-                                                   gpointer data),
+                                       const McSearchActions *actions,
                                        gpointer data);
 void            mc_search_dialog_free (McSearchDialog *dialog);
 
-/* Shows it, to look under `folder_uri`. What it found before is still
- * there: closing it only hides it. */
+/* Shows it, to look under `folder_uri`. Closing it only hides it: from a
+ * folder inside the one searched before, what it found is still there. */
 void mc_search_dialog_show (McSearchDialog *dialog, const gchar *folder_uri,
                             gboolean hidden);
 

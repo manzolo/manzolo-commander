@@ -3,6 +3,7 @@
 #include <glib/gstdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "namematch.h"
 #include "search.h"
@@ -103,6 +104,123 @@ search (const gchar *names, const gchar *text, gboolean match_case,
     g_assert_cmpstr (found_, ==, expected); \
     g_free (found_); \
   } G_STMT_END
+
+/* Chosen by kind, date and size; and the line a text is in. */
+static gboolean
+on_line (const McEntry *entry, gpointer data)
+{
+  gchar *line = mc_search_get_line ();
+
+  g_string_append_printf (data, "%s=%s;", entry->name, line);
+  g_free (line);
+  return TRUE;
+}
+
+static gchar *
+filtered (const gchar *relative, McSearchOptions options)
+{
+  GString *text = g_string_new (NULL);
+  gchar   *path = g_build_filename (root, relative, NULL);
+  gchar   *uri = g_filename_to_uri (path, NULL, NULL);
+
+  g_assert_true (mc_search (uri, &options, on_line, NULL, text, NULL, NULL,
+                            NULL));
+  g_free (uri);
+  g_free (path);
+  return g_string_free (text, FALSE);
+}
+
+#define FILTERED(expected, folder, ...) \
+  G_STMT_START { \
+    gchar *got_ = filtered (folder, (McSearchOptions) { __VA_ARGS__ }); \
+    g_assert_cmpstr (got_, ==, expected); \
+    g_free (got_); \
+  } G_STMT_END
+
+static void
+remove_all (const gchar *path)
+{
+  GDir        *dir = g_dir_open (path, 0, NULL);
+  const gchar *name;
+
+  while (dir != NULL && (name = g_dir_read_name (dir)) != NULL)
+    {
+      gchar *inside = g_build_filename (path, name, NULL);
+
+      remove_all (inside);
+      g_free (inside);
+    }
+  if (dir != NULL)
+    g_dir_close (dir);
+  g_remove (path);
+}
+
+static void
+test_filters (void)
+{
+  static const gchar *const all[] = {
+    "a.pdf", "b.odt", "c.png", "d.mp3", "e.mp4", "f.zip", "g.tar.gz", "h.txt",
+    "i.bin"
+  };
+  struct utimbuf old = { 1000000000, 1000000000 };
+  gchar         *path;
+  GString       *line = g_string_new (NULL);
+  gchar         *whole = root;
+  gsize          i;
+
+  root = g_dir_make_tmp ("manzolo-commander-search-XXXXXX", NULL);
+  for (i = 0; i < G_N_ELEMENTS (all); i++)
+    {
+      gchar *name = g_strconcat ("kinds/", all[i], NULL);
+
+      write_bytes (name, "0123456789", i == 0 ? 10 : 5);
+      g_free (name);
+    }
+  write_bytes ("kinds/sub/j.jpg", "x", 1);
+#define K "kinds"
+  FILTERED ("sub=(null);", K, .kind = MC_KIND_FOLDER);
+  FILTERED ("a.pdf=(null);b.odt=(null);h.txt=(null);", K,
+            .kind = MC_KIND_DOCUMENT);
+  FILTERED ("c.png=(null);j.jpg=(null);", K, .kind = MC_KIND_IMAGE);
+  FILTERED ("d.mp3=(null);", K, .kind = MC_KIND_AUDIO);
+  FILTERED ("e.mp4=(null);", K, .kind = MC_KIND_VIDEO);
+  FILTERED ("f.zip=(null);g.tar.gz=(null);", K, .kind = MC_KIND_ARCHIVE);
+  /* the sizes: a folder has none */
+  FILTERED ("a.pdf=(null);", K, .min_size = 6);
+  FILTERED ("j.jpg=(null);", K, .max_size = 4);
+  /* the date */
+  path = g_build_filename (root, "kinds/c.png", NULL);
+  g_assert_cmpint (g_utime (path, &old), ==, 0);
+  g_free (path);
+  FILTERED ("j.jpg=(null);", K, .kind = MC_KIND_IMAGE, .since = 1000000001);
+  FILTERED ("c.png=(null);j.jpg=(null);", K, .kind = MC_KIND_IMAGE,
+            .since = 1000000000);
+
+  /* the line, without what is round it; cut when long, never in a letter;
+   * and of an old file, in Latin-1 */
+  write_bytes ("lines/a.txt", "first\n\tthe Needle here \r\nlast", -1);
+  FILTERED ("a.txt=the Needle here;", "lines", .text = "needle");
+  write_bytes ("lines/a.txt", "citt\xe0 vecchia", -1);
+  FILTERED ("a.txt=citt\xc3\xa0 vecchia;", "lines", .text = "vecchia");
+  for (i = 0; i < 300; i++)
+    g_string_append (line, "\xc3\xa8");
+  g_string_insert (line, 300, "needle");
+  write_bytes ("lines/a.txt", line->str, -1);
+  {
+    gchar *got = filtered ("lines", (McSearchOptions) { .text = "needle" });
+
+    g_assert_nonnull (strstr (got, "needle"));
+    g_assert_true (g_utf8_validate (got, -1, NULL));
+    g_assert_cmpuint (strlen (got), <, 220);
+    g_assert_null (strstr (got, "\xef\xbf\xbd"));
+    g_assert_null (strstr (got, "\xc3\x83"));     /* read as Latin-1 */
+    g_free (got);
+  }
+  g_string_free (line, TRUE);
+  remove_all (root);
+  g_free (root);
+  root = whole;
+}
 
 static void
 test_by_name (void)
@@ -243,6 +361,7 @@ main (int argc, char **argv)
 #endif
   g_test_add_func ("/search/names", test_names);
   g_test_add_func ("/search/by-name", test_by_name);
+  g_test_add_func ("/search/filters", test_filters);
   g_test_add_func ("/search/by-text", test_by_text);
   g_test_add_func ("/search/across-blocks", test_across_blocks);
   g_test_add_func ("/search/errors", test_errors);

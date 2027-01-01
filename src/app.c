@@ -376,6 +376,40 @@ static const gchar STYLE[] =
     "  background-color: alpha(@theme_selected_bg_color, 0.16); }"
     ".mc-chips button:hover { "
     "  background-color: alpha(@theme_selected_bg_color, 0.32); }"
+    ".mc-chips button:checked { font-weight: 600; "
+    "  color: @theme_selected_fg_color; "
+    "  background-color: @theme_selected_bg_color; }"
+    ".mc-chips button:disabled { opacity: 0.45; }"
+    /* the window that finds files */
+    ".mc-find-head { padding: 10px 12px 8px; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.16); }"
+    ".mc-find-head entry { min-height: 32px; border-radius: 5px; "
+    "  background-image: none; box-shadow: none; "
+    "  background-color: @theme_base_color; color: @theme_fg_color; "
+    "  border: 1px solid alpha(@theme_selected_bg_color, 0.50); }"
+    ".mc-find-head entry:focus { border-color: @theme_selected_bg_color; "
+    "  box-shadow: inset 0 0 0 1px @theme_selected_bg_color; }"
+    ".mc-find-head entry selection { color: @theme_selected_fg_color; "
+    "  background-color: @theme_selected_bg_color; }"
+    ".mc-find-head .mc-choice { margin: 0; }"
+    ".mc-find-head .mc-choice > button { padding: 5px 12px; }"
+    ".mc-find-filters { margin: 0; padding: 7px 12px; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.06); "
+    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.10); }"
+    ".mc-find-hint { opacity: 0.55; }"
+    /* the window with the keys */
+    "#shortcuts-list row { padding: 4px 14px; }"
+    "#shortcuts-list row:hover { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.07); }"
+    ".mc-keys-section { padding: 14px 14px 4px; font-weight: 700; "
+    "  font-size: 0.92em; "
+    "  color: mix(@theme_selected_bg_color, @theme_fg_color, 0.45); }"
+    ".mc-keycap { padding: 1px 8px; min-height: 20px; border-radius: 5px; "
+    "  font-size: 0.90em; "
+    "  background-color: alpha(@theme_selected_bg_color, 0.14); "
+    "  border-bottom: 2px solid alpha(@theme_selected_bg_color, 0.35); }"
+    ".mc-find-foot { padding: 6px 12px; }"
+    ".mc-find-foot button { padding: 3px 12px; min-height: 22px; }"
     ".mc-preview-title { font-weight: 600; }"
     ".mc-preview-name { color: alpha(@theme_fg_color, 0.70); }"
     ".mc-preview-head button { padding: 0 2px; min-height: 20px; min-width: 20px; }";
@@ -969,6 +1003,8 @@ setup_menubar (GtkApplication *app)
     { N_ ("_Terminal Here"), "win.terminal" },
   };
   static const MenuItem help_items[] = {
+    { N_ ("_Keyboard Shortcuts"), "win.shortcuts" },
+    { NULL },
     { N_ ("Loaded _Plugins"), "app.plugins" },
     { N_ ("_About"), "app.about" },
   };
@@ -996,6 +1032,7 @@ setup_shortcuts (GtkApplication *app)
     const gchar *action;
     const gchar *accels[3];
   } shortcuts[] = {
+    { "win.shortcuts", { "F1" } },
     { "win.rename", { "F2", "<Shift>F6" } },
     { "win.view", { "F3" } },
     { "win.edit", { "F4" } },

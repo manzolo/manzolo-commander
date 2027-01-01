@@ -287,6 +287,19 @@ scene_single_panel() {
   stop
 }
 
+scene_find() {                 # finding files, the one chosen at the side
+  settings "$HOME" "$HOME/Documents" ""
+  start
+  window_action find
+  xdotool type la
+  sleep 1.2
+  key Down
+  key Down
+  wait=1.5 shoot find
+  key Escape
+  stop
+}
+
 scene_large_icons() {          # one panel, as a grid of large icons
   cp Pictures/2026/summer/lake.jpg Pictures/trip/lake.jpg
   cp Documents/manual.pdf Pictures/trip/route.pdf
@@ -389,7 +402,7 @@ scene_ssh() {
   stop
 }
 
-scenes="panels dark single_panel large_icons disk_usage archive_preview archives compress
+scenes="panels dark find single_panel large_icons disk_usage archive_preview archives compress
   pdf thumbnail media git links ssh"
 
 Xvfb :7 -screen 0 1400x900x24 >/dev/null 2>&1 &

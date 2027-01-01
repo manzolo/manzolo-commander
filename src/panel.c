@@ -2709,6 +2709,11 @@ on_view_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
         }
       break;
 
+    /* Shift+F10 is the key of the menu where the keyboard has none. */
+    case GDK_KEY_F10:
+      if (modifiers != GDK_SHIFT_MASK)
+        break;
+      /* fall through */
     case GDK_KEY_Menu:
       if (p->callbacks.context_menu != NULL)
         p->callbacks.context_menu (p, NULL, p->callbacks.user_data);
@@ -2981,6 +2986,77 @@ mc_panel_get_cursor_entry (McPanel *p)
   GtkTreeIter iter;
 
   return cursor_iter (p, &iter) ? entry_at (p, &iter) : NULL;
+}
+
+/* The list scrolled at once to where `top`, as high as `height`, is in sight:
+ * GTK's own way goes there little by little, and a menu would open where the
+ * row is passing. Also stops such a move. */
+static void
+bring_in_sight (GtkWidget *widget, gint top, gint height)
+{
+  GtkAdjustment *bar = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (widget));
+  gdouble        at = gtk_adjustment_get_value (bar);
+  gdouble        page = gtk_adjustment_get_page_size (bar);
+
+  if (top + height > at + page)
+    at = top + height - page;
+  if (top < at)
+    at = top;
+  gtk_adjustment_set_value (bar, at);
+}
+
+static void
+row_area (McPanel *p, GtkTreePath *path, GdkRectangle *area)
+{
+  GtkTreeView *view = GTK_TREE_VIEW (p->view);
+
+  gtk_tree_view_get_background_area (view, path,
+                                     gtk_tree_view_get_column (view, 0), area);
+}
+
+/* A menu asked for with the keyboard opens on what it is about, not in the
+ * middle: see panel.h. */
+GtkWidget *
+mc_panel_get_cursor_place (McPanel *p, GdkRectangle *place)
+{
+  GtkWidget   *widget = p->icons ? p->grid : p->view;
+  GtkTreePath *path = NULL;
+  GtkTreeIter  iter;
+  gint         x, y;
+
+  *place = (GdkRectangle) { 0, 0, 1, 1 };
+  if (!cursor_iter (p, &iter))
+    return widget;
+  path = gtk_tree_model_get_path (GTK_TREE_MODEL (p->store), &iter);
+  if (p->icons)
+    {
+      GtkIconView   *grid = GTK_ICON_VIEW (widget);
+      GtkAdjustment *bar = gtk_scrollable_get_vadjustment (
+          GTK_SCROLLABLE (widget));
+
+      gtk_icon_view_get_cell_rect (grid, path, NULL, place);
+      bring_in_sight (widget, place->y + (gint) gtk_adjustment_get_value (bar),
+                      place->height);
+      gtk_icon_view_get_cell_rect (grid, path, NULL, place);
+    }
+  else
+    {
+      GtkTreeView *view = GTK_TREE_VIEW (widget);
+
+      row_area (p, path, place);
+      gtk_tree_view_convert_bin_window_to_tree_coords (view, place->x,
+                                                       place->y, &x, &y);
+      bring_in_sight (widget, y, place->height);
+      row_area (p, path, place);
+      gtk_tree_view_convert_bin_window_to_widget_coords (view, place->x,
+                                                         place->y, &x, &y);
+      /* from the name, its icon left in sight */
+      place->x = x + 28;
+      place->y = y;
+      place->width = MAX (place->width - 28, 1);
+    }
+  gtk_tree_path_free (path);
+  return widget;
 }
 
 /* ---- the strip with the path --------------------------------------------- */

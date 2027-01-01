@@ -608,6 +608,7 @@ list_of (gint side)
 static void
 press_modified_key (gint side, guint keyval, GdkModifierType modifiers)
 {
+  gboolean mnemonics;
   GtkWidget *list = list_of (side);
   GdkEvent  *event = gdk_event_new (GDK_KEY_PRESS);
   GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
@@ -631,7 +632,16 @@ press_modified_key (gint side, guint keyval, GdkModifierType modifiers)
       event->key.group = keys[0].group;
     }
   g_free (keys);
+  /* Without a keymap (Broadway in a container) Ctrl+V and the Alt+V of a
+   * menu are one key for GTK, and which of the two is meant changes from run
+   * to run: only the shortcut is. */
+  g_object_get (gtk_settings_get_default (), "gtk-enable-mnemonics",
+                &mnemonics, NULL);
+  g_object_set (gtk_settings_get_default (), "gtk-enable-mnemonics", FALSE,
+                NULL);
   gtk_widget_event (window (), event);
+  g_object_set (gtk_settings_get_default (), "gtk-enable-mnemonics",
+                mnemonics, NULL);
   gdk_event_free (event);
 }
 
@@ -948,7 +958,7 @@ toolbar_icons_found (void)
           all = FALSE;
         }
     }
-  return all && buttons == 19;
+  return all && buttons == 20;
 }
 
 static GtkWidget *
@@ -1038,6 +1048,18 @@ test_preview_box_resize (GtkWidget *frame)
                           gtk_paned_get_position (GTK_PANED (split)) - 35);
   wait_ms (250);
   check_box_height (frame, height);
+
+  /* F1, the key itself: the window with all of them */
+  {
+    GtkWidget *keys;
+
+    press_key (1, GDK_KEY_F1);
+    keys = g_object_get_data (G_OBJECT (window ()), "mc-shortcuts");
+    CHECK (keys != NULL);
+    if (keys != NULL)
+      gtk_widget_destroy (keys);
+    wait_ms (100);
+  }
 
   /* Both toggles stay on, but only F9 loads and displays a preview. */
   press_key (1, GDK_KEY_F9);
@@ -4473,7 +4495,7 @@ test_menus (void)
     "app.drive-bar", "app.activity-log", "app.column-ext", "app.column-size",
     "app.column-modified", "app.column-permissions", "win.select-all",
     "win.filter", "win.refresh", "win.fullscreen", "win.find",
-    "win.multi-rename", "win.compare", "win.terminal", "win.shell",
+    "win.shortcuts", "win.multi-rename", "win.compare", "win.terminal", "win.shell",
     "app.plugins",
     "app.about", "app.preferences", "win.clip-cut", "win.clip-copy",
     "win.clip-paste", "app.single-panel", "app.icons-view",

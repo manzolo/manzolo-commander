@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.38.0',
+  version: '0.39.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -99,6 +99,7 @@ engine_dep = declare_dependency(
 
 # Everything else but main() is a library too, so that the tests can link it.
 core = static_library('commander-core',
+  'src/altmenu.c',
   'src/app.c',
   'src/preferences.c',
   'src/filemanager1.c',
@@ -110,6 +111,7 @@ core = static_library('commander-core',
   'src/properties.c',
   'src/renamedialog.c',
   'src/searchdialog.c',
+  'src/shortcuts.c',
   'src/sheet.c',
   'src/shellpane.c',
   'src/syncdialog.c',
@@ -375,6 +377,7 @@ install_data(
   'data' / 'toolbar' / 'delete.svg',
   'data' / 'toolbar' / 'edit.svg',
   'data' / 'toolbar' / 'extract.svg',
+  'data' / 'toolbar' / 'find.svg',
   'data' / 'toolbar' / 'forward.svg',
   'data' / 'toolbar' / 'hidden.svg',
   'data' / 'toolbar' / 'home.svg',

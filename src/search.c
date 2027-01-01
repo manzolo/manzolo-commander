@@ -14,6 +14,7 @@ typedef struct {
   gboolean      ascii;          /* the text is: any encoding will do */
   gsize         overlap;        /* between two blocks, not to cut it */
   gboolean      hidden;
+  const McSearchOptions *options;
   gboolean    (*found) (const McEntry *entry, gpointer data);
   void        (*entering) (const gchar *folder_uri, gpointer data);
   gpointer      data;
@@ -24,23 +25,81 @@ typedef struct {
 
 /* ---- the text of a file -------------------------------------------------- */
 
+/* The line of the last file whose text was found, for `found` to ask. */
+static GPrivate line_found = G_PRIVATE_INIT (g_free);
+
+#define BEFORE 40               /* bytes of the line kept before the text */
+#define LINE   200              /* and in all */
+
+static void
+keep_line (const gchar *block, gsize length, gint from, gint to)
+{
+  gsize  start = from, end = to;
+  gchar *valid, *text;
+
+  while (start > 0 && from - start < BEFORE && block[start - 1] != '\n' &&
+         block[start - 1] != '\r')
+    start--;
+  /* not from the middle of a letter */
+  while (start < (gsize) from && ((guchar) block[start] & 0xc0) == 0x80)
+    start++;
+  while (end < length && end - start < LINE && block[end] != '\n' &&
+         block[end] != '\r')
+    end++;
+  while (end > (gsize) to && end < length &&
+         ((guchar) block[end] & 0xc0) == 0x80)
+    end--;
+  if (g_utf8_validate (block + start, end - start, NULL))
+    valid = g_strndup (block + start, end - start);
+  else
+    {
+      valid = g_convert (block + start, end - start, "UTF-8", "ISO-8859-1",
+                         NULL, NULL, NULL);
+      if (valid == NULL)
+        valid = g_utf8_make_valid (block + start, end - start);
+    }
+  for (text = valid; *text != '\0'; text++)
+    if (g_ascii_iscntrl (*text))
+      *text = ' ';
+  g_private_replace (&line_found, g_strdup (g_strstrip (valid)));
+  g_free (valid);
+}
+
+gchar *
+mc_search_get_line (void)
+{
+  return g_strdup (g_private_get (&line_found));
+}
+
+static gboolean
+match_in (const GRegex *regex, const gchar *block, gsize length)
+{
+  GMatchInfo *info = NULL;
+  gboolean    has = g_regex_match_full (regex, block, length, 0, 0, &info,
+                                        NULL);
+  gint        from, to;
+
+  if (has && g_match_info_fetch_pos (info, 0, &from, &to))
+    keep_line (block, length, from, to);
+  g_match_info_free (info);
+  return has;
+}
+
 static gboolean
 block_has_text (const Search *s, const gchar *block, gsize length)
 {
   gboolean has;
 
   if (s->ascii || g_utf8_validate (block, length, NULL))
-    has = g_regex_match_full (s->utf8, block, length, 0, 0, NULL, NULL);
+    has = match_in (s->utf8, block, length);
   else
     {
       gchar *valid = g_utf8_make_valid (block, length);
 
-      has = g_regex_match_full (s->utf8, valid, -1, 0, 0, NULL, NULL);
+      has = match_in (s->utf8, valid, strlen (valid));
       g_free (valid);
     }
-  return has || (s->latin1 != NULL &&
-                 g_regex_match_full (s->latin1, block, length, 0, 0, NULL,
-                                     NULL));
+  return has || (s->latin1 != NULL && match_in (s->latin1, block, length));
 }
 
 /* FALSE too if it cannot be read (counted). A file of no bytes has no text,
@@ -105,6 +164,93 @@ prepare_text (Search *s, const McSearchOptions *options, GError **error)
   return s->utf8 != NULL;
 }
 
+/* ---- what one chooses by, besides the name ---------------------------------- */
+
+static gboolean
+is_one_of (const gchar *type, const gchar *const *kinds)
+{
+  for (; *kinds != NULL; kinds++)
+    if (g_content_type_is_a (type, *kinds))
+      return TRUE;
+  return FALSE;
+}
+
+gboolean
+mc_entry_is_kind (const McEntry *entry, McKind kind)
+{
+  static const gchar *const documents[] = {
+    "text/plain", "text/html", "application/pdf", "application/rtf",
+    "application/msword", "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint", "application/epub+zip",
+    "application/postscript", "image/vnd.djvu", NULL
+  };
+  static const gchar *const archives[] = {
+    "application/zip", "application/x-tar", "application/x-7z-compressed",
+    "application/vnd.rar", "application/x-rar", "application/gzip",
+    "application/x-gzip", "application/x-bzip2", "application/x-bzip",
+    "application/x-xz", "application/zstd", "application/x-cd-image",
+    "application/x-compressed-tar", "application/x-xz-compressed-tar",
+    "application/x-bzip-compressed-tar", "application/x-bzip2-compressed-tar",
+    "application/x-zstd-compressed-tar", "application/vnd.debian.binary-package",
+    NULL
+  };
+  gchar   *type, *mime;
+  gboolean is;
+
+  if (kind == MC_KIND_ANY)
+    return TRUE;
+  if (entry->is_dir || kind == MC_KIND_FOLDER)
+    return entry->is_dir && kind == MC_KIND_FOLDER;
+  type = entry->content_type != NULL
+             ? g_strdup (entry->content_type)
+             : g_content_type_guess (entry->name, NULL, 0, NULL);
+  mime = g_content_type_get_mime_type (type);
+  if (mime == NULL)
+    mime = g_strdup ("application/octet-stream");
+  /* ODT, DOCX and EPUB are zips too: a document is never an archive */
+  is = is_one_of (type, documents) ||
+       g_str_has_prefix (mime, "application/vnd.oasis.opendocument.") ||
+       g_str_has_prefix (mime, "application/vnd.openxmlformats-officedocument.");
+  switch (kind)
+    {
+    case MC_KIND_DOCUMENT:
+      break;
+    case MC_KIND_IMAGE:
+      is = !is && g_str_has_prefix (mime, "image/");
+      break;
+    case MC_KIND_AUDIO:
+      is = g_str_has_prefix (mime, "audio/");
+      break;
+    case MC_KIND_VIDEO:
+      is = g_str_has_prefix (mime, "video/");
+      break;
+    default:
+      is = !is && is_one_of (type, archives);
+      break;
+    }
+  g_free (mime);
+  g_free (type);
+  return is;
+}
+
+/* Before the text is looked for: all this is known without opening it. */
+static gboolean
+is_wanted (const Search *s, const McEntry *entry)
+{
+  const McSearchOptions *o = s->options;
+
+  if (entry->is_hidden && !s->hidden)
+    return FALSE;
+  if (o->since != 0 && entry->mtime < o->since)
+    return FALSE;
+  if ((o->min_size > 0 || o->max_size > 0) &&
+      (entry->is_dir || entry->size < o->min_size ||
+       (o->max_size > 0 && entry->size > o->max_size)))
+    return FALSE;
+  return mc_name_match_test (s->names, entry->name) &&
+         mc_entry_is_kind (entry, o->kind);
+}
+
 /* ---- the folders ---------------------------------------------------------- */
 
 static gint
@@ -135,8 +281,7 @@ look_into (Search *s, const gchar *uri, GError **error)
 
       if (g_cancellable_is_cancelled (s->cancellable))
         break;
-      if ((entry->is_hidden && !s->hidden) ||
-          !mc_name_match_test (s->names, entry->name) ||
+      if (!is_wanted (s, entry) ||
           (s->utf8 != NULL && (entry->is_dir || !file_has_text (s, entry))))
         continue;
       if (!s->found (entry, s->data))
@@ -172,6 +317,8 @@ mc_search (const gchar *folder_uri, const McSearchOptions *options,
   s.entering = entering;
   s.data = data;
   s.hidden = options->hidden;
+  s.options = options;
+  g_private_replace (&line_found, NULL);
   s.cancellable = cancellable;
   ok = prepare_text (&s, options, error);
   if (ok)

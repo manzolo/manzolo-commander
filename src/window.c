@@ -26,6 +26,8 @@
 #include "remote.h"
 #include "renamedialog.h"
 #include "searchdialog.h"
+#include "shortcuts.h"
+#include "altmenu.h"
 #include "settings.h"
 #include "sheet.h"
 #include "syncdialog.h"
@@ -3016,13 +3018,34 @@ on_search_go (const gchar *uri, gpointer user_data)
   mc_window_show_location (w->window, -1, uri, TRUE, FALSE);
 }
 
+static void open_with_default (McWindow *w, const McEntry *entry);
+
+static void
+on_search_open (const McEntry *entry, gpointer user_data)
+{
+  McWindow *w = user_data;
+  gchar    *inside = entry->is_dir ? g_strdup (entry->uri)
+                                   : mc_vfs_enter (entry);
+
+  if (inside != NULL)
+    {
+      gtk_window_present (GTK_WINDOW (w->window));
+      mc_panel_set_location (active_panel (w), inside);
+      mc_panel_grab_focus (active_panel (w));
+    }
+  else
+    open_with_default (w, entry);
+  g_free (inside);
+}
+
 gpointer
 mc_window_get_search (GtkWidget *window)
 {
+  static const McSearchActions actions = { on_search_go, on_search_open };
   McWindow *w = get_data (window);
 
   if (w->search == NULL)
-    w->search = mc_search_dialog_new (GTK_WINDOW (w->window), on_search_go, w);
+    w->search = mc_search_dialog_new (GTK_WINDOW (w->window), &actions, w);
   return w->search;
 }
 
@@ -3061,6 +3084,13 @@ on_find (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (here != NULL)
     mc_search_dialog_show (mc_window_get_search (w->window), here,
                            settings_get ()->show_hidden);
+}
+
+/* F1: all the keys. */
+static void
+on_shortcuts (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  mc_shortcuts_show (GTK_WINDOW (((McWindow *) user_data)->window));
 }
 
 /* F7 and Shift+F4: something new in the active panel's folder. */
@@ -3368,8 +3398,6 @@ say_it_is_a_copy (McWindow *w, const McEntry *entry)
   g_free (name);
 }
 
-static void
-open_with_default (McWindow *w, const McEntry *entry);
 
 static void
 open_the_copy (McWindow *w, const McEntry *entry, gpointer data)
@@ -4729,6 +4757,20 @@ on_full_preview_changed (GSimpleAction *action, GVariant *state,
   set_full_preview (user_data, g_variant_get_boolean (state));
 }
 
+/* Alt opens the menus; not behind a question, nor with only the preview on
+ * the screen. In the terminal it is for what runs there. */
+static gboolean
+may_open_menus (gpointer user_data)
+{
+  McWindow *w = user_data;
+
+#ifdef G_OS_UNIX
+  if (shell_shown (w) && mc_shell_pane_has_focus (w->shell))
+    return FALSE;
+#endif
+  return !is_asking (w) && !w->full;
+}
+
 /* With the panels out of sight no key may act on their files: only those of
  * the preview, those that leave, and Quit. */
 static gboolean
@@ -4972,6 +5014,7 @@ static const GActionEntry window_actions[] = {
   { "multi-rename", on_multi_rename },
   { "undo-delete", on_undo_delete },
   { "find", on_find },
+  { "shortcuts", on_shortcuts },
   { "terminal", on_terminal },
   { "shell", NULL, NULL, "false", on_shell_changed },
   { "terminal-in", on_terminal_in },
@@ -5457,9 +5500,16 @@ on_context_menu (McPanel *panel, const GdkEvent *event, gpointer user_data)
   if (event != NULL)
     gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), event);
   else
-    gtk_menu_popup_at_widget (GTK_MENU (w->context_menu),
-                              mc_panel_get_widget (panel),
-                              GDK_GRAVITY_CENTER, GDK_GRAVITY_CENTER, NULL);
+    {
+      GdkRectangle place;
+      GtkWidget   *list = mc_panel_get_cursor_place (panel, &place);
+
+      /* Under the row, or over it where there is no room. */
+      gtk_menu_popup_at_rect (GTK_MENU (w->context_menu),
+                              gtk_widget_get_window (list), &place,
+                              GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST,
+                              NULL);
+    }
 }
 
 GMenuModel *
@@ -5877,6 +5927,8 @@ build_toolbar (McWindow *w)
     { NULL },
     { "open", N_ ("Open (F3)"), "win.view" },
     { "edit", N_ ("Edit (F4)"), "win.edit" },
+    { NULL },
+    { "find", N_ ("Find files (Alt+F7)"), "win.find" },
     { NULL },
     { "hidden", N_ ("Hidden files (Ctrl+H)"), "app.show-hidden", TRUE },
     { "single-panel", N_ ("One panel, with the places at its side (Ctrl+P)"),
@@ -8069,6 +8121,7 @@ mc_window_new (GtkApplication *app)
                                    G_N_ELEMENTS (window_actions), w);
   g_signal_connect (w->window, "window-state-event",
                     G_CALLBACK (on_window_state), NULL);
+  mc_alt_menu_attach (w->window, may_open_menus, w);
   g_signal_connect (w->window, "key-press-event",
                     G_CALLBACK (on_window_key), w);
   g_signal_connect (w->window, "delete-event", G_CALLBACK (on_delete_event),

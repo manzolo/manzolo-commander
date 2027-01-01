@@ -206,5 +206,8 @@ void mc_panel_set_active (McPanel *panel, gboolean active);
 /* The entry under the cursor; NULL on ".." or in an empty folder. Owned by
  * the panel, valid until it reloads. */
 const McEntry *mc_panel_get_cursor_entry (McPanel *panel);
+/* Where the row at the cursor is, in the widget returned (the list, or the
+ * icons); brought in sight if it was not. */
+GtkWidget *mc_panel_get_cursor_place (McPanel *panel, GdkRectangle *place);
 
 #endif

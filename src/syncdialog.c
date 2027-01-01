@@ -315,8 +315,26 @@ show_menu (Dialog *d, const GdkEvent *event)
   if (event != NULL)
     gtk_menu_popup_at_pointer (GTK_MENU (d->menu), event);
   else
-    gtk_menu_popup_at_widget (GTK_MENU (d->menu), d->view,
-                              GDK_GRAVITY_CENTER, GDK_GRAVITY_NORTH_WEST, NULL);
+    {
+      GtkTreePath *path = NULL;
+      GdkRectangle row = { 0, 0, 1, 1 };
+
+      /* By the keyboard: under the row at the cursor. */
+      gtk_tree_view_get_cursor (GTK_TREE_VIEW (d->view), &path, NULL);
+      if (path != NULL)
+        {
+          gtk_tree_view_scroll_to_cell (GTK_TREE_VIEW (d->view), path, NULL,
+                                        FALSE, 0, 0);
+          gtk_tree_view_get_background_area (
+              GTK_TREE_VIEW (d->view), path,
+              gtk_tree_view_get_column (GTK_TREE_VIEW (d->view), 0), &row);
+          gtk_tree_path_free (path);
+        }
+      gtk_menu_popup_at_rect (
+          GTK_MENU (d->menu),
+          gtk_tree_view_get_bin_window (GTK_TREE_VIEW (d->view)), &row,
+          GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
+    }
 }
 
 static gboolean

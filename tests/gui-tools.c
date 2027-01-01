@@ -10,6 +10,7 @@
 #include "panel.h"
 #include "plugin.h"
 #include "searchdialog.h"
+#include "shortcuts.h"
 #include "pathhints.h"
 #include "settings.h"
 #include "sheet.h"
@@ -192,6 +193,170 @@ take_picture (GtkWidget *win, const gchar *name)
 
 /* ---- finding files --------------------------------------------------------------- */
 
+static GtkWidget *
+named (GtkWidget *widget, const gchar *name)
+{
+  GList     *children, *l;
+  GtkWidget *found = NULL;
+
+  if (g_strcmp0 (gtk_widget_get_name (widget), name) == 0)
+    return widget;
+  if (!GTK_IS_CONTAINER (widget))
+    return NULL;
+  children = gtk_container_get_children (GTK_CONTAINER (widget));
+  for (l = children; l != NULL && found == NULL; l = l->next)
+    found = named (l->data, name);
+  g_list_free (children);
+  return found;
+}
+
+/* A key, as the window hears it. */
+static void
+key_in (GtkWidget *win, guint keyval, guint state)
+{
+  GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
+  gboolean  done;
+
+  event->key.window = g_object_ref (gtk_widget_get_window (win));
+  event->key.keyval = keyval;
+  event->key.state = state;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (
+      gdk_display_get_default_seat (gdk_display_get_default ())));
+  g_signal_emit_by_name (win, "key-press-event", event, &done);
+  gdk_event_free (event);
+}
+
+/* The rows, "name|size" with their marks, a folder before its files. */
+static gchar *
+find_rows (GtkWidget *win)
+{
+  GtkTreeModel *model = gtk_tree_view_get_model (
+      GTK_TREE_VIEW (named (win, "find-list")));
+  GString      *all = g_string_new (NULL);
+  GtkTreeIter   iter;
+  gboolean      more;
+
+  for (more = gtk_tree_model_get_iter_first (model, &iter); more;
+       more = gtk_tree_model_iter_next (model, &iter))
+    {
+      gchar *text, *size, *plain;
+      gint   index;
+
+      gtk_tree_model_get (model, &iter, 0, &index, 2, &text, 3, &size, -1);
+      CHECK (pango_parse_markup (text, -1, 0, NULL, &plain, NULL, NULL));
+      g_string_append_printf (all, "%s%s;", index < 0 ? "#" : "",
+                              g_strdelimit (plain, "\n", '>'));
+      if (index < 0)
+        {
+          g_free (plain);
+          CHECK (pango_parse_markup (size, -1, 0, NULL, &plain, NULL, NULL));
+          g_string_append_printf (all, "%s;", plain);
+        }
+      g_free (plain);
+      g_free (size);
+      g_free (text);
+    }
+  return g_string_free (all, FALSE);
+}
+
+static gboolean
+rows_are (GtkWidget *win, const gchar *expected)
+{
+  gchar   *rows = find_rows (win);
+  gboolean same = g_str_equal (rows, expected);
+
+  if (!same)
+    g_printerr ("found: %s\n", rows);
+  g_free (rows);
+  return same;
+}
+
+static gint
+chosen_row (GtkWidget *win)
+{
+  GtkTreeModel *model;
+  GtkTreeIter   iter;
+  gint          index = -1;
+
+  if (gtk_tree_selection_get_selected (gtk_tree_view_get_selection (
+          GTK_TREE_VIEW (named (win, "find-list"))), &model, &iter))
+    gtk_tree_model_get (model, &iter, 0, &index, -1);
+  return index;
+}
+
+/* By folder, with the line the words are in; the arrows pass over the
+ * folders. */
+static void
+test_find_rows (GtkWidget *win)
+{
+  CHECK (rows_are (win, "#find;1;one.txt>a needle;"
+                        "#deep/er;1;two.txt>the Needle again;"));
+  CHECK (chosen_row (win) == 0);
+  key_in (win, GDK_KEY_Down, 0);
+  CHECK (chosen_row (win) == 1);
+  key_in (win, GDK_KEY_Down, 0);
+  CHECK (chosen_row (win) == 1);
+  key_in (win, GDK_KEY_Page_Up, 0);
+  CHECK (chosen_row (win) == 0);
+}
+
+/* What is typed is looked for at once, from where the panel is now. */
+static void
+test_find_typing (gpointer d)
+{
+  GtkWidget *win = mc_search_dialog_get_window (d);
+  GtkWidget *sought = named (win, "find-sought");
+  GtkWidget *stack = named (win, "find-stack");
+  GtkWidget *by_text = named (win, "find-by-text");
+
+  /* narrowing what is shown does not leave the folder searched */
+  gtk_combo_box_set_active (GTK_COMBO_BOX (named (win, "find-when")), 1);
+  WAIT_FOR (!mc_search_dialog_is_running (d));
+  CHECK (mc_search_dialog_n_found (d) == 2);
+  gtk_combo_box_set_active (GTK_COMBO_BOX (named (win, "find-size")), 2);
+  WAIT_FOR (!mc_search_dialog_is_running (d));
+  CHECK (mc_search_dialog_n_found (d) == 0 && rows_are (win, ""));
+  gtk_combo_box_set_active (GTK_COMBO_BOX (named (win, "find-size")), 0);
+  gtk_combo_box_set_active (GTK_COMBO_BOX (named (win, "find-when")), 0);
+  WAIT_FOR (!mc_search_dialog_is_running (d));
+  CHECK (mc_search_dialog_n_found (d) == 2);
+
+  /* from a folder inside, something new: there only */
+  win_action ("find");
+  gtk_entry_set_text (GTK_ENTRY (sought), "needle a");
+  WAIT_FOR (!mc_search_dialog_is_running (d));
+  CHECK (rows_are (win, "#er;1;two.txt>the Needle again;"));
+
+  /* nothing asked: nothing shown */
+  gtk_entry_set_text (GTK_ENTRY (sought), "");
+  CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)),
+                    "hint") == 0);
+  take_picture (win, "tools-find-hint.png");
+
+  gtk_widget_hide (win);
+  show (0, "find");
+  win_action ("find");
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (
+      gtk_radio_button_get_group (GTK_RADIO_BUTTON (by_text))->next->data),
+      TRUE);
+  gtk_entry_set_text (GTK_ENTRY (sought), "t");
+  gtk_entry_set_text (GTK_ENTRY (sought), "th");
+  CHECK (mc_search_dialog_is_running (d));
+  WAIT_FOR (!mc_search_dialog_is_running (d));
+  CHECK (rows_are (win, "#deep;1;three.log;"));
+  take_picture (win, "tools-find-names.png");
+
+  /* F3 on a folder goes into it */
+  gtk_entry_set_text (GTK_ENTRY (sought), "er");
+  key_in (win, GDK_KEY_Return, 0);      /* typed: looks, does not go */
+  CHECK (gtk_widget_get_visible (win));
+  WAIT_FOR (!mc_search_dialog_is_running (d));
+  CHECK (rows_are (win, "#deep;1;er;"));
+  key_in (win, GDK_KEY_F3, 0);
+  CHECK (shows (0, "find/deep/er"));
+  CHECK (!gtk_widget_get_visible (win));
+}
+
 static void
 test_find (void)
 {
@@ -215,6 +380,8 @@ test_find (void)
   CHECK (mc_search_dialog_n_found (d) == 2);
   take_picture (mc_search_dialog_get_window (d), "tools-find.png");
 
+  test_find_rows (mc_search_dialog_get_window (d));
+
   /* choosing one: the panel goes there, the window steps aside */
   mc_search_dialog_choose (d, 1);
   CHECK (shows (0, "find/deep/er"));
@@ -223,7 +390,82 @@ test_find (void)
   /* and is as it was when it comes back */
   win_action ("find");
   CHECK (mc_search_dialog_n_found (d) == 2);
+  test_find_typing (d);
   gtk_widget_hide (mc_search_dialog_get_window (d));
+}
+
+/* ---- where the menu of a row opens -------------------------------------------------- */
+
+static gboolean
+place_is_of (const gchar *name, GType type)
+{
+  GdkRectangle place;
+  GtkWidget   *list;
+  GtkTreePath *path = NULL, *cursor = NULL;
+  gint         x, y;
+  gboolean     same;
+
+  mc_panel_select_name (panel (0), name);
+  wait_ms (100);
+  list = mc_panel_get_cursor_place (panel (0), &place);
+  if (!G_TYPE_CHECK_INSTANCE_TYPE (list, type))
+    return FALSE;
+  x = place.x + 2;
+  y = place.y + place.height / 2;
+  if (GTK_IS_TREE_VIEW (list))
+    {
+      gtk_tree_view_get_cursor (GTK_TREE_VIEW (list), &cursor, NULL);
+      gtk_tree_view_convert_widget_to_bin_window_coords (
+          GTK_TREE_VIEW (list), x, y, &x, &y);
+      gtk_tree_view_get_path_at_pos (GTK_TREE_VIEW (list), x, y, &path, NULL,
+                                     NULL, NULL);
+    }
+  else
+    {
+      gtk_icon_view_get_cursor (GTK_ICON_VIEW (list), &cursor, NULL);
+      /* asked in the whole grid, not in the part in sight */
+      x = place.x + place.width / 2;
+      y += gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (
+          GTK_SCROLLABLE (list)));
+      path = gtk_icon_view_get_path_at_pos (GTK_ICON_VIEW (list), x, y);
+    }
+  same = path != NULL && cursor != NULL &&
+         gtk_tree_path_compare (path, cursor) == 0;
+  gtk_tree_path_free (path);
+  gtk_tree_path_free (cursor);
+  return same;
+}
+
+/* On the row, also for one far down that has to be brought in sight. */
+static void
+test_menu_place (void)
+{
+  gint i;
+
+  for (i = 0; i < 60; i++)
+    {
+      gchar *name = g_strdup_printf ("many/row-%02d.txt", i);
+
+      write_file (name, "x");
+      g_free (name);
+    }
+  show (0, "many");
+  mc_panel_grab_focus (panel (0));
+  CHECK (place_is_of ("row-01.txt", GTK_TYPE_TREE_VIEW));
+  CHECK (place_is_of ("row-59.txt", GTK_TYPE_TREE_VIEW));
+  CHECK (place_is_of ("row-30.txt", GTK_TYPE_TREE_VIEW));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (TRUE));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "icons-view",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (300);
+  CHECK (place_is_of ("row-01.txt", GTK_TYPE_ICON_VIEW));
+  CHECK (place_is_of ("row-59.txt", GTK_TYPE_ICON_VIEW));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "icons-view",
+                                      g_variant_new_boolean (FALSE));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (FALSE));
+  wait_ms (200);
 }
 
 /* ---- the filter --------------------------------------------------------------------- */
@@ -340,23 +582,6 @@ open_sheet (void)
 }
 
 static GtkWidget *
-named (GtkWidget *widget, const gchar *name)
-{
-  GList     *children, *l;
-  GtkWidget *found = NULL;
-
-  if (g_str_equal (gtk_widget_get_name (widget), name))
-    return widget;
-  if (!GTK_IS_CONTAINER (widget))
-    return NULL;
-  children = gtk_container_get_children (GTK_CONTAINER (widget));
-  for (l = children; l != NULL && found == NULL; l = l->next)
-    found = named (l->data, name);
-  g_list_free (children);
-  return found;
-}
-
-static GtkWidget *
 in_sheet (const gchar *name)
 {
   return open_sheet () != NULL
@@ -388,6 +613,197 @@ ask (const gchar *action, InSheet work)
       g_source_remove (timer);
       CHECK (!"a question");
     }
+}
+
+/* ---- the menus with Alt, and all the keys --------------------------------------- */
+
+static void
+find_bar (GtkWidget *widget, gpointer found)
+{
+  if (GTK_IS_MENU_BAR (widget))
+    *(GtkWidget **) found = widget;
+}
+
+static gboolean
+menus_are_open (void)
+{
+  GtkWidget *bar = NULL;
+
+  gtk_container_forall (GTK_CONTAINER (window ()), find_bar, &bar);
+  return gtk_menu_shell_get_selected_item (GTK_MENU_SHELL (bar)) != NULL;
+}
+
+static void
+send_key (guint keyval, gboolean down, guint state)
+{
+  GdkEvent *event = gdk_event_new (down ? GDK_KEY_PRESS : GDK_KEY_RELEASE);
+
+  event->key.window = g_object_ref (gtk_widget_get_window (window ()));
+  event->key.keyval = keyval;
+  event->key.state = state;
+  gdk_event_set_device (event, gdk_seat_get_keyboard (
+      gdk_display_get_default_seat (gdk_display_get_default ())));
+  gtk_widget_event (window (), event);
+  gdk_event_free (event);
+}
+
+static guint worse;             /* other criticals met meanwhile */
+
+static void
+on_critical (const gchar *domain, GLogLevelFlags level, const gchar *message,
+             gpointer data)
+{
+  if (!g_str_has_suffix (message, " >= 0' failed"))
+    {
+      g_printerr ("FAILED: %s\n", message);
+      worse++;
+    }
+}
+
+/* Alt by itself. */
+static void
+press_alt (guint keyval)
+{
+  send_key (keyval, TRUE, 0);
+  CHECK (!menus_are_open ());           /* when it is let go */
+  send_key (keyval, TRUE, GDK_MOD1_MASK);       /* held down */
+  send_key (keyval, FALSE, GDK_MOD1_MASK);
+}
+
+static void
+close_menus (void)
+{
+  GtkWidget *bar = NULL;
+
+  gtk_container_forall (GTK_CONTAINER (window ()), find_bar, &bar);
+  gtk_menu_shell_cancel (GTK_MENU_SHELL (bar));
+}
+
+static void
+alt_behind_a_question (void)
+{
+  send_key (GDK_KEY_Alt_L, TRUE, 0);
+  send_key (GDK_KEY_Alt_L, FALSE, GDK_MOD1_MASK);
+  CHECK (!menus_are_open ());
+  mc_sheet_respond (open_sheet (), GTK_RESPONSE_CANCEL);
+}
+
+static void
+test_alt_menus (void)
+{
+  /* GTK measures and draws a menu before it has a size, on Broadway, and
+   * says so: with menus that really open, those criticals are not ours. */
+  GLogLevelFlags fatal = g_log_set_always_fatal (G_LOG_FATAL_MASK);
+  guint          handler = g_log_set_handler ("Gtk", G_LOG_LEVEL_CRITICAL,
+                                              on_critical, NULL);
+
+  mc_panel_grab_focus (panel (0));
+  CHECK (!menus_are_open ());
+  press_alt (GDK_KEY_Alt_L);
+  CHECK (menus_are_open ());
+  close_menus ();
+  CHECK (!menus_are_open ());
+  /* the other one */
+  press_alt (GDK_KEY_Alt_R);
+  CHECK (menus_are_open ());
+  close_menus ();
+
+  /* with another key it was for that */
+  send_key (GDK_KEY_Alt_L, TRUE, 0);
+  send_key (GDK_KEY_Shift_L, TRUE, GDK_MOD1_MASK);
+  send_key (GDK_KEY_Shift_L, FALSE, GDK_MOD1_MASK | GDK_SHIFT_MASK);
+  send_key (GDK_KEY_Alt_L, FALSE, GDK_MOD1_MASK);
+  CHECK (!menus_are_open ());
+  send_key (GDK_KEY_Shift_L, TRUE, 0);
+  send_key (GDK_KEY_Alt_L, TRUE, GDK_SHIFT_MASK);
+  send_key (GDK_KEY_Alt_L, FALSE, GDK_SHIFT_MASK | GDK_MOD1_MASK);
+  CHECK (!menus_are_open ());
+  /* Alt+Tab: let go after another window took the keys */
+  {
+    GdkEvent *event = gdk_event_new (GDK_FOCUS_CHANGE);
+
+    send_key (GDK_KEY_Alt_L, TRUE, 0);
+    event->focus_change.window =
+        g_object_ref (gtk_widget_get_window (window ()));
+    event->focus_change.in = FALSE;
+    gtk_widget_event (window (), event);
+    gdk_event_free (event);
+    send_key (GDK_KEY_Alt_L, FALSE, GDK_MOD1_MASK);
+    CHECK (!menus_are_open ());
+  }
+  /* held, for the mouse or for nothing */
+  send_key (GDK_KEY_Alt_L, TRUE, 0);
+  wait_ms (800);
+  send_key (GDK_KEY_Alt_L, FALSE, GDK_MOD1_MASK);
+  CHECK (!menus_are_open ());
+  /* only let go here: it was pressed elsewhere */
+  send_key (GDK_KEY_Alt_L, FALSE, GDK_MOD1_MASK);
+  CHECK (!menus_are_open ());
+  ask ("make-directory", alt_behind_a_question);
+  wait_ms (200);
+  g_log_remove_handler ("Gtk", handler);
+  g_log_set_always_fatal (fatal);
+  CHECK (worse == 0);
+}
+
+static guint
+n_shown (GtkWidget *list)
+{
+  GList *rows = gtk_container_get_children (GTK_CONTAINER (list)), *l;
+  guint  n = 0;
+
+  for (l = rows; l != NULL; l = l->next)
+    n += gtk_widget_get_child_visible (l->data);
+  g_list_free (rows);
+  return n;
+}
+
+static void
+test_shortcuts (void)
+{
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (window ()));
+  gchar         **actions = gtk_application_list_action_descriptions (app);
+  GtkWidget      *win, *list, *sought, *stack;
+  guint           i, all;
+
+  /* every command that has keys is told */
+  for (i = 0; actions[i] != NULL; i++)
+    /* these by their keys: Ctrl+C, X, V and Z */
+    if (!g_str_has_prefix (actions[i], "win.clip-") &&
+        !g_str_equal (actions[i], "win.undo-delete") &&
+        !mc_shortcuts_has (actions[i]))
+      {
+        g_printerr ("not in the shortcuts: %s\n", actions[i]);
+        CHECK (FALSE);
+      }
+  g_strfreev (actions);
+
+  win_action ("shortcuts");
+  win = g_object_get_data (G_OBJECT (window ()), "mc-shortcuts");
+  CHECK (win != NULL);
+  win_action ("shortcuts");             /* not a second one */
+  CHECK (win == g_object_get_data (G_OBJECT (window ()), "mc-shortcuts"));
+  list = named (win, "shortcuts-list");
+  sought = named (win, "shortcuts-sought");
+  stack = named (win, "shortcuts-stack");
+  wait_ms (100);
+  all = n_shown (list);
+  CHECK (all > 40);
+  take_picture (win, "tools-shortcuts.png");
+  gtk_entry_set_text (GTK_ENTRY (sought), "files FIND");
+  wait_ms (100);
+  CHECK (n_shown (list) == 1);
+  gtk_entry_set_text (GTK_ENTRY (sought), "alt+f7");
+  wait_ms (100);
+  CHECK (n_shown (list) == 1);
+  gtk_entry_set_text (GTK_ENTRY (sought), "no such thing");
+  CHECK (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)),
+                    "none") == 0);
+  gtk_entry_set_text (GTK_ENTRY (sought), "");
+  wait_ms (100);
+  CHECK (n_shown (list) == all);
+  key_in (win, GDK_KEY_Escape, 0);
+  CHECK (g_object_get_data (G_OBJECT (window ()), "mc-shortcuts") == NULL);
 }
 
 /* A key, as it comes from the keyboard: to the window. */
@@ -2737,7 +3153,8 @@ static gboolean
 run_all (gpointer unused)
 {
   static void (*const tests[]) (void) = {
-    test_last_time, test_sheets, test_find, test_filter, test_multi_rename,
+    test_last_time, test_sheets, test_find, test_alt_menus,
+    test_shortcuts, test_menu_place, test_filter, test_multi_rename,
     test_compare,
     test_tabs, test_git, test_archive, test_locked, test_job_and_language, test_link,
     test_link_here, test_disk_usage,
