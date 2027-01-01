@@ -6973,6 +6973,10 @@ bookmark_button (McWindow *w, guint i)
   return button;
 }
 
+static gboolean on_trash_button_press (GtkWidget *button,
+                                       GdkEventButton *event,
+                                       gpointer user_data);
+
 static void
 rebuild_bookmark_bar (McWindow *w)
 {
@@ -7001,6 +7005,8 @@ rebuild_bookmark_bar (McWindow *w)
       gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
       gtk_widget_set_can_focus (button, FALSE);
       gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.go-trash");
+      g_signal_connect (button, "button-press-event",
+                        G_CALLBACK (on_trash_button_press), w);
       gtk_box_pack_start (GTK_BOX (w->bookmark_bar), button, FALSE, FALSE, 0);
     }
   gtk_widget_show_all (w->bookmark_bar);
@@ -7345,6 +7351,42 @@ on_trash_changed (GFileMonitor *monitor, GFile *file, GFile *other,
   count_trash (user_data);
 }
 
+/* The right button on the wastebasket, in the column and in the bar: open
+ * it, or empty it without looking for the command in the File menu. */
+static gboolean
+on_trash_button_press (GtkWidget *button, GdkEventButton *event,
+                       gpointer user_data)
+{
+  static const struct {
+    const gchar *label;
+    const gchar *action;
+  } commands[] = {
+    { N_ ("_Open"), "win.go-trash" },
+    { N_ ("Empt_y Wastebasket…"), "win.empty-trash" },
+  };
+  McWindow  *w = user_data;
+  GtkWidget *menu;
+  gsize      i;
+
+  if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
+    return FALSE;
+  drop_context_menu (w);
+  menu = gtk_menu_new ();
+  for (i = 0; i < G_N_ELEMENTS (commands); i++)
+    {
+      GtkWidget *item = gtk_menu_item_new_with_mnemonic (_(commands[i].label));
+
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
+                                      commands[i].action);
+      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+    }
+  gtk_widget_show_all (menu);
+  gtk_menu_attach_to_widget (GTK_MENU (menu), w->window, NULL);
+  w->context_menu = menu;
+  gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) event);
+  return TRUE;
+}
+
 static GtkWidget *
 trash_row (McWindow *w)
 {
@@ -7354,8 +7396,10 @@ trash_row (McWindow *w)
 
   gtk_widget_set_name (badge, "trash-picture");
   gtk_widget_set_tooltip_text (
-      button, _("What was deleted and can still be put back; File › Empty "
-                "Wastebasket deletes it for good"));
+      button, _("What was deleted and can still be put back; the right "
+                "button empties it"));
+  g_signal_connect (button, "button-press-event",
+                    G_CALLBACK (on_trash_button_press), w);
   g_object_set_data (G_OBJECT (button), "mc-place-trash", GINT_TO_POINTER (1));
   gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.go-trash");
   if (w->trash_badge != NULL)

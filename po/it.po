@@ -2895,5 +2895,5 @@ msgstr "Contiene qualcosa"
 msgid "It is empty"
 msgstr "È vuoto"
 
-msgid "What was deleted and can still be put back; File › Empty Wastebasket deletes it for good"
-msgstr "Ciò che è stato eliminato e si può ancora rimettere a posto; File › Svuota il cestino lo elimina per sempre"
+msgid "What was deleted and can still be put back; the right button empties it"
+msgstr "Ciò che è stato eliminato e si può ancora rimettere a posto; col tasto destro si svuota"
