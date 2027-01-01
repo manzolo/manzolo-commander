@@ -33,8 +33,11 @@ static const gchar STYLE[] =
      * the window a bar of function keys.
      * One colour in several strengths tells the sections apart, with no gaps
      * between them: the menu and the function keys the deepest, the toolbar
-     * nearly white, then bookmarks, disk, path, titles. The full colour is
-     * only where the keyboard is. See accents.c for which colour. */
+     * nearly white, then bookmarks, disk, path, titles: the steps of the
+     * ground tell them apart, with hardly a line between them. The full
+     * colour is only in small things: the bar beside the cursor and beside
+     * the bookmark one is in, the line under the path where the keyboard
+     * is. See accents.c for which colour. */
     /* A colour nothing draws with: a list whose own style does not
      * change keeps the old one for its selected rows, and an image is not told
      * to be painted again. This way both follow a change of the accent. */
@@ -44,9 +47,10 @@ static const gchar STYLE[] =
     "  background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.32); }"
     ".mc-panel { margin: 0; padding: 0; border-radius: 0; "
     "  background-color: @theme_base_color; "
-    "  border: 1px solid alpha(@theme_selected_bg_color, 0.55); "
-    "  border-top: none; border-bottom: none; }"
-    ".mc-panel.mc-active { border-color: @theme_selected_bg_color; }"
+    "  border: none; }"
+    /* a theme (Yaru) fades the names of a window that is not in front, and
+     * not the other columns: what one looks for would be the hardest to read */
+    ".mc-panel treeview.view:backdrop { color: @theme_fg_color; }"
     /* the disk of the folder: free room, and a meter */
     /* the tabs, over all of it: the one in front goes with the panel below */
     ".mc-tabs { background-color: alpha(@theme_fg_color, 0.06); }"
@@ -59,7 +63,7 @@ static const gchar STYLE[] =
     ".mc-tabs button:hover { opacity: 1; }"
     ".mc-disk { padding: 3px 8px; font-size: 0.88em; "
     "  color: alpha(@theme_fg_color, 0.78); "
-    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); }"
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.10); }"
     ".mc-disk levelbar trough { padding: 0; border: none; border-radius: 3px; "
     "  min-height: 6px; background-image: none; "
     "  background-color: alpha(@theme_fg_color, 0.14); }"
@@ -68,13 +72,17 @@ static const gchar STYLE[] =
     ".mc-disk levelbar block.filled { background-color: @theme_selected_bg_color; }"
     ".mc-disk.mc-full levelbar block.filled { background-color: @error_color; }"
     ".mc-disk levelbar block.empty { background-color: transparent; }"
-    /* the path: a strip, full of the accent where the keyboard is; its
-     * folders are buttons, or it is a field to type in */
+    /* the path: a strip, with a line under it and its last folder in the
+     * accent where the keyboard is; its folders are buttons, or it is a
+     * field to type in */
     ".mc-path { padding: 0 0 0 8px; min-height: 26px; font-weight: 600; "
-    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.40); "
-    "  color: @theme_fg_color; }"
-    ".mc-panel.mc-active .mc-path { color: @theme_selected_fg_color; "
-    "  background-color: @theme_selected_bg_color; }"
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.16); "
+    "  color: alpha(@theme_fg_color, 0.80); }"
+    ".mc-panel.mc-active .mc-path { color: @theme_fg_color; "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.26); "
+    "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
+    ".mc-panel.mc-active .mc-path button.mc-path-here { "
+    "  color: mix(@theme_selected_bg_color, @theme_fg_color, 0.45); }"
     ".mc-panel .mc-path.mc-typing { color: @theme_fg_color; "
     "  background-color: @theme_base_color; "
     "  box-shadow: inset 0 -2px @theme_selected_bg_color; }"
@@ -103,28 +111,29 @@ static const gchar STYLE[] =
     "  font-weight: 600; color: alpha(@theme_fg_color, 0.70); }"
     /* column titles: a thin ruled band */
     ".mc-panel treeview header button { background-image: none; "
-    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.11); "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.05); "
     "  box-shadow: none; border: none; border-radius: 0; "
-    "  border-right: 1px solid alpha(@theme_selected_bg_color, 0.25); "
-    "  border-bottom: 1px solid alpha(@theme_selected_bg_color, 0.25); "
+    "  border-right: 1px solid transparent; "
+    "  border-bottom: 1px solid alpha(@theme_fg_color, 0.10); "
     "  padding: 2px 8px; color: alpha(@theme_fg_color, 0.78); "
     "  font-size: 0.88em; font-weight: 600; }"
     ".mc-panel treeview header button:last-child { border-right: none; }"
     ".mc-panel treeview header button:hover { color: @theme_fg_color; "
-    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.22); }"
+    "  border-right-color: alpha(@theme_fg_color, 0.18); "
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.14); }"
     ".mc-panel:not(.mc-active) treeview.view:selected { "
-    "  background-color: alpha(@theme_selected_bg_color, 0.16); "
+    "  background-color: alpha(@theme_selected_bg_color, 0.07); "
     "  color: @theme_fg_color; }"
     ".mc-panel.mc-active treeview.view:selected { "
-    "  background-color: @theme_selected_bg_color; "
-    "  color: @theme_selected_fg_color; }"
+    "  background-color: alpha(@theme_selected_bg_color, 0.30); "
+    "  color: @theme_fg_color; }"
     /* the large icons: the cursor as in the list */
     ".mc-panel:not(.mc-active) iconview.view:selected { "
     "  background-color: alpha(@theme_selected_bg_color, 0.16); "
     "  color: @theme_fg_color; border-radius: 4px; }"
     ".mc-panel.mc-active iconview.view:selected { "
-    "  background-color: @theme_selected_bg_color; "
-    "  color: @theme_selected_fg_color; border-radius: 4px; }"
+    "  background-color: alpha(@theme_selected_bg_color, 0.34); "
+    "  color: @theme_fg_color; border-radius: 4px; }"
     ".mc-panel scrolledwindow { background-color: @theme_base_color; }"
     /* Ctrl+F: the field between the list and that line */
     ".mc-filter { background-color: @theme_base_color; "
@@ -136,8 +145,8 @@ static const gchar STYLE[] =
     /* the line under the list: what is marked, out of what there is */
     ".mc-status { padding: 3px 8px; font-size: 0.88em; "
     "  color: alpha(@theme_fg_color, 0.78); "
-    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.20); "
-    "  border-top: 1px solid alpha(@theme_selected_bg_color, 0.35); }"
+    "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.10); "
+    "  border: none; }"
     "#panels > separator, #bars > separator { background: none; "
     "  min-width: 2px; }"
     "#panels > separator:hover { background-color: "
@@ -147,7 +156,7 @@ static const gchar STYLE[] =
     "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
     ".mc-preview-frame { margin: 0; padding: 0; border-radius: 0; "
     "  background-color: @theme_base_color; "
-    "  border: 1px solid alpha(@theme_selected_bg_color, 0.55); }"
+    "  border: 1px solid alpha(@theme_fg_color, 0.10); }"
     ".mc-preview-frame > border { border: none; }"
     /* the terminal under the panels: a dark well, whatever the theme (the
      * ground is the page of shellpane.c) */
@@ -183,7 +192,7 @@ static const gchar STYLE[] =
     /* one panel: the same bookmarks and disks, in a column at its left */
     "#places, #places viewport { "
     "  background-color: mix(@theme_base_color, @theme_selected_bg_color, 0.16); }"
-    "#places { border-right: 1px solid alpha(@theme_selected_bg_color, 0.40); }"
+    "#places { border: none; }"
     ".mc-places { padding: 4px 8px 10px 8px; }"
     ".mc-places button { padding: 5px 8px; margin: 1px 0; min-height: 22px; "
     "  border-radius: 6px; background-image: none; "
@@ -195,8 +204,9 @@ static const gchar STYLE[] =
     "  background-color: alpha(@theme_selected_bg_color, 0.40); }"
     /* the folder the panel is in */
     ".mc-places button.mc-here, .mc-places button.mc-here:hover { "
-    "  background-color: @theme_selected_bg_color; "
-    "  color: @theme_selected_fg_color; }"
+    "  background-color: alpha(@theme_selected_bg_color, 0.30); "
+    "  box-shadow: inset 3px 0 @theme_selected_bg_color; "
+    "  color: @theme_fg_color; }"
     ".mc-places-title { padding: 10px 8px 4px 8px; font-size: 0.82em; "
     "  color: alpha(@theme_fg_color, 0.60); }"
     ".mc-places separator { margin: 8px 6px 0 6px; min-height: 1px; "
@@ -215,8 +225,6 @@ static const gchar STYLE[] =
     "  background-color: mix(@theme_selected_bg_color, @theme_fg_color, 0.25); }"
     ".mc-places progressbar.mc-full progress { "
     "  background-color: @warning_color; }"
-    ".mc-places button.mc-here progressbar progress { "
-    "  background-color: @theme_selected_fg_color; }"
     /* a disk with several parts, as one thing */
     /* no frame around it: its name on a light band, its parts a step in */
     ".mc-disk-card { margin: 3px 0 0 0; }"
@@ -228,8 +236,6 @@ static const gchar STYLE[] =
     "  margin-left: 24px; }"
     ".mc-places button.mc-unmount { padding: 2px 4px; margin: 4px 4px 0 0; "
     "  min-height: 0; min-width: 0; border-radius: 5px; }"
-    ".mc-places button.mc-here + button.mc-unmount { "
-    "  color: @theme_selected_fg_color; }"
     ".mc-places button.mc-eject { padding: 2px 4px; margin: 0; min-height: 0; "
     "  min-width: 0; border-radius: 5px; }"
     ".mc-drive-group { margin: 1px 3px; border-radius: 5px; "
@@ -246,12 +252,10 @@ static const gchar STYLE[] =
     /* the function keys: one bar as wide as the window, cut into equal cells */
     ".mc-keybar { padding: 0; "
     "  background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.32); "
-    "  border-top: 1px solid alpha(@theme_selected_bg_color, 0.40); }"
+    "  border: none; }"
     ".mc-keybar button { padding: 5px 4px; margin: 0; border-radius: 0; "
     "  background-image: none; background-color: transparent; "
-    "  border: none; border-left: 1px solid alpha(@theme_selected_bg_color, 0.35); "
-    "  box-shadow: none; }"
-    ".mc-keybar button:first-child { border-left: none; }"
+    "  border: none; box-shadow: none; }"
     ".mc-keybar button:hover { "
     "  background-color: alpha(@theme_selected_bg_color, 0.25); }"
     ".mc-keybar button:active { "

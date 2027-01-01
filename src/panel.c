@@ -122,6 +122,7 @@ struct _McPanel {
   GtkCellRenderer *quiet[3];
   guint            n_quiet;
   GdkRGBA          stripe;    /* the shade of every other row */
+  GdkRGBA          accent;    /* of the mark beside the cursor */
   GdkRGBA          quiet_fg;  /* the colour of those three columns */
   GdkRGBA          mark;      /* the colour of a marked row: red, as in
                                * Total Commander */
@@ -623,7 +624,7 @@ fill (McPanel *p, const gchar *select_uri, const gchar *select_name)
   parent = vfs->get_parent (p->uri);
   if (parent != NULL)
     {
-      GIcon *up = g_themed_icon_new ("go-up");
+      GIcon *up = g_themed_icon_new ("mc-folder-up-symbolic");
 
       gtk_list_store_append (p->store, &iter);
       gtk_list_store_set (p->store, &iter,
@@ -3065,7 +3066,10 @@ on_view_style_updated (GtkWidget *view, gpointer user_data)
   g_clear_pointer (&large_icons, g_hash_table_unref);
   gtk_style_context_get_color (style, GTK_STATE_FLAG_NORMAL, &fg);
   p->stripe = fg;
-  p->stripe.alpha *= 0.035;
+  p->stripe.alpha *= 0.025;
+  if (!gtk_style_context_lookup_color (style, "theme_selected_bg_color",
+                                       &p->accent))
+    p->accent = fg;
   /* Marked rows in red, lighter on a dark theme (light text). */
   gdk_rgba_parse (&p->mark,
                   0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue > 0.5
@@ -3101,6 +3105,45 @@ on_view_style_updated (GtkWidget *view, gpointer user_data)
       }
     g_free (size);
   }
+}
+
+/* The row of the cursor is only tinted (app.c), so that its colours are read
+ * as on the others; what the eye finds at once is a bar at its left, full of
+ * the accent, in the panel where the keyboard is. In the other panel, a thin
+ * line around the row: the place kept. */
+static void
+draw_cursor_mark (McPanel *p, cairo_t *cr)
+{
+  GtkTreeView *tree = GTK_TREE_VIEW (p->view);
+  GtkTreePath *path;
+  GtkTreeIter  iter;
+  GdkRectangle row;
+  gint         y, unused;
+
+  if (!gtk_tree_selection_get_selected (gtk_tree_view_get_selection (tree),
+                                        NULL, &iter))
+    return;
+  path = gtk_tree_model_get_path (GTK_TREE_MODEL (p->store), &iter);
+  gtk_tree_view_get_background_area (tree, path, NULL, &row);
+  gtk_tree_path_free (path);
+  gtk_tree_view_convert_bin_window_to_widget_coords (tree, 0, row.y, &unused,
+                                                     &y);
+  if (p->active)
+    {
+      gdk_cairo_set_source_rgba (cr, &p->accent);
+      cairo_rectangle (cr, 0, y, 3, row.height);
+      cairo_fill (cr);
+    }
+  else
+    {
+      cairo_set_source_rgba (cr, p->accent.red, p->accent.green,
+                             p->accent.blue, 0.55);
+      cairo_set_line_width (cr, 1);
+      cairo_rectangle (cr, 0.5, y + 0.5,
+                       gtk_widget_get_allocated_width (p->view) - 1,
+                       row.height - 1);
+      cairo_stroke (cr);
+    }
 }
 
 /* Every other row a shade darker, just enough to follow a line from the
@@ -3142,14 +3185,37 @@ on_view_draw_stripes (GtkWidget *view, cairo_t *cr, gpointer user_data)
       gtk_tree_path_next (start);
     }
   cairo_fill (cr);
+  draw_cursor_mark (p, cr);
   cairo_restore (cr);
   gtk_tree_path_free (start);
   gtk_tree_path_free (end);
   return FALSE;
 }
 
-/* The colour of a cell: the selection's under the cursor of the active
- * panel; red on a marked row; quieter in every column but the name. */
+/* The colour of a text, or the one of the style with NULL. GTK does not use
+ * the renderer's own on a selected row: said as an attribute of the text, it
+ * stands there too. */
+static void
+paint_text (GtkCellRenderer *renderer, const GdkRGBA *colour)
+{
+  PangoAttrList *list = NULL;
+
+  if (colour != NULL)
+    {
+      list = pango_attr_list_new ();
+      pango_attr_list_insert (list, pango_attr_foreground_new (
+          (guint16) (colour->red * 65535), (guint16) (colour->green * 65535),
+          (guint16) (colour->blue * 65535)));
+      pango_attr_list_insert (list, pango_attr_foreground_alpha_new (
+          (guint16) MAX (1, colour->alpha * 65535)));
+    }
+  g_object_set (renderer, "attributes", list, NULL);
+  if (list != NULL)
+    pango_attr_list_unref (list);
+}
+
+/* The colour of a cell: red on a marked row, under the cursor too; quieter in
+ * every column but the name. */
 static void
 paint_cell (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
             GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
@@ -3158,16 +3224,8 @@ paint_cell (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
   gboolean marked = FALSE;
 
   gtk_tree_model_get (model, iter, COL_MARKED, &marked, -1);
-  if (p->active &&
-      gtk_tree_selection_iter_is_selected (
-          gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)), iter))
-    g_object_set (renderer, "foreground-set", FALSE, NULL);
-  else if (marked)
-    g_object_set (renderer, "foreground-rgba", &p->mark, NULL);
-  else if (renderer != p->name_renderer)
-    g_object_set (renderer, "foreground-rgba", &p->quiet_fg, NULL);
-  else
-    g_object_set (renderer, "foreground-set", FALSE, NULL);
+  paint_text (renderer, marked ? &p->mark
+                        : renderer != p->name_renderer ? &p->quiet_fg : NULL);
 }
 
 static void
@@ -3177,20 +3235,15 @@ paint_sign (GtkTreeViewColumn *column, GtkCellRenderer *renderer,
   static const gchar *const colours[] = {
     "#7a8a99", "#2e9e5b", "#d98200", "#d9363e"
   };
-  McPanel *p = data;
-  gchar   *text = NULL;
-  gint     kind = 0;
+  gchar  *text = NULL;
+  gint    kind = 0;
+  GdkRGBA colour;
 
   gtk_tree_model_get (model, iter, COL_SIGN, &text, COL_SIGN_KIND, &kind, -1);
   g_object_set (renderer, "text", text, NULL);
-  if (p->active &&
-      gtk_tree_selection_iter_is_selected (
-          gtk_tree_view_get_selection (GTK_TREE_VIEW (p->view)), iter))
-    g_object_set (renderer, "foreground-set", FALSE, NULL);
-  else
-    g_object_set (renderer, "foreground",
-                  colours[CLAMP (kind, 0, (gint) G_N_ELEMENTS (colours) - 1)],
-                  NULL);
+  gdk_rgba_parse (&colour, colours[CLAMP (kind, 0, (gint) G_N_ELEMENTS (colours)
+                                                     - 1)]);
+  paint_text (renderer, &colour);
   g_free (text);
 }
 
@@ -3400,22 +3453,16 @@ paint_picture (GtkCellLayout *layout, GtkCellRenderer *renderer,
   g_clear_object (&icon);
 }
 
-/* A marked name is red here too, unless the cursor is on it. */
+/* A marked name is red here too. */
 static void
 paint_icon_name (GtkCellLayout *layout, GtkCellRenderer *renderer,
                  GtkTreeModel *model, GtkTreeIter *iter, gpointer data)
 {
-  McPanel     *p = data;
-  gboolean     marked = FALSE, chosen;
-  GtkTreePath *path = gtk_tree_model_get_path (model, iter);
+  McPanel *p = data;
+  gboolean marked = FALSE;
 
   gtk_tree_model_get (model, iter, COL_MARKED, &marked, -1);
-  chosen = gtk_icon_view_path_is_selected (GTK_ICON_VIEW (p->grid), path);
-  gtk_tree_path_free (path);
-  if (marked && !(p->active && chosen))
-    g_object_set (renderer, "foreground-rgba", &p->mark, NULL);
-  else
-    g_object_set (renderer, "foreground-set", FALSE, NULL);
+  paint_text (renderer, marked ? &p->mark : NULL);
 }
 
 typedef struct {

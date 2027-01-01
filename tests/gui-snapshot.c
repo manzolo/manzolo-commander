@@ -852,10 +852,22 @@ toolbar_seen_in_white (void)
   return light >= 200;
 }
 
-/* How many points of the two lists are of the program's indigo, as drawn:
- * the row under the cursor of the active panel. */
+/* The same but for what drawing a letter rounds. */
+static gboolean
+near_colour (guint32 a, guint32 b)
+{
+  gint shift;
+
+  for (shift = 0; shift < 24; shift += 8)
+    if (ABS ((gint) ((a >> shift) & 0xff) - (gint) ((b >> shift) & 0xff)) > 12)
+      return FALSE;
+  return TRUE;
+}
+
+/* How many points of the two lists are of that colour, as drawn; only_cursor:
+ * of the rows under the cursor alone. */
 static gint
-points_of (guint32 colour)
+points_drawn (guint32 colour, gboolean only_cursor)
 {
   gint side, x, y, points = 0;
 
@@ -872,15 +884,38 @@ points_of (guint32 colour)
       gtk_widget_draw (list, cr);
       cairo_destroy (cr);
       cairo_surface_flush (copy);
-      for (y = 0; y < height; y++)
+      y = 0;
+      if (only_cursor)
+        {
+          GtkTreePath *path = NULL;
+          GdkRectangle row = { 0 };
+
+          gtk_tree_view_get_cursor (GTK_TREE_VIEW (list), &path, NULL);
+          if (path != NULL)
+            gtk_tree_view_get_background_area (GTK_TREE_VIEW (list), path,
+                                               NULL, &row);
+          gtk_tree_path_free (path);
+          gtk_tree_view_convert_bin_window_to_widget_coords (
+              GTK_TREE_VIEW (list), 0, row.y, &x, &y);
+          y = CLAMP (y, 0, height);
+          height = MIN (height, y + row.height);
+        }
+      for (; y < height; y++)
         for (x = 0; x < width; x++)
-          if ((((guint32 *) (cairo_image_surface_get_data (copy)
-                + y * cairo_image_surface_get_stride (copy)))[x] & 0xffffff)
-              == colour)
+          if (near_colour (((guint32 *) (cairo_image_surface_get_data (copy)
+                + y * cairo_image_surface_get_stride (copy)))[x], colour))
             points++;
       cairo_surface_destroy (copy);
     }
   return points;
+}
+
+/* The accent in the lists: the bar at the left of the row of the cursor, in
+ * the active panel. */
+static gint
+points_of (guint32 colour)
+{
+  return points_drawn (colour, TRUE);
 }
 
 /* Every button of the toolbar shows one of the program's own drawings,
@@ -1525,7 +1560,7 @@ test_look_and_activity (void)
             take_snapshot (i == 0 ? "20-look-light.png" : "21-look-dark.png");
         }
     }
-  CHECK (points_of (0x5b62c9) > 1000);
+  CHECK (points_of (0x5b62c9) >= 40);
   for (i = 1; i < mc_n_accents; i++)
     {
       const McAccent *accent = &mc_accents[i];
@@ -1540,7 +1575,7 @@ test_look_and_activity (void)
       CHECK (points_of (0x5b62c9) == 0);
       if (accent->colour != NULL)
         CHECK (points_of ((guint32) g_ascii_strtoull (accent->colour + 1, NULL,
-                                                      16)) > 1000);
+                                                      16)) >= 40);
       CHECK (g_str_equal (settings_get ()->colours, accent->id));
       take_snapshot (name);
       g_free (name);
@@ -1548,7 +1583,7 @@ test_look_and_activity (void)
   g_action_group_activate_action (G_ACTION_GROUP (app), "colours",
                                   g_variant_new_string ("indigo"));
   wait_ms (250);
-  CHECK (points_of (0x5b62c9) > 1000);
+  CHECK (points_of (0x5b62c9) >= 40);
   g_action_group_change_action_state (G_ACTION_GROUP (app), "preview-box",
                                       g_variant_new_boolean (FALSE));
   set_activity (TRUE);
@@ -3274,6 +3309,9 @@ next_step (gpointer user_data)
                  * the question about what exists is answered "skip" */
       mc_panel_select_all (panel (0));
       CHECK (selection_length (0) == 4);
+      /* red also where the cursor is */
+      wait_ms (150);                    /* the rows are painted after */
+      CHECK (points_drawn (0xc62828, TRUE) > 20);
       snapshot ("2-marked.png");
       break;
 
@@ -4542,7 +4580,7 @@ test_preferences (void)
   gtk_combo_box_set_active_id (GTK_COMBO_BOX (preference ("colours")), "ocean");
   wait_ms (200);
   CHECK (g_str_equal (s->colours, "ocean"));
-  CHECK (points_of (0x2f7592) > 1000);
+  CHECK (points_of (0x2f7592) >= 40);
   g_action_group_activate_action (G_ACTION_GROUP (app), "colours",
                                   g_variant_new_string ("indigo"));
   CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (preference ("colours"))), "indigo") == 0);

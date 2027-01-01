@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.37.4: the two panels, the file operations and the plugin
+This is version 0.38.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -55,13 +55,16 @@ them again.
   desktop's own folders (home, Desktop, Downloads...) have theirs, and links
   an arrow
 - The look is Total Commander's, flat: two square panels with nothing
-  wasted around them, thin ruled column titles, close rows, bookmarks and
-  disks as flat entries of a strip, and the function keys as one bar as wide
-  as the window. One colour in several strengths tells the sections apart,
-  and is full only on the side where the keyboard is: *Edit › Preferences…* has
-  seven quiet ones (indigo, ocean, sage, honey, terracotta, rose, slate) and
-  the accent of the desktop's theme. All of it is GTK
-  3 CSS, in light and dark, with desktop or Manzolo icons
+  wasted around them, thin column titles, close rows, bookmarks and disks as
+  flat entries of a strip, and the function keys as one bar as wide as the
+  window. One colour in several strengths tells the sections apart, with
+  hardly a line between them; it is full only in small things: a bar beside
+  the row under the cursor and beside the bookmark one is in, and a line
+  under the path of the panel where the keyboard is. In the other panel the
+  cursor is a thin outline. *Edit › Preferences…* has seven quiet colours
+  (indigo, ocean, sage, honey, terracotta, rose, slate) and the accent of
+  the desktop's theme. All of it is GTK 3 CSS, in light and dark, with
+  desktop or Manzolo icons
 - The path is made of buttons: a click on a folder goes there, with the
   cursor on the one you came from; when there is no room the first ones
   become "…". A click beside them, or Ctrl+L, turns the strip into a field to

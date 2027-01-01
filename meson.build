@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.37.4',
+  version: '0.38.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -359,6 +359,7 @@ install_data(
   'data' / 'icons' / 'mc-drive-phone-symbolic.svg',
   'data' / 'icons' / 'mc-drive-ssd-symbolic.svg',
   'data' / 'icons' / 'mc-drive-usb-symbolic.svg',
+  'data' / 'icons' / 'mc-folder-up-symbolic.svg',
   'data' / 'icons' / 'network-disconnect-symbolic.svg',
   'data' / 'icons' / 'view-preview.svg',
   'data' / 'icons' / 'view-preview-box.svg',

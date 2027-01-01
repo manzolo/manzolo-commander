@@ -234,6 +234,9 @@ fill_crumbs (McPathBar *bar)
       GtkWidget   *button = crumb_button (
           bar, text, at, i > 0 ? g_ptr_array_index (chain, i - 1) : NULL);
 
+      if (i == 0)                       /* the folder one is in */
+        gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                                     "mc-path-here");
       if (separator)
         {
           GtkWidget *line = gtk_label_new (G_DIR_SEPARATOR_S);
