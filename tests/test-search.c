@@ -111,7 +111,8 @@ on_line (const McEntry *entry, gpointer data)
 {
   gchar *line = mc_search_get_line ();
 
-  g_string_append_printf (data, "%s=%s;", entry->name, line);
+  g_string_append_printf (data, "%s=%s;", entry->name,
+                          line != NULL ? line : "(null)");
   g_free (line);
   return TRUE;
 }

@@ -166,6 +166,49 @@ prepare_text (Search *s, const McSearchOptions *options, GError **error)
 
 /* ---- what one chooses by, besides the name ---------------------------------- */
 
+#if defined (G_OS_WIN32) || defined (MC_KIND_BY_ENDING)
+/* Windows knows a file by what its registry says of the ending of its name:
+ * little on a new PC, next to nothing in Windows PE. The endings are ours. */
+static gboolean
+ends_as (const gchar *name, McKind kind)
+{
+  static const struct
+  {
+    McKind       kind;
+    const gchar *endings;
+  } known[] = {
+    { MC_KIND_DOCUMENT,
+      " txt log md csv ini cfg conf json xml yml yaml htm html pdf rtf ps djvu "
+      "epub doc docx docm dot dotx xls xlsx xlsm ppt pptx pps ppsx odt ods odp "
+      "odg ott ots " },
+    { MC_KIND_IMAGE,
+      " jpg jpeg jpe jfif png gif bmp webp tif tiff svg svgz ico heic heif avif "
+      "jxl psd xcf cr2 nef arw dng raf orf rw2 " },
+    { MC_KIND_AUDIO,
+      " mp3 flac ogg oga opus wav wma m4a aac aif aiff mid midi ape " },
+    { MC_KIND_VIDEO,
+      " mp4 m4v mkv webm avi mov wmv mpg mpeg ogv flv 3gp mts m2ts vob " },
+    { MC_KIND_ARCHIVE,
+      " zip 7z rar tar gz tgz bz2 tbz tbz2 xz txz zst lz lzma cab iso deb rpm "
+      "jar " },
+  };
+  const gchar *dot = strrchr (name, '.');
+  gchar       *lower, *wanted;
+  gboolean     is = FALSE;
+  gsize        i;
+
+  if (dot == NULL || dot == name || strchr (dot, ' ') != NULL)
+    return FALSE;
+  lower = g_ascii_strdown (dot + 1, -1);
+  wanted = g_strdup_printf (" %s ", lower);
+  for (i = 0; i < G_N_ELEMENTS (known); i++)
+    if (known[i].kind == kind)
+      is = strstr (known[i].endings, wanted) != NULL;
+  g_free (wanted);
+  g_free (lower);
+  return is;
+}
+#else
 static gboolean
 is_one_of (const gchar *type, const gchar *const *kinds)
 {
@@ -175,8 +218,8 @@ is_one_of (const gchar *type, const gchar *const *kinds)
   return FALSE;
 }
 
-gboolean
-mc_entry_is_kind (const McEntry *entry, McKind kind)
+static gboolean
+type_is (const McEntry *entry, McKind kind)
 {
   static const gchar *const documents[] = {
     "text/plain", "text/html", "application/pdf", "application/rtf",
@@ -197,10 +240,6 @@ mc_entry_is_kind (const McEntry *entry, McKind kind)
   gchar   *type, *mime;
   gboolean is;
 
-  if (kind == MC_KIND_ANY)
-    return TRUE;
-  if (entry->is_dir || kind == MC_KIND_FOLDER)
-    return entry->is_dir && kind == MC_KIND_FOLDER;
   type = entry->content_type != NULL
              ? g_strdup (entry->content_type)
              : g_content_type_guess (entry->name, NULL, 0, NULL);
@@ -231,6 +270,21 @@ mc_entry_is_kind (const McEntry *entry, McKind kind)
   g_free (mime);
   g_free (type);
   return is;
+}
+#endif
+
+gboolean
+mc_entry_is_kind (const McEntry *entry, McKind kind)
+{
+  if (kind == MC_KIND_ANY)
+    return TRUE;
+  if (entry->is_dir || kind == MC_KIND_FOLDER)
+    return entry->is_dir && kind == MC_KIND_FOLDER;
+#if defined (G_OS_WIN32) || defined (MC_KIND_BY_ENDING)
+  return ends_as (entry->name, kind);
+#else
+  return type_is (entry, kind);
+#endif
 }
 
 /* Before the text is looked for: all this is known without opening it. */
