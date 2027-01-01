@@ -5558,15 +5558,37 @@ test_single_panel (void)
     CHECK (away != NULL);
     if (away != NULL && part != NULL)
       {
-        const gchar *action = gtk_actionable_get_action_name (GTK_ACTIONABLE (away));
+        const gchar *action = g_object_get_data (G_OBJECT (away),
+                                                 "mc-away-action");
 
-        CHECK (g_strcmp0 (action, "win.drive-power-off") == 0);
+        CHECK (g_strcmp0 (action, "drive-power-off") == 0);
         /* outside its parts: a click on it does not open one */
         CHECK (!gtk_widget_is_ancestor (away, part));
       }
     WAIT_FOR (find_widget (part, is_label_containing, " free of ") != NULL);
     take_snapshot ("32-single-panel-disk.png");
     CHECK (find_widget (part, is_label_containing, " free of ") != NULL);
+    /* under its disk a part says its state with the dot, not in words */
+    CHECK (find_widget (part, is_label_containing, "Not mounted") == NULL);
+    /* the button asks first, and Cancel leaves the disk where it is */
+    if (away != NULL)
+      {
+        if (fake_asked == NULL)
+          fake_asked = g_string_new (NULL);
+        g_string_truncate (fake_asked, 0);
+        g_free (captured);
+        captured = NULL;
+        answer_later (300, GTK_RESPONSE_CANCEL);
+        gtk_button_clicked (GTK_BUTTON (away));
+        wait_ms (300);
+        CHECK (captured != NULL && strstr (captured, "T7_data") != NULL);
+        CHECK (fake_asked->len == 0);
+        answer_later (300, GTK_RESPONSE_YES);
+        gtk_button_clicked (GTK_BUTTON (away));
+        wait_ms (400);
+        CHECK (strstr (fake_asked->str, "power off /disks/T7;") != NULL);
+        g_string_truncate (fake_asked, 0);
+      }
     mc_drives_set_power (NULL);
     mc_window_refresh_drives (window ());
     wait_ms (300);

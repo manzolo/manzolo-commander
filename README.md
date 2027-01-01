@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.37.1: the two panels, the file operations and the plugin
+This is version 0.37.2: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -142,9 +142,9 @@ them again.
   the bookmarks, whatever bookmarks were saved, its picture says
   whether it is empty and the right button on it empties it; each disk has a thin bar of how full it is and how
   much room is left, or says that it is not mounted; a disk with several
-  partitions is one group, with its name, how many of them are mounted and
-  one button that powers the whole disk off (or ejects it), and its
-  partitions under it, a step in. With Ctrl+C, Ctrl+X and Ctrl+V it works like a
+  partitions is one group: its name on a light band, how many of them are
+  mounted and one button that powers the whole disk off (or ejects it),
+  after asking; its partitions under it, a step in, one line each. With Ctrl+C, Ctrl+X and Ctrl+V it works like a
   file manager with one panel. The preview (F9) takes the place of the
   other panel; the same item brings the two panels back. With one panel F5
   and F6 are *Copy to…* and *Move to…*: they ask where, starting from the

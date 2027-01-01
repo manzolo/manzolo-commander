@@ -218,14 +218,13 @@ static const gchar STYLE[] =
     ".mc-places button.mc-here progressbar progress { "
     "  background-color: @theme_selected_fg_color; }"
     /* a disk with several parts, as one thing */
-    /* no frame around it: its name as a heading, its parts a step in */
+    /* no frame around it: its name on a light band, its parts a step in */
     ".mc-disk-card { margin: 3px 0 0 0; }"
-    ".mc-disk-card-head { padding: 5px 7px 3px 9px; }"
-    ".mc-disk-card > button { margin-left: 14px; }"
-    ".mc-places button.mc-eject { padding: 3px 5px; min-height: 0; "
-    "  min-width: 0; border-radius: 5px; "
-    "  border: 1px solid alpha(@theme_fg_color, 0.22); "
-    "  background-color: alpha(@theme_fg_color, 0.06); }"
+    ".mc-disk-card-head { padding: 5px 4px 5px 8px; border-radius: 6px; "
+    "  background-color: alpha(@theme_fg_color, 0.07); }"
+    ".mc-disk-card > button { margin-left: 24px; }"
+    ".mc-places button.mc-eject { padding: 2px 4px; margin: 0; min-height: 0; "
+    "  min-width: 0; border-radius: 5px; }"
     ".mc-drive-group { margin: 1px 3px; border-radius: 5px; "
     "  border: 1px solid alpha(@theme_selected_bg_color, 0.45); }"
     ".mc-drive-group-name { padding: 0 2px 0 7px; font-size: 0.80em; "

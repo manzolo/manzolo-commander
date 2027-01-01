@@ -2897,3 +2897,21 @@ msgstr "È vuoto"
 
 msgid "What was deleted and can still be put back; the right button empties it"
 msgstr "Ciò che è stato eliminato e si può ancora rimettere a posto; col tasto destro si svuota"
+
+msgid "Power off “%s”?"
+msgstr "Spegnere «%s»?"
+
+msgid "Eject “%s”?"
+msgstr "Espellere «%s»?"
+
+msgid "What is mounted of it is unmounted first (now: %s). Then the disk can be unplugged."
+msgstr "Ciò che è montato viene smontato prima (ora: %s). Poi il disco si può staccare."
+
+msgid "Nothing of it is mounted. Then the disk can be unplugged."
+msgstr "Non ha niente di montato. Poi il disco si può staccare."
+
+msgid "Power Off"
+msgstr "Spegni"
+
+msgid "Eject"
+msgstr "Espelli"

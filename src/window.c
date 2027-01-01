@@ -7155,7 +7155,7 @@ drive_is_local (const McDrive *drive)
  * left; "Not mounted" for one that is not. `front` stands before the name:
  * the picture of the disk, or the dot of a part of one. */
 static GtkWidget *
-drive_row (McWindow *w, guint i, GtkWidget *front)
+drive_row (McWindow *w, guint i, GtkWidget *front, gboolean part)
 {
   McDrive   *drive = g_ptr_array_index (w->drives, i);
   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
@@ -7199,7 +7199,11 @@ drive_row (McWindow *w, guint i, GtkWidget *front)
     }
   else if (drive->mount == NULL)
     {
-      gtk_label_set_text (GTK_LABEL (caption), _("Not mounted"));
+      /* under its disk the empty dot says it already, once for each */
+      if (part)
+        gtk_widget_set_no_show_all (caption, TRUE);
+      else
+        gtk_label_set_text (GTK_LABEL (caption), _("Not mounted"));
       gtk_style_context_add_class (gtk_widget_get_style_context (button),
                                    "mc-off");
     }
@@ -7220,6 +7224,56 @@ drive_image (const McDrive *drive)
 
   g_clear_object (&icon);
   return image;
+}
+
+/* The button that sends a whole disk away is small and next to what one
+ * clicks all day: it asks first, with Cancel as the answer of Enter. */
+static void
+on_disk_away_clicked (GtkButton *button, gpointer user_data)
+{
+  McWindow    *w = user_data;
+  guint        index = GPOINTER_TO_UINT (
+      g_object_get_data (G_OBJECT (button), "mc-drive"));
+  const gchar *action = g_object_get_data (G_OBJECT (button), "mc-away-action");
+  gboolean     power = g_strcmp0 (action, "drive-power-off") == 0;
+  McDrive     *drive = drive_at (w, index);
+  GString     *mounted = g_string_new (NULL);
+  gchar       *question, *text;
+  guint        i;
+
+  if (drive == NULL)
+    {
+      g_string_free (mounted, TRUE);
+      return;
+    }
+  for (i = 0; i < w->drives->len; i++)
+    {
+      McDrive *other = g_ptr_array_index (w->drives, i);
+
+      if (other->mount != NULL &&
+          g_strcmp0 (other->disk_name, drive->disk_name) == 0)
+        {
+          if (mounted->len > 0)
+            g_string_append (mounted, ", ");
+          g_string_append (mounted, other->name);
+        }
+    }
+  question = g_strdup_printf (power ? _("Power off “%s”?") : _("Eject “%s”?"),
+                              drive->disk_name);
+  text = mounted->len > 0
+      ? g_strdup_printf (_("What is mounted of it is unmounted first (now: "
+                           "%s). Then the disk can be unplugged."),
+                         mounted->str)
+      : g_strdup (_("Nothing of it is mounted. Then the disk can be "
+                    "unplugged."));
+  if (ask_choice (w, NULL, question, NULL, text,
+                  power ? _("Power Off") : _("Eject"), GTK_RESPONSE_YES,
+                  _("Cancel"), GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+    g_action_group_activate_action (G_ACTION_GROUP (w->window), action,
+                                    g_variant_new_uint32 (index));
+  g_free (question);
+  g_free (text);
+  g_string_free (mounted, TRUE);
 }
 
 /* A disk with several parts, as one thing: its name and how many of its
@@ -7274,16 +7328,17 @@ disk_card (McWindow *w, guint first, guint parts)
 
       gtk_widget_set_name (away, "disk-away");
       gtk_widget_set_can_focus (away, FALSE);
-      gtk_widget_set_valign (away, GTK_ALIGN_CENTER);
+      gtk_button_set_relief (GTK_BUTTON (away), GTK_RELIEF_NONE);
+      gtk_widget_set_valign (away, GTK_ALIGN_START);
       gtk_widget_set_tooltip_text (away, tip);
       gtk_style_context_add_class (gtk_widget_get_style_context (away),
                                    "mc-eject");
-      gtk_actionable_set_action_target_value (
-          GTK_ACTIONABLE (away),
-          g_variant_new_uint32 (power != NULL ? first : first + eject));
-      gtk_actionable_set_action_name (GTK_ACTIONABLE (away),
-                                      power != NULL ? "win.drive-power-off"
-                                                    : "win.drive-eject");
+      g_object_set_data (G_OBJECT (away), "mc-drive",
+                         GUINT_TO_POINTER (power != NULL ? first
+                                                         : first + eject));
+      g_object_set_data (G_OBJECT (away), "mc-away-action",
+                         power != NULL ? "drive-power-off" : "drive-eject");
+      g_signal_connect (away, "clicked", G_CALLBACK (on_disk_away_clicked), w);
       gtk_box_pack_end (GTK_BOX (head), away, FALSE, FALSE, 0);
       g_free (tip);
     }
@@ -7296,7 +7351,7 @@ disk_card (McWindow *w, guint first, guint parts)
 
       gtk_style_context_add_class (gtk_widget_get_style_context (dot),
                                    "mc-place-dot");
-      gtk_box_pack_start (GTK_BOX (card), drive_row (w, first + j, dot),
+      gtk_box_pack_start (GTK_BOX (card), drive_row (w, first + j, dot, TRUE),
                           FALSE, FALSE, 0);
     }
   return card;
@@ -7585,7 +7640,8 @@ rebuild_places (McWindow *w)
           else
             gtk_box_pack_start (
                 GTK_BOX (w->places_box),
-                drive_row (w, i, drive_image (g_ptr_array_index (w->drives, i))),
+                drive_row (w, i, drive_image (g_ptr_array_index (w->drives, i)),
+                           FALSE),
                 FALSE, FALSE, 0);
         }
     }
