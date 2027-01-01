@@ -7144,6 +7144,55 @@ drive_is_local (const McDrive *drive)
   return local;
 }
 
+/* The small button that unmounts shows under the mouse only. Row and button
+ * stand side by side, each with its own enter and leave: going from one to
+ * the other the leave comes first, so the button stays. */
+static gboolean
+on_unmount_crossing (GtkWidget *widget, GdkEventCrossing *event,
+                     gpointer unmount)
+{
+  gtk_widget_set_opacity (unmount, event->type == GDK_ENTER_NOTIFY ? 1.0 : 0.0);
+  return FALSE;
+}
+
+/* `row` with the button that unmounts the drive `i` over its right end. Not
+ * inside it: a button within a button does not get the clicks. It does not
+ * ask: a click on the row mounts again. */
+static GtkWidget *
+with_unmount_button (GtkWidget *row, const McDrive *drive, guint i)
+{
+  GtkWidget *overlay = gtk_overlay_new ();
+  GtkWidget *unmount = gtk_button_new_from_icon_name (
+      "media-playback-stop-symbolic", GTK_ICON_SIZE_MENU);
+  gchar     *tip = g_strdup_printf (_("Unmount “%s”"), drive->name);
+
+  gtk_widget_set_name (unmount, "drive-unmount");
+  gtk_widget_set_can_focus (unmount, FALSE);
+  gtk_button_set_relief (GTK_BUTTON (unmount), GTK_RELIEF_NONE);
+  gtk_widget_set_halign (unmount, GTK_ALIGN_END);
+  gtk_widget_set_valign (unmount, GTK_ALIGN_START);
+  gtk_widget_set_tooltip_text (unmount, tip);
+  gtk_widget_set_opacity (unmount, 0.0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (unmount),
+                               "mc-unmount");
+  gtk_actionable_set_action_target_value (GTK_ACTIONABLE (unmount),
+                                          g_variant_new_uint32 (i));
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (unmount),
+                                  "win.drive-unmount");
+  g_signal_connect (row, "enter-notify-event",
+                    G_CALLBACK (on_unmount_crossing), unmount);
+  g_signal_connect (row, "leave-notify-event",
+                    G_CALLBACK (on_unmount_crossing), unmount);
+  g_signal_connect (unmount, "enter-notify-event",
+                    G_CALLBACK (on_unmount_crossing), unmount);
+  g_signal_connect (unmount, "leave-notify-event",
+                    G_CALLBACK (on_unmount_crossing), unmount);
+  gtk_container_add (GTK_CONTAINER (overlay), row);
+  gtk_overlay_add_overlay (GTK_OVERLAY (overlay), unmount);
+  g_free (tip);
+  return overlay;
+}
+
 /* The row of the disk `i`: its name, how full it is and how much room is
  * left; "Not mounted" for one that is not. `front` stands before the name:
  * the picture of the disk, or the dot of a part of one. */
@@ -7197,7 +7246,11 @@ drive_row (McWindow *w, guint i, GtkWidget *front, gboolean part)
   else
     gtk_widget_set_no_show_all (caption, TRUE);
   gtk_box_pack_start (GTK_BOX (text), caption, FALSE, FALSE, 0);
-  return button;
+  if (!mc_drive_can_unmount (drive))
+    return button;
+  /* a long name ends before the button, not under it */
+  gtk_widget_set_margin_end (name, 20);
+  return with_unmount_button (button, drive, i);
 }
 
 static GtkWidget *
@@ -7263,6 +7316,39 @@ on_disk_away_clicked (GtkButton *button, gpointer user_data)
   g_string_free (mounted, TRUE);
 }
 
+/* A disk one is not working on can be closed: its name stays, its parts
+ * go. Remembered by the name of the disk, also when it is unplugged. */
+static gboolean
+disk_is_closed (const gchar *disk_name)
+{
+  gchar **closed = settings_get ()->closed_disks;
+
+  return disk_name != NULL && closed != NULL &&
+         g_strv_contains ((const gchar *const *) closed, disk_name);
+}
+
+static void rebuild_places (McWindow *w);
+
+static void
+on_disk_toggled (GtkButton *button, gpointer user_data)
+{
+  Settings    *s = settings_get ();
+  const gchar *name = g_object_get_data (G_OBJECT (button), "mc-place");
+  GPtrArray   *kept = g_ptr_array_new ();
+  gboolean     was = disk_is_closed (name);
+  guint        i;
+
+  for (i = 0; s->closed_disks != NULL && s->closed_disks[i] != NULL; i++)
+    if (g_strcmp0 (s->closed_disks[i], name) != 0)
+      g_ptr_array_add (kept, g_strdup (s->closed_disks[i]));
+  if (!was)
+    g_ptr_array_add (kept, g_strdup (name));
+  g_ptr_array_add (kept, NULL);
+  g_strfreev (s->closed_disks);
+  s->closed_disks = (gchar **) g_ptr_array_free (kept, FALSE);
+  rebuild_places (user_data);
+}
+
 /* A disk with several parts, as one thing: its name and how many of its
  * parts are mounted, one button that sends the whole disk away, then its
  * parts, a full dot for a mounted one and an empty one for the others. */
@@ -7271,11 +7357,16 @@ disk_card (McWindow *w, guint first, guint parts)
 {
   McDrive   *drive = g_ptr_array_index (w->drives, first);
   GtkWidget *card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
+  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
   GtkWidget *text = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *image = drive_image (drive);
+  gboolean   closed = disk_is_closed (drive->disk_name);
+  GtkWidget *arrow = gtk_image_new_from_icon_name (
+      closed ? "pan-end-symbolic" : "pan-down-symbolic", GTK_ICON_SIZE_MENU);
+  GtkWidget *toggle;
   gchar     *power = mc_drive_power_id (drive);
-  gchar     *about;
+  gchar     *about, *tip;
   guint      mounted = 0, j, eject = parts;
 
   for (j = 0; j < parts; j++)
@@ -7292,18 +7383,45 @@ disk_card (McWindow *w, guint first, guint parts)
   gtk_style_context_add_class (gtk_widget_get_style_context (head),
                                "mc-disk-card-head");
   gtk_widget_set_valign (image, GTK_ALIGN_CENTER);
-  gtk_box_pack_start (GTK_BOX (head), image, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (line), image, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (text),
                       place_label (drive->disk_name, "mc-place-strong"),
                       FALSE, FALSE, 0);
   /* short: beside it there is the button, and the column is narrow */
   about = g_strdup_printf (_("%u of %u mounted"), mounted, parts);
-  gtk_box_pack_start (GTK_BOX (text), place_label (about, "mc-place-caption"),
-                      FALSE, FALSE, 0);
+  {
+    /* the arrow beside the caption: beside the name it would cut it */
+    GtkWidget *under = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 3);
+
+    gtk_box_pack_start (GTK_BOX (under),
+                        place_label (about, "mc-place-caption"), FALSE, FALSE,
+                        0);
+    gtk_style_context_add_class (gtk_widget_get_style_context (arrow),
+                                 "mc-disk-arrow");
+    gtk_box_pack_start (GTK_BOX (under), arrow, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (text), under, FALSE, FALSE, 0);
+  }
   g_free (about);
+  gtk_box_pack_start (GTK_BOX (line), text, TRUE, TRUE, 0);
+  /* a row like the others: a click closes the disk, or opens it again */
+  toggle = place_row (drive->disk_name, line);
+  gtk_widget_set_name (toggle, "disk-toggle");
   /* the whole name, where the column cuts it */
-  gtk_widget_set_tooltip_text (head, drive->disk_name);
-  gtk_box_pack_start (GTK_BOX (head), text, TRUE, TRUE, 0);
+  tip = g_strdup_printf (closed ? _("%s — a click shows its partitions")
+                                : _("%s — a click hides its partitions"),
+                         drive->disk_name);
+  gtk_widget_set_tooltip_text (toggle, tip);
+  g_free (tip);
+  g_signal_connect (toggle, "clicked", G_CALLBACK (on_disk_toggled), w);
+  gtk_box_pack_start (GTK_BOX (head), toggle, TRUE, TRUE, 0);
+  if (closed)
+    {
+      /* "you are here" goes to the disk when its parts are not shown */
+      g_object_set_data (G_OBJECT (toggle), "mc-disk-first",
+                         GUINT_TO_POINTER (first + 1));
+      g_object_set_data (G_OBJECT (toggle), "mc-disk-parts",
+                         GUINT_TO_POINTER (parts));
+    }
   if (power != NULL || eject < parts)
     {
       GtkWidget *away = gtk_button_new_from_icon_name ("media-eject-symbolic",
@@ -7331,7 +7449,7 @@ disk_card (McWindow *w, guint first, guint parts)
     }
   g_free (power);
   gtk_box_pack_start (GTK_BOX (card), head, FALSE, FALSE, 0);
-  for (j = 0; j < parts; j++)
+  for (j = 0; j < parts && !closed; j++)
     {
       McDrive   *part = g_ptr_array_index (w->drives, first + j);
       GtkWidget *dot = gtk_label_new (part->mount != NULL ? "●" : "○");
@@ -7495,6 +7613,22 @@ find_place_here (GtkWidget *widget, gpointer data)
         }
       else if (g_object_get_data (G_OBJECT (widget), "mc-place-trash"))
         rank = g_str_has_prefix (s->uri, "trash:") ? 2 : 0;
+      else if (g_object_get_data (G_OBJECT (widget), "mc-disk-first"))
+        {
+          guint first = GPOINTER_TO_UINT (
+              g_object_get_data (G_OBJECT (widget), "mc-disk-first")) - 1;
+          guint parts = GPOINTER_TO_UINT (
+              g_object_get_data (G_OBJECT (widget), "mc-disk-parts"));
+          guint j;
+
+          for (j = first; j < first + parts && j < s->w->drives->len; j++)
+            if (mc_drive_contains (g_ptr_array_index (s->w->drives, j), s->uri))
+              rank = 1;
+        }
+      else if (g_object_get_data (G_OBJECT (widget), "mc-drive") == NULL &&
+               gtk_widget_get_name (widget) != NULL &&
+               g_str_equal (gtk_widget_get_name (widget), "disk-toggle"))
+        rank = 0;   /* an open disk: its parts answer */
       else
         {
           McDrive *drive = drive_of (s->w, G_OBJECT (widget));

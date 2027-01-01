@@ -33,6 +33,7 @@ typedef struct {
   gchar   *right;
   gchar  **left_tabs;     /* all the tabs of each panel; NULL: only one */
   gchar  **right_tabs;
+  gchar  **closed_disks;  /* the disks shown without their parts, by name */
   gint     left_tab;      /* and which one is in front */
   gint     right_tab;
   gchar   *editor;        /* the program F4 starts */

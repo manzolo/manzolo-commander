@@ -49,6 +49,7 @@ settings_set_defaults (Settings *s)
   s->left = NULL;
   s->right = NULL;
   s->left_tabs = s->right_tabs = NULL;
+  s->closed_disks = NULL;
   s->left_tab = s->right_tab = 0;
   s->terminal = NULL;
   s->editor = g_strdup (SETTINGS_DEFAULT_EDITOR);
@@ -63,6 +64,7 @@ settings_clear (Settings *s)
   g_clear_pointer (&s->left_tabs, g_strfreev);
   g_clear_pointer (&s->terminal, g_free);
   g_clear_pointer (&s->right_tabs, g_strfreev);
+  g_clear_pointer (&s->closed_disks, g_strfreev);
   g_clear_pointer (&s->editor, g_free);
 }
 
@@ -187,6 +189,16 @@ settings_load_from (Settings *s, const gchar *path)
       s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
                                       s->bookmark_bar);
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+      {
+        gchar **closed = g_key_file_get_string_list (kf, GROUP_VIEW,
+                                                     "closed-disks", NULL, NULL);
+
+        if (closed != NULL)
+          {
+            g_strfreev (s->closed_disks);
+            s->closed_disks = closed;
+          }
+      }
       s->single_panel = read_boolean (kf, GROUP_VIEW, "single-panel",
                                       s->single_panel);
       s->icons_view = read_boolean (kf, GROUP_VIEW, "icons", s->icons_view);
@@ -244,6 +256,10 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_string (kf, GROUP_VIEW, "colours", s->colours);
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+  if (s->closed_disks != NULL && s->closed_disks[0] != NULL)
+    g_key_file_set_string_list (kf, GROUP_VIEW, "closed-disks",
+                                (const gchar *const *) s->closed_disks,
+                                g_strv_length (s->closed_disks));
   g_key_file_set_boolean (kf, GROUP_VIEW, "single-panel", s->single_panel);
   g_key_file_set_boolean (kf, GROUP_VIEW, "icons", s->icons_view);
   g_key_file_set_integer (kf, GROUP_VIEW, "icon-size", s->icon_size);

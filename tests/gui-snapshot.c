@@ -5568,6 +5568,49 @@ test_single_panel (void)
     WAIT_FOR (find_widget (part, is_label_containing, " free of ") != NULL);
     take_snapshot ("32-single-panel-disk.png");
     CHECK (find_widget (part, is_label_containing, " free of ") != NULL);
+    /* a click on the name of the disk hides its parts, and it is remembered;
+     * the disk then says "you are here" for them; a click brings them back */
+    {
+      GtkWidget *toggle = find_widget (box, is_named, "disk-toggle");
+      gchar     *inside = uri_of ("t7/data");
+      gchar     *was = g_strdup (mc_panel_get_location (panel (0)));
+
+      CHECK (toggle != NULL);
+      if (toggle != NULL)
+        {
+          gtk_button_clicked (GTK_BUTTON (toggle));
+          wait_ms (300);
+          box = find_widget (window (), is_named, "places-box");
+          toggle = find_widget (box, is_named, "disk-toggle");
+          CHECK (toggle != NULL);
+          CHECK (find_widget (box, is_place, "T7_data") == NULL);
+          CHECK (find_widget (box, is_place, "T7 boot") == NULL);
+          CHECK (find_widget (box, is_named, "disk-away") != NULL);
+          CHECK (settings_get ()->closed_disks != NULL &&
+                 g_strv_contains (
+                     (const gchar *const *) settings_get ()->closed_disks,
+                     "Fake_T7"));
+          CHECK (!is_here (toggle));
+          mc_panel_set_location (panel (0), inside);
+          WAIT_FOR (is_here (toggle));
+          CHECK (is_here (toggle));
+          gtk_button_clicked (GTK_BUTTON (toggle));
+          wait_ms (300);
+          box = find_widget (window (), is_named, "places-box");
+          toggle = find_widget (box, is_named, "disk-toggle");
+          part = find_widget (box, is_place, "T7_data");
+          away = find_widget (box, is_named, "disk-away");
+          CHECK (part != NULL && away != NULL);
+          WAIT_FOR (is_here (part));
+          CHECK (is_here (part) && !is_here (toggle));
+          CHECK (settings_get ()->closed_disks == NULL ||
+                 settings_get ()->closed_disks[0] == NULL);
+          mc_panel_set_location (panel (0), was);
+          wait_ms (200);
+        }
+      g_free (was);
+      g_free (inside);
+    }
     /* under its disk a part says its state with the dot, not in words */
     CHECK (find_widget (part, is_label_containing, "Not mounted") == NULL);
     /* the button asks first, and Cancel leaves the disk where it is */
@@ -5589,6 +5632,40 @@ test_single_panel (void)
         CHECK (strstr (fake_asked->str, "power off /disks/T7;") != NULL);
         g_string_truncate (fake_asked, 0);
       }
+    /* the small button that unmounts a part: there when the mouse is on the
+     * row, and it does not open what it unmounts */
+    {
+      GtkWidget *unmount;
+
+      /* the column was made again when the disk went */
+      mc_window_refresh_drives (window ());
+      wait_ms (300);
+      box = find_widget (window (), is_named, "places-box");
+      part = find_widget (box, is_place, "T7_data");
+      CHECK (part != NULL);
+      unmount = part != NULL ? find_widget (gtk_widget_get_parent (part),
+                                            is_named, "drive-unmount") : NULL;
+      CHECK (unmount != NULL && !gtk_widget_is_ancestor (unmount, part));
+      if (unmount != NULL)
+        {
+          GdkEvent *cross = gdk_event_new (GDK_ENTER_NOTIFY);
+          gboolean  handled;
+
+          cross->crossing.window = g_object_ref (gtk_widget_get_window (part));
+          CHECK (gtk_widget_get_opacity (unmount) < 0.1);
+          g_signal_emit_by_name (part, "enter-notify-event", cross, &handled);
+          CHECK (gtk_widget_get_opacity (unmount) > 0.9);
+          cross->type = GDK_LEAVE_NOTIFY;
+          g_signal_emit_by_name (part, "leave-notify-event", cross, &handled);
+          CHECK (gtk_widget_get_opacity (unmount) < 0.1);
+          gdk_event_free (cross);
+          g_string_truncate (fake_asked, 0);
+          gtk_button_clicked (GTK_BUTTON (unmount));
+          wait_ms (300);
+          CHECK (g_str_equal (fake_asked->str, "unmount T7_data;"));
+          g_string_truncate (fake_asked, 0);
+        }
+    }
     mc_drives_set_power (NULL);
     mc_window_refresh_drives (window ());
     wait_ms (300);

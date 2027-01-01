@@ -220,9 +220,16 @@ static const gchar STYLE[] =
     /* a disk with several parts, as one thing */
     /* no frame around it: its name on a light band, its parts a step in */
     ".mc-disk-card { margin: 3px 0 0 0; }"
-    ".mc-disk-card-head { padding: 5px 4px 5px 8px; border-radius: 6px; "
+    ".mc-disk-card-head { padding: 0 4px 0 0; border-radius: 6px; "
     "  background-color: alpha(@theme_fg_color, 0.07); }"
-    ".mc-disk-card > button { margin-left: 24px; }"
+    ".mc-places .mc-disk-card-head > button#disk-toggle { margin: 0; }"
+    ".mc-disk-arrow { opacity: 0.55; }"
+    ".mc-disk-card > button, .mc-disk-card > overlay > button:first-child { "
+    "  margin-left: 24px; }"
+    ".mc-places button.mc-unmount { padding: 2px 4px; margin: 4px 4px 0 0; "
+    "  min-height: 0; min-width: 0; border-radius: 5px; }"
+    ".mc-places button.mc-here + button.mc-unmount { "
+    "  color: @theme_selected_fg_color; }"
     ".mc-places button.mc-eject { padding: 2px 4px; margin: 0; min-height: 0; "
     "  min-width: 0; border-radius: 5px; }"
     ".mc-drive-group { margin: 1px 3px; border-radius: 5px; "

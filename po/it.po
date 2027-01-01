@@ -2915,3 +2915,12 @@ msgstr "Spegni"
 
 msgid "Eject"
 msgstr "Espelli"
+
+msgid "Unmount “%s”"
+msgstr "Smonta «%s»"
+
+msgid "%s — a click shows its partitions"
+msgstr "%s — un clic mostra le sue partizioni"
+
+msgid "%s — a click hides its partitions"
+msgstr "%s — un clic nasconde le sue partizioni"
