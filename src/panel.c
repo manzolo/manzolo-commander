@@ -1045,6 +1045,10 @@ show_listing (McPanel *p, const gchar *uri, GPtrArray *entries,
   if (moved)
     update_tabs (p);
   update_signs (p);
+  /* Another folder: the window must hear of it also when the cursor does
+   * not move, as in a place with no line at all (an empty wastebasket). */
+  if (moved && p->callbacks.cursor_moved != NULL)
+    p->callbacks.cursor_moved (p, p->callbacks.user_data);
 }
 
 static gboolean

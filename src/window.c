@@ -7078,18 +7078,11 @@ static GtkWidget *
 place_line (GtkWidget *image, const gchar *name, GtkWidget *end)
 {
   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
-  GtkWidget *check = gtk_image_new_from_icon_name ("object-select-symbolic",
-                                                   GTK_ICON_SIZE_MENU);
 
   gtk_box_pack_start (GTK_BOX (line), image, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (line), place_label (name, NULL), TRUE, TRUE, 0);
   if (end != NULL)
     gtk_box_pack_end (GTK_BOX (line), end, FALSE, FALSE, 0);
-  /* shown on the row of the folder the panel is in */
-  gtk_widget_set_no_show_all (check, TRUE);
-  gtk_style_context_add_class (gtk_widget_get_style_context (check),
-                               "mc-place-check");
-  gtk_box_pack_end (GTK_BOX (line), check, FALSE, FALSE, 0);
   return line;
 }
 
@@ -7161,8 +7154,6 @@ drive_row (McWindow *w, guint i, GtkWidget *front, gboolean part)
   GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
   GtkWidget *text = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *name = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget *check = gtk_image_new_from_icon_name ("object-select-symbolic",
-                                                   GTK_ICON_SIZE_MENU);
   GtkWidget *caption = place_label (NULL, "mc-place-caption");
   GtkWidget *button;
 
@@ -7171,10 +7162,6 @@ drive_row (McWindow *w, guint i, GtkWidget *front, gboolean part)
   gtk_box_pack_start (GTK_BOX (name),
                       place_label (drive->name, "mc-place-strong"), TRUE, TRUE,
                       0);
-  gtk_widget_set_no_show_all (check, TRUE);
-  gtk_style_context_add_class (gtk_widget_get_style_context (check),
-                               "mc-place-check");
-  gtk_box_pack_end (GTK_BOX (name), check, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (text), name, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (line), text, TRUE, TRUE, 0);
   button = place_row (drive->name, line);
@@ -7525,17 +7512,6 @@ find_place_here (GtkWidget *widget, gpointer data)
 }
 
 static void
-show_place_check (GtkWidget *widget, gpointer shown)
-{
-  if (GTK_IS_IMAGE (widget) &&
-      gtk_style_context_has_class (gtk_widget_get_style_context (widget),
-                                   "mc-place-check"))
-    gtk_widget_set_visible (widget, GPOINTER_TO_INT (shown));
-  else if (GTK_IS_CONTAINER (widget))
-    gtk_container_foreach (GTK_CONTAINER (widget), show_place_check, shown);
-}
-
-static void
 mark_place_here (GtkWidget *widget, gpointer row)
 {
   if (GTK_IS_BUTTON (widget) && g_object_get_data (G_OBJECT (widget), "mc-place"))
@@ -7546,7 +7522,6 @@ mark_place_here (GtkWidget *widget, gpointer row)
         gtk_style_context_add_class (style, "mc-here");
       else
         gtk_style_context_remove_class (style, "mc-here");
-      show_place_check (widget, GINT_TO_POINTER (widget == row));
     }
   else if (GTK_IS_CONTAINER (widget))
     gtk_container_foreach (GTK_CONTAINER (widget), mark_place_here, row);

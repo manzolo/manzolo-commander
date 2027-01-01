@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.37.2: the two panels, the file operations and the plugin
+This is version 0.37.3: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -138,7 +138,7 @@ them again.
   disc, memory card, network place, phone
 - *View › One Panel, Places at the Side*: the other panel goes, and the
   bookmarks and the disks stand in a column at the left. The row of the
-  folder the panel is in is marked; the wastebasket is always there under
+  folder the panel is in is highlighted; the wastebasket is always there under
   the bookmarks, whatever bookmarks were saved, its picture says
   whether it is empty and the right button on it empties it; each disk has a thin bar of how full it is and how
   much room is left, or says that it is not mounted; a disk with several
