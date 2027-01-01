@@ -98,7 +98,7 @@ test_counts (void)
   UsageTree       *tree;
   const UsageNode *a, *b, *c, *deeper, *leaf;
   gchar           *where;
-  guint64          du;
+  guint64          du, big;
 
   g_mutex_init (&progress.lock);
   tree = usage_scan (path, TRUE, 64, &progress, NULL, &error);
@@ -114,10 +114,16 @@ test_counts (void)
   g_assert_nonnull (a);
   g_assert_nonnull (b);
   g_assert_cmpuint (a->kind, ==, USAGE_DIR);
-  /* the lengths of the files, to the byte */
-  g_assert_cmpuint (child_named (a, "big.bin")->size, ==, 5000);
+  /* the lengths of the files, to the byte. big.bin has a second name in b,
+   * and the 5000 bytes go to the one the disk gives first: here or there */
+  big = child_named (a, "big.bin")->size;
+#ifdef G_OS_UNIX
+  g_assert_true (big == 5000 || big == 0);
+#else
+  g_assert_cmpuint (big, ==, 5000);
+#endif
   g_assert_cmpuint (child_named (a, "small.txt")->size, ==, 10);
-  g_assert_cmpuint (usage_children_size (a), ==, 5010);
+  g_assert_cmpuint (usage_children_size (a), ==, big + 10);
   g_assert_cmpuint (child_named (tree->root, "top.txt")->size, ==, 7);
   g_assert_cmpuint (child_named (tree->root, "top.txt")->kind, ==, USAGE_FILE);
   c = child_named (b, "c");
@@ -127,7 +133,7 @@ test_counts (void)
   g_assert_true (leaf->parent == deeper && deeper->parent == c);
   /* a folder holds what its folders hold: lengths alone, so to the byte */
   g_assert_cmpuint (deeper->size, ==, 120000);
-  g_assert_cmpuint (a->size, ==, 5010);
+  g_assert_cmpuint (a->size, ==, big + 10);
   g_assert_cmpuint (child_named (tree->root, "empty")->size, ==, 0);
   /* the largest first */
   g_assert_true (tree->root->children[0] == b);
