@@ -5,6 +5,8 @@
 #include "dates.h"
 #include "i18n.h"
 #include "settings.h"
+#include "toolitems.h"
+#include "window.h"
 
 static GtkWidget *open_dialog;      /* NULL while closed */
 
@@ -194,6 +196,101 @@ program_entry (const gchar *name, const gchar *text, const gchar *when_empty,
   return entry;
 }
 
+/* ---- the buttons of the toolbar ------------------------------------------ */
+
+#define TOOL_COLUMNS 3
+
+static void
+on_tool_chosen (GtkToggleButton *check, gpointer item)
+{
+  tool_item_show (item, gtk_toggle_button_get_active (check));
+  g_action_group_activate_action (
+      G_ACTION_GROUP (g_application_get_default ()), "toolbar-changed", NULL);
+}
+
+static void
+on_tools_restored (GtkButton *button, gpointer page)
+{
+  gsize i;
+
+  for (i = 0; i < n_tool_items; i++)
+    gtk_toggle_button_set_active (
+        g_object_get_data (G_OBJECT (page), tool_items[i].icon),
+        tool_items[i].usual);
+}
+
+static void
+add_toolbar_page (GtkWidget *pages)
+{
+  GtkWidget *page = add_page (pages, _("_Toolbar"));
+  GtkWidget *restore = gtk_button_new_with_mnemonic (_("_Restore the Usual Ones"));
+  GtkWidget *grid = NULL;
+  gint       n = 0;
+  gsize      i;
+
+  gtk_widget_set_name (page, "toolbar-page");
+  for (i = 0; i < n_tool_items; i++)
+    {
+      const ToolItem *item = &tool_items[i];
+      GtkWidget      *check = gtk_check_button_new ();
+      GtkWidget      *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+      gchar          *name;
+
+      if (i == 0 || item->group != tool_items[i - 1].group)
+        {
+          grid = gtk_grid_new ();
+          gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
+          gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+          gtk_grid_set_row_spacing (GTK_GRID (grid), 4);
+          gtk_box_pack_start (
+              GTK_BOX (add_section (page, _(tool_group_title (item->group)))),
+              grid, FALSE, FALSE, 0);
+          /* as many columns in each, also where there is less to choose */
+          for (n = 0; n < TOOL_COLUMNS; n++)
+            gtk_grid_attach (GTK_GRID (grid),
+                             gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0), n,
+                             0, 1, 1);
+          n = 0;
+        }
+      gtk_box_pack_start (GTK_BOX (row), mc_window_tool_icon (item->icon),
+                          FALSE, FALSE, 0);
+      gtk_box_pack_start (GTK_BOX (row), gtk_label_new (_(item->name)), FALSE,
+                          FALSE, 0);
+      gtk_container_add (GTK_CONTAINER (check), row);
+      name = g_strconcat ("tool-", item->icon, NULL);
+      gtk_widget_set_name (check, name);
+      g_free (name);
+      gtk_widget_set_tooltip_text (check, _(item->tip));
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check),
+                                    tool_item_shown (item));
+      g_signal_connect (check, "toggled", G_CALLBACK (on_tool_chosen),
+                        (gpointer) item);
+      g_object_set_data (G_OBJECT (page), item->icon, check);
+      gtk_grid_attach (GTK_GRID (grid), check, n % TOOL_COLUMNS,
+                       1 + n / TOOL_COLUMNS, 1, 1);
+      n++;
+    }
+  gtk_widget_set_name (restore, "toolbar-restore");
+  gtk_widget_set_halign (restore, GTK_ALIGN_START);
+  g_signal_connect (restore, "clicked", G_CALLBACK (on_tools_restored), page);
+  gtk_box_pack_start (GTK_BOX (page), restore, FALSE, FALSE, 0);
+  g_object_set_data (G_OBJECT (open_dialog), "toolbar-page", page);
+}
+
+void
+mc_preferences_show_toolbar (void)
+{
+  GtkWidget *page;
+
+  if (open_dialog == NULL)
+    return;
+  page = g_object_get_data (G_OBJECT (open_dialog), "toolbar-page");
+  gtk_notebook_set_current_page (
+      GTK_NOTEBOOK (gtk_widget_get_parent (page)),
+      gtk_notebook_page_num (GTK_NOTEBOOK (gtk_widget_get_parent (page)),
+                             page));
+}
+
 /* ---- the window ---------------------------------------------------------- */
 
 static void
@@ -290,6 +387,8 @@ mc_preferences_show (GtkApplication *app, GtkWindow *parent)
              _("What was copied, moved and deleted, in a strip at the "
                "bottom."),
              "app.activity-log");
+
+  add_toolbar_page (pages);
 
   page = add_page (pages, _("P_rograms"));
   part = add_section (page, _("Started from here"));

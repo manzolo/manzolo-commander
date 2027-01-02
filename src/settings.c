@@ -51,6 +51,7 @@ settings_set_defaults (Settings *s)
   s->right = NULL;
   s->left_tabs = s->right_tabs = NULL;
   s->closed_disks = NULL;
+  s->toolbar = NULL;
   s->left_tab = s->right_tab = 0;
   s->terminal = NULL;
   s->editor = g_strdup (SETTINGS_DEFAULT_EDITOR);
@@ -66,6 +67,7 @@ settings_clear (Settings *s)
   g_clear_pointer (&s->terminal, g_free);
   g_clear_pointer (&s->right_tabs, g_strfreev);
   g_clear_pointer (&s->closed_disks, g_strfreev);
+  g_clear_pointer (&s->toolbar, g_strfreev);
   g_clear_pointer (&s->editor, g_free);
 }
 
@@ -189,6 +191,13 @@ settings_load_from (Settings *s, const gchar *path)
       }
       s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
                                       s->bookmark_bar);
+      if (g_key_file_has_key (kf, GROUP_VIEW, "toolbar", NULL))
+        {
+          /* an empty one counts: no button at all */
+          g_strfreev (s->toolbar);
+          s->toolbar = g_key_file_get_string_list (kf, GROUP_VIEW, "toolbar",
+                                                   NULL, NULL);
+        }
       s->key_bar = read_boolean (kf, GROUP_VIEW, "key-bar", s->key_bar);
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
       {
@@ -259,6 +268,10 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "key-bar", s->key_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
+  if (s->toolbar != NULL)
+    g_key_file_set_string_list (kf, GROUP_VIEW, "toolbar",
+                                (const gchar *const *) s->toolbar,
+                                g_strv_length (s->toolbar));
   if (s->closed_disks != NULL && s->closed_disks[0] != NULL)
     g_key_file_set_string_list (kf, GROUP_VIEW, "closed-disks",
                                 (const gchar *const *) s->closed_disks,

@@ -18,11 +18,11 @@ msgstr "_Apri"
 msgid "_Edit"
 msgstr "_Modifica"
 
-msgid "_Copy…"
-msgstr "_Copia…"
+msgid "_Copy to…"
+msgstr "_Copia in…"
 
-msgid "_Move…"
-msgstr "_Sposta…"
+msgid "_Move to…"
+msgstr "_Sposta in…"
 
 msgid "_Rename…"
 msgstr "_Rinomina…"
@@ -42,11 +42,11 @@ msgstr "_Avanti"
 msgid "_Up"
 msgstr "_Su"
 
-msgid "_Location…"
-msgstr "_Percorso…"
+msgid "Type a _Path…"
+msgstr "Scrivi un _percorso…"
 
-msgid "B_rowse…"
-msgstr "S_foglia…"
+msgid "Choose a Folde_r…"
+msgstr "Scegli u_na cartella…"
 
 msgid "_Wastebasket"
 msgstr "_Cestino"
@@ -54,8 +54,8 @@ msgstr "_Cestino"
 msgid "_Columns"
 msgstr "C_olonne"
 
-msgid "F_ilter…"
-msgstr "F_iltra…"
+msgid "_Filter Names…"
+msgstr "_Filtra i nomi…"
 
 msgid "_Refresh"
 msgstr "_Aggiorna"
@@ -150,8 +150,8 @@ msgstr "Stessa cartella nell'a_ltro pannello"
 msgid "_Hidden Files"
 msgstr "File _nascosti"
 
-msgid "_Preview in the Other Panel"
-msgstr "Anteprima nell'altro _pannello"
+msgid "_Side Preview"
+msgstr "Anteprima a _lato"
 
 msgid "Preview _Below the Panels"
 msgstr "Anteprima _sotto i pannelli"
@@ -1188,8 +1188,8 @@ msgstr "Modifica (F4)"
 msgid "Hidden files (Ctrl+H)"
 msgstr "File nascosti (Ctrl+H)"
 
-msgid "Preview in the other panel (F9)"
-msgstr "Anteprima nell'altro pannello (F9)"
+msgid "Side preview (F9)"
+msgstr "Anteprima a lato (F9)"
 
 msgid "Swap the panels (Ctrl+U)"
 msgstr "Scambia i pannelli (Ctrl+U)"
@@ -1266,8 +1266,8 @@ msgstr "Copia in un'altra cartella (F5)"
 msgid "Move to another folder (F6)"
 msgstr "Sposta in un'altra cartella (F6)"
 
-msgid "There is one panel only: View › One Panel (Ctrl+P) brings the other one back"
-msgstr "C'è un pannello solo: Vista › Un pannello (Ctrl+P) fa tornare l'altro"
+msgid "There is one panel only: Panels › One Panel (Ctrl+P) brings the other one back"
+msgstr "C'è un pannello solo: Pannelli › Un pannello (Ctrl+P) fa tornare l'altro"
 
 msgid "F6 Move"
 msgstr "F6 Sposta"
@@ -2627,8 +2627,8 @@ msgstr "%u elementi copiati: Ctrl+V li incolla nella cartella in cui sei"
 msgid "Nothing to paste: copy some files first (Ctrl+C), here or in another file manager"
 msgstr "Niente da incollare: copia prima dei file (Ctrl+C), qui o in un altro gestore di file"
 
-msgid "_One Panel, Places at the Side"
-msgstr "_Un pannello, luoghi a lato"
+msgid "One _Panel, Places at the Side"
+msgstr "_Un pannello, posti a lato"
 
 msgid "Large _Icons, with One Panel"
 msgstr "_Icone grandi, con un pannello"
@@ -2859,8 +2859,8 @@ msgid "On the disk “%s”"
 msgstr "Sul disco «%s»"
 
 # The terminal under the panels (F12).
-msgid "Terminal _Under the Panels"
-msgstr "Terminale sotto i _pannelli"
+msgid "_Terminal Under the Panels"
+msgstr "_Terminale sotto i pannelli"
 
 msgid "F12 Terminal"
 msgstr "F12 Terminale"
@@ -3132,8 +3132,8 @@ msgstr "La scheda successiva, la precedente"
 msgid "What one sees"
 msgstr "Cosa si vede"
 
-msgid "Preview in the other panel"
-msgstr "Anteprima nell'altro pannello"
+msgid "Preview at the side"
+msgstr "Anteprima a lato"
 
 msgid "Preview below the panels"
 msgstr "Anteprima sotto i pannelli"
@@ -3176,3 +3176,45 @@ msgstr "Nessuna scorciatoia per questo"
 
 msgid "Find files (Alt+F7)"
 msgstr "Trova file (Alt+F7)"
+
+msgid "B_ars"
+msgstr "_Barre"
+
+msgid "_Toolbar"
+msgstr "_Pulsantiera"
+
+msgid "_Restore the Usual Ones"
+msgstr "_Ripristina quelli di partenza"
+
+msgid "Folder Above"
+msgstr "Cartella sopra"
+
+msgid "Home Folder"
+msgstr "Cartella Home"
+
+msgid "New Folder"
+msgstr "Nuova cartella"
+
+msgid "Bookmark This Folder"
+msgstr "Segnalibro qui"
+
+msgid "Hidden Files"
+msgstr "File nascosti"
+
+msgid "One Panel"
+msgstr "Un pannello"
+
+msgid "Large Icons"
+msgstr "Icone grandi"
+
+msgid "Side Preview"
+msgstr "Anteprima a lato"
+
+msgid "Swap Panels"
+msgstr "Scambia pannelli"
+
+msgid "Terminal"
+msgstr "Terminale"
+
+msgid "_Toolbar Buttons…"
+msgstr "Scegli i _pulsanti…"

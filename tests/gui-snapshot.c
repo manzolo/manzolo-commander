@@ -19,6 +19,7 @@
 #include "preview.h"
 #include "i18n.h"
 #include "settings.h"
+#include "toolitems.h"
 #include "sheet.h"
 #include "window.h"
 #include "vfs.h"
@@ -4566,7 +4567,7 @@ test_menus (void)
     "app.column-modified", "app.column-permissions", "win.select-all",
     "win.filter", "win.refresh", "win.fullscreen", "win.find",
     "win.shortcuts", "win.multi-rename", "win.compare", "win.terminal", "win.shell",
-    "app.plugins",
+    "app.plugins", "app.toolbar-buttons",
     "app.about", "app.preferences", "win.clip-cut", "win.clip-copy",
     "win.clip-paste", "app.single-panel", "app.icons-view",
   };
@@ -4646,6 +4647,118 @@ choose_language (const gchar *language)
   wait_ms (400);
 }
 
+/* The button of the toolbar with that drawing. */
+static GtkWidget *
+tool_named (const gchar *icon)
+{
+  GtkWidget *bar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  gint       i;
+
+  for (i = 0; i < gtk_toolbar_get_n_items (GTK_TOOLBAR (bar)); i++)
+    {
+      GtkToolItem    *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (bar), i);
+      const ToolItem *tool = g_object_get_data (G_OBJECT (item), "mc-tool");
+
+      if (tool != NULL && g_str_equal (tool->icon, icon))
+        return GTK_WIDGET (item);
+    }
+  return NULL;
+}
+
+static guint
+tools_in_sight (void)
+{
+  guint n = 0;
+  gsize i;
+
+  for (i = 0; i < n_tool_items; i++)
+    n += gtk_widget_get_mapped (tool_named (tool_items[i].icon));
+  return n;
+}
+
+static guint
+lines_in_toolbar (void)
+{
+  GtkWidget *bar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  guint      n = 0;
+  gint       i;
+
+  for (i = 0; i < gtk_toolbar_get_n_items (GTK_TOOLBAR (bar)); i++)
+    {
+      GtkToolItem *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (bar), i);
+
+      n += GTK_IS_SEPARATOR_TOOL_ITEM (item) &&
+           gtk_separator_tool_item_get_draw (GTK_SEPARATOR_TOOL_ITEM (item)) &&
+           gtk_widget_get_visible (GTK_WIDGET (item));
+    }
+  return n;
+}
+
+static void
+choose_tool (const gchar *icon, gboolean on)
+{
+  gchar *name = g_strconcat ("tool-", icon, NULL);
+
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (preference (name)), on);
+  g_free (name);
+}
+
+/* The toolbar: few buttons, what one sees at the right end; the others can
+ * be chosen, all can go, and there is a way back. */
+static void
+test_toolbar (void)
+{
+  GtkWidget    *bar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  GtkAllocation room, place;
+  gsize         i;
+
+  wait_ms (200);
+  CHECK (settings_get ()->toolbar == NULL);
+  CHECK (tools_in_sight () == 10 && lines_in_toolbar () == 1);
+  gtk_widget_get_allocation (bar, &room);
+  gtk_widget_get_allocation (tool_named ("terminal"), &place);
+  CHECK (place.x + place.width > room.x + room.width - 12);
+  gtk_widget_get_allocation (tool_named ("find"), &place);
+  CHECK (place.x < room.x + room.width / 2);
+  take_snapshot ("toolbar.png");
+
+  g_action_group_activate_action (G_ACTION_GROUP (app), "toolbar-buttons", NULL);
+  wait_ms (200);
+  CHECK (preferences () != NULL);
+  CHECK (gtk_widget_get_mapped (preference ("toolbar-page")));
+  choose_tool ("copy", TRUE);
+  wait_ms (100);
+  CHECK (gtk_widget_get_mapped (tool_named ("copy")));
+  CHECK (tools_in_sight () == 11 && lines_in_toolbar () == 2);
+  CHECK (settings_get ()->toolbar != NULL);
+  /* back by hand is the usual again: nothing to remember */
+  choose_tool ("copy", FALSE);
+  CHECK (settings_get ()->toolbar == NULL);
+  /* none at all: no bar, and it stays so */
+  for (i = 0; i < n_tool_items; i++)
+    choose_tool (tool_items[i].icon, FALSE);
+  wait_ms (100);
+  CHECK (!gtk_widget_get_visible (bar));
+  CHECK (settings_get ()->toolbar != NULL &&
+         settings_get ()->toolbar[0] == NULL);
+  gtk_button_clicked (GTK_BUTTON (preference ("toolbar-restore")));
+  wait_ms (100);
+  CHECK (gtk_widget_get_visible (bar) && tools_in_sight () == 10);
+  CHECK (settings_get ()->toolbar == NULL);
+  gtk_dialog_response (GTK_DIALOG (preferences ()), GTK_RESPONSE_CLOSE);
+  wait_ms (100);
+  /* the right button has the same way in */
+  {
+    GMenuModel *menu = tool_bars_menu ();
+
+    CHECK (g_signal_has_handler_pending (
+        bar, g_signal_lookup ("popup-context-menu", GTK_TYPE_TOOLBAR), 0,
+        FALSE));
+    CHECK (g_menu_model_get_n_items (menu) == 2);
+    g_object_unref (menu);
+  }
+}
+
 static void
 test_preferences (void)
 {
@@ -4654,6 +4767,7 @@ test_preferences (void)
   gchar     *editor = g_strdup (s->editor), *terminal = g_strdup (s->terminal);
   GtkWidget *check, *first;
 
+  test_toolbar ();
   CHECK (has_accel ("app.preferences", "<Primary>comma"));
   CHECK (preferences () == NULL);
   g_action_group_activate_action (G_ACTION_GROUP (app), "preferences", NULL);
@@ -4708,7 +4822,8 @@ test_preferences (void)
 
   picture_of_preferences ("23-preferences-appearance.png", 0);
   picture_of_preferences ("23-preferences-panels.png", 1);
-  picture_of_preferences ("23-preferences-programs.png", 2);
+  picture_of_preferences ("23-preferences-toolbar.png", 2);
+  picture_of_preferences ("23-preferences-programs.png", 3);
 
   /* While something runs the language stays, and the box says so. */
   g_object_set_data (G_OBJECT (window ()), MC_WINDOW_JOBS_KEY, GINT_TO_POINTER (1));
@@ -4724,6 +4839,7 @@ test_preferences (void)
          g_strcmp0 (gtk_window_get_title (GTK_WINDOW (preferences ())), "Preferenze") == 0);
   test_menus ();
   picture_of_preferences ("23-preferenze.png", 0);
+  picture_of_preferences ("23-preferenze-pulsantiera.png", 2);
   choose_language ("en");
   CHECK (g_str_equal (mc_language_get (), "en"));
 

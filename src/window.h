@@ -9,6 +9,9 @@
 
 GtkWidget *mc_window_new (GtkApplication *app);
 
+/* The drawing of a button of the toolbar (see toolitems.h). */
+GtkWidget *mc_window_tool_icon (const gchar *name);
+
 /* Applies the current view settings (hidden files, previews and activity). */
 void mc_window_apply_settings (GtkWidget *window);
 

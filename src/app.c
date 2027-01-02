@@ -12,6 +12,7 @@
 #include "remote.h"
 #include "preferences.h"
 #include "settings.h"
+#include "toolitems.h"
 #include "panel.h"
 #include "vfs.h"
 #include "window.h"
@@ -779,7 +780,28 @@ on_language_changed (GSimpleAction *action, GVariant *state,
                    g_object_ref (user_data), g_object_unref);
 }
 
+static void
+on_toolbar_buttons (GSimpleAction *action, GVariant *parameter,
+                    gpointer user_data)
+{
+  mc_preferences_show (user_data, GTK_WINDOW (main_window (user_data)));
+  mc_preferences_show_toolbar ();
+}
+
+/* The Preferences changed what the window shows. */
+static void
+on_toolbar_changed (GSimpleAction *action, GVariant *parameter,
+                    gpointer user_data)
+{
+  GtkWidget *window = main_window (user_data);
+
+  if (window != NULL)
+    mc_window_apply_settings (window);
+}
+
 static const GActionEntry app_actions[] = {
+  { "toolbar-buttons", on_toolbar_buttons },
+  { "toolbar-changed", on_toolbar_changed },
   { "quit", on_quit },
   { "preferences", on_preferences },
   { "plugins", on_plugins },
@@ -936,8 +958,8 @@ setup_menubar (GtkApplication *app)
     { N_ ("New _Folder…"), "win.make-directory" },
     { N_ ("New F_ile…"), "win.new-file" },
     { NULL },
-    { N_ ("_Copy…"), "win.copy" },
-    { N_ ("_Move…"), "win.move" },
+    { N_ ("_Copy to…"), "win.copy" },
+    { N_ ("_Move to…"), "win.move" },
     { N_ ("_Rename…"), "win.rename" },
     { NULL },
     { N_ ("Move to _Wastebasket"), "win.delete" },
@@ -958,7 +980,6 @@ setup_menubar (GtkApplication *app)
     { N_ ("_Paste Here"), "win.clip-paste", "<Primary>v" },
     { NULL },
     { N_ ("Select _All"), "win.select-all" },
-    { N_ ("F_ilter…"), "win.filter" },
     { NULL },
     { N_ ("Pr_eferences…"), "app.preferences" },
   };
@@ -970,8 +991,8 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { N_ ("_Home Folder"), "win.go-home" },
     { N_ ("_Wastebasket"), "win.go-trash" },
-    { N_ ("_Location…"), "win.focus-path" },
-    { N_ ("B_rowse…"), "win.browse" },
+    { N_ ("Type a _Path…"), "win.focus-path" },
+    { N_ ("Choose a Folde_r…"), "win.browse" },
     { NULL },
     { N_ ("Boo_kmark This Folder…"), "win.add-bookmark" },
     { N_ ("Recent Fol_ders…"), "win.recent-folders" },
@@ -981,28 +1002,27 @@ setup_menubar (GtkApplication *app)
     { N_ ("New _Tab"), "win.new-tab" },
     { N_ ("Cl_ose Tab"), "win.close-tab" },
     { NULL },
+    { N_ ("One _Panel, Places at the Side"), "app.single-panel" },
     { N_ ("_Swap Panels"), "win.swap" },
     { N_ ("Same Folder in the Other Pa_nel"), "win.same-folder" },
-    { NULL },
-    { N_ ("_Refresh"), "win.refresh" },
   };
   /* What one changes often. The colours, the theme and the language are in
    * the Preferences. */
   static const MenuItem view_items[] = {
+    { N_ ("_Refresh"), "win.refresh" },
+    { NULL },
     { N_ ("_Hidden Files"), "app.show-hidden" },
+    { N_ ("_Filter Names…"), "win.filter" },
+    { N_ ("Large _Icons, with One Panel"), "app.icons-view" },
     /* as the panels' headers have it */
     { N_ ("_Columns"), NULL, NULL, mc_panel_columns_menu },
     { NULL },
-    { N_ ("_Preview in the Other Panel"), "app.preview" },
+    { N_ ("_Side Preview"), "app.preview" },
     { N_ ("Preview _Below the Panels"), "app.preview-box" },
     { N_ ("Preview on the _Whole Screen"), "win.full-preview" },
     { NULL },
-    { N_ ("_One Panel, Places at the Side"), "app.single-panel" },
-    { N_ ("Large _Icons, with One Panel"), "app.icons-view" },
-    { N_ ("Book_marks Bar"), "app.bookmark-bar" },
-    { N_ ("Dis_ks Bar"), "app.drive-bar" },
-    { N_ ("Function Ke_ys Bar"), "app.key-bar" },
-    { N_ ("Activity _Log"), "app.activity-log" },
+    { N_ ("B_ars"), NULL, NULL, tool_bars_menu },
+    { N_ ("_Terminal Under the Panels"), "win.shell" },
     { NULL },
     { N_ ("F_ull Screen"), "win.fullscreen" },
   };
@@ -1011,7 +1031,6 @@ setup_menubar (GtkApplication *app)
     { N_ ("_Rename Many Files…"), "win.multi-rename" },
     { N_ ("_Compare Folders…"), "win.compare" },
     { NULL },
-    { N_ ("Terminal _Under the Panels"), "win.shell" },
     { N_ ("_Terminal Here"), "win.terminal" },
   };
   static const MenuItem help_items[] = {

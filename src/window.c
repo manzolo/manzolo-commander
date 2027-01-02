@@ -29,6 +29,7 @@
 #include "shortcuts.h"
 #include "altmenu.h"
 #include "settings.h"
+#include "toolitems.h"
 #include "sheet.h"
 #include "syncdialog.h"
 #include "shellpane.h"
@@ -425,9 +426,16 @@ show_error (McWindow *w, const gchar *summary, const gchar *detail)
 
 /* ---- dialogs ------------------------------------------------------------ */
 
-static void paint_tool_icon (GtkWidget *image);
+static void       paint_tool_icon (GtkWidget *image);
+static GtkWidget *sheet_icon (const gchar *name);
 
 /* The drawing of a command, as in the toolbar; a warning sign if NULL. */
+GtkWidget *
+mc_window_tool_icon (const gchar *name)
+{
+  return sheet_icon (name);
+}
+
 static GtkWidget *
 sheet_icon (const gchar *name)
 {
@@ -4747,7 +4755,6 @@ show_around_preview (McWindow *w)
 
   gtk_application_window_set_show_menubar (GTK_APPLICATION_WINDOW (w->window),
                                            whole);
-  gtk_widget_set_visible (w->toolbar, whole);
   apply_bars_setting (w);
   apply_activity_setting (w);
   gtk_widget_set_visible (w->panels_paned, whole || s->preview);
@@ -5240,7 +5247,7 @@ update_commands (McWindow *w)
   const gchar   *busy = _("Wait for the operation in progress to end");
   const gchar   *transfer_why = NULL, *item_why = NULL, *edit_why = NULL;
   const gchar   *move_why = NULL;
-  const gchar   *alone_why = _("There is one panel only: View › One Panel "
+  const gchar   *alone_why = _("There is one panel only: Panels › One Panel "
                                "(Ctrl+P) brings the other one back");
 
   if (w->toolbar == NULL || w->why_not == NULL)
@@ -6000,87 +6007,122 @@ on_tool_icon_scale (GObject *image, GParamSpec *pspec, gpointer user_data)
 }
 
 /* The commands used most, as icons. */
+/* The right button on the toolbar: the bars, and which buttons. */
+static gboolean
+on_toolbar_menu (GtkToolbar *toolbar, gint x, gint y, gint button,
+                 gpointer user_data)
+{
+  McWindow   *w = user_data;
+  GMenuModel *model = tool_bars_menu ();
+
+  drop_context_menu (w);
+  w->context_menu = g_object_ref_sink (gtk_menu_new_from_model (model));
+  g_object_unref (model);
+  gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
+  gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), NULL);
+  return TRUE;
+}
+
+/* The buttons one has chosen, and the lines between the groups that are
+ * left. With none there is no bar: View > Bars brings it back. */
+static void
+apply_toolbar_setting (McWindow *w)
+{
+  gboolean some[N_TOOL_GROUPS] = { FALSE }, any = FALSE;
+  GList   *items, *l;
+  gsize    i;
+
+  if (w->toolbar == NULL)
+    return;
+  for (i = 0; i < n_tool_items; i++)
+    if (tool_item_shown (&tool_items[i]))
+      some[tool_items[i].group] = any = TRUE;
+  items = gtk_container_get_children (GTK_CONTAINER (w->toolbar));
+  for (l = items; l != NULL; l = l->next)
+    {
+      const ToolItem *tool = g_object_get_data (l->data, "mc-tool");
+      gboolean        show = FALSE;
+
+      if (tool != NULL)
+        show = tool_item_shown (tool);
+      else
+        {
+          gint group = GPOINTER_TO_INT (g_object_get_data (l->data,
+                                                           "mc-before"));
+          gint before;
+
+          for (before = 0; before < group; before++)
+            show |= some[before];
+          show = (show || group == TOOLS_VIEW) && some[group];
+        }
+      gtk_widget_set_visible (l->data, show);
+    }
+  g_list_free (items);
+  gtk_widget_set_visible (w->toolbar, any && !w->full);
+}
+
 static GtkWidget *
 build_toolbar (McWindow *w)
 {
-  static const struct {
-    const gchar *icon;        /* NULL: a separator */
-    const gchar *label;
-    const gchar *action;
-    gboolean     toggle;
-  } items[] = {
-    { "back", N_ ("Back (Alt+Left)"), "win.go-back" },
-    { "forward", N_ ("Forward (Alt+Right)"), "win.go-forward" },
-    { "up", N_ ("The folder above (Alt+Up)"), "win.go-up" },
-    { "home", N_ ("Home folder (Alt+Home)"), "win.go-home" },
-    { "refresh", N_ ("Refresh (Ctrl+R)"), "win.refresh" },
-    { NULL },
-    { "copy", N_ ("Copy to the other panel (F5)"), "win.copy" },
-    { "move", N_ ("Move to the other panel (F6)"), "win.move" },
-    { "new-folder", N_ ("New folder (F7)"), "win.make-directory" },
-    { "rename", N_ ("Rename (F2)"), "win.rename" },
-    { "delete", N_ ("Move to Wastebasket (F8; Shift+F8 deletes for good)"), "win.delete" },
-    { NULL },
-    { "open", N_ ("Open (F3)"), "win.view" },
-    { "edit", N_ ("Edit (F4)"), "win.edit" },
-    { NULL },
-    { "find", N_ ("Find files (Alt+F7)"), "win.find" },
-    { NULL },
-    { "hidden", N_ ("Hidden files (Ctrl+H)"), "app.show-hidden", TRUE },
-    { "single-panel", N_ ("One panel, with the places at its side (Ctrl+P)"),
-      "app.single-panel", TRUE },
-    { "large-icons", N_ ("Large icons, not the list (Ctrl+I)"),
-      "app.icons-view", TRUE },
-    { "preview-side", N_ ("Preview in the other panel (F9)"), "app.preview", TRUE },
-    { "swap", N_ ("Swap the panels (Ctrl+U)"), "win.swap" },
-    { "terminal", N_ ("Terminal under the panels (F12; Shift+F12 opens one "
-                      "of its own)"), "win.shell", TRUE },
-    { NULL },
-    { "bookmark", N_ ("Bookmark this folder (Ctrl+D)"), "win.add-bookmark" },
-  };
   GtkWidget *toolbar = gtk_toolbar_new ();
   gsize      i;
 
   gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
   gtk_style_context_add_class (gtk_widget_get_style_context (toolbar),
                                "mc-toolbar");
-  for (i = 0; i < G_N_ELEMENTS (items); i++)
+  for (i = 0; i < n_tool_items; i++)
     {
       GtkToolItem *item;
 
-      if (items[i].icon == NULL)
-        item = gtk_separator_tool_item_new ();
-      else
+      if (i > 0 && tool_items[i].group != tool_items[i - 1].group)
+        {
+          /* Before what one sees, all the room there is: it goes to the
+           * right end. */
+          item = gtk_separator_tool_item_new ();
+          g_object_set_data (G_OBJECT (item), "mc-before",
+                             GINT_TO_POINTER (tool_items[i].group));
+          if (tool_items[i].group == TOOLS_VIEW)
+            {
+              gtk_separator_tool_item_set_draw (GTK_SEPARATOR_TOOL_ITEM (item),
+                                                FALSE);
+              gtk_tool_item_set_expand (item, TRUE);
+            }
+          gtk_toolbar_insert (GTK_TOOLBAR (toolbar), item, -1);
+        }
         {
           GtkWidget *image = gtk_image_new ();
 
-          item = items[i].toggle ? gtk_toggle_tool_button_new ()
+          item = tool_items[i].toggle ? gtk_toggle_tool_button_new ()
                                  : gtk_tool_button_new (NULL, NULL);
           gtk_tool_button_set_label (GTK_TOOL_BUTTON (item),
-                                     _(items[i].label));
-          gtk_widget_set_name (image, items[i].icon);
+                                     _(tool_items[i].tip));
+          gtk_widget_set_name (image, tool_items[i].icon);
           gtk_widget_set_size_request (image, MC_TOOL_ICON_SIZE,
                                        MC_TOOL_ICON_SIZE);
           g_object_set_data (G_OBJECT (image), "mc-icon",
-                             (gpointer) items[i].icon);
+                             (gpointer) tool_items[i].icon);
           g_signal_connect (image, "style-updated",
                             G_CALLBACK (paint_tool_icon), NULL);
           g_signal_connect (image, "notify::scale-factor",
                             G_CALLBACK (on_tool_icon_scale), NULL);
           gtk_tool_button_set_icon_widget (GTK_TOOL_BUTTON (item), image);
           paint_tool_icon (image);
-          gtk_tool_item_set_tooltip_text (item, _(items[i].label));
+          gtk_tool_item_set_tooltip_text (item, _(tool_items[i].tip));
           /* The tooltip says it again, with why the command is off. */
           g_object_set_data (G_OBJECT (item), "mc-label",
-                             (gpointer) _(items[i].label));
+                             (gpointer) _(tool_items[i].tip));
+          g_object_set_data (G_OBJECT (item), "mc-tool",
+                             (gpointer) &tool_items[i]);
           gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
-                                          items[i].action);
+                                          tool_items[i].action);
           /* The keyboard focus stays in the panels. */
           gtk_widget_set_can_focus (gtk_bin_get_child (GTK_BIN (item)),
                                     FALSE);
         }
       gtk_toolbar_insert (GTK_TOOLBAR (toolbar), item, -1);
     }
+  g_signal_connect (toolbar, "popup-context-menu",
+                    G_CALLBACK (on_toolbar_menu), w);
   return toolbar;
 }
 
@@ -7089,6 +7131,7 @@ apply_bars_setting (McWindow *w)
   gtk_widget_set_visible (w->bars,
                           !w->full && !s->single_panel
                               && (s->bookmark_bar || disks));
+  apply_toolbar_setting (w);
   if (w->key_bar != NULL)
     gtk_widget_set_visible (w->key_bar, !w->full && s->key_bar);
   if (w->places == NULL)

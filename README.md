@@ -25,7 +25,7 @@ drag its edge to make it taller.
 **Dark theme and Activity Log.** In *Edit › Preferences…*, Dark Theme (the
 icons of the bar follow it), the colours, and Manzolo Icons (when the
 [icon theme](https://github.com/manzolo/manzolo-icons) is installed).
-*View › Activity Log* lists what was copied, moved, deleted, renamed or
+*View › Bars › Activity Log* lists what was copied, moved, deleted, renamed or
 compressed, and what failed.
 
 ![Find Files: what was found by folder, and the file chosen at the side](docs/screenshots/find.png)
@@ -75,12 +75,12 @@ them again.
   become "…". A click beside them, or Ctrl+L, turns the strip into a field to
   type in: it proposes the folders that match (Tab completes, as in a shell)
   and the recent ones that contain the text. The folder button at the end
-  (*Go › Browse…*) opens the system's dialog; the arrow beside it, or
+  (*Go › Choose a Folder…*) opens the system's dialog; the arrow beside it, or
   Alt+Down, lists the last 15 folders seen and the bookmarks; a few letters
   filter it. The recent folders are kept in
   `~/.config/manzolo-commander/recent-folders`, readable by you only, never
   with a password in them; *Go › Clear Recent Folders* deletes them
-- *View › Activity Log* enables a small button below the panels. Click it
+- *View › Bars › Activity Log* enables a small button below the panels. Click it
   to slide the history open or closed; each new result also appears beside
   the button for five seconds. The setting is `view/activity-log` in
   `settings.ini`, off by default. When off, the whole strip takes no space.
@@ -141,12 +141,12 @@ them again.
   and in the column of the one panel, and the menu says the disk and the
   device (`Samsung PSSD T7 · /dev/sdd3`). Each bar
   scrolls sideways with the wheel, or with the ‹ › arrows at its sides that
-  show when there is more on that side, and *View › Bookmarks Bar* and *Disks Bar* hide them, as *Function Keys
-  Bar* hides the keys at the bottom; the
+  show when there is more on that side, and *View › Bars* hides them, as it hides the
+  keys at the bottom; the
   disks follow the bookmarks, with no gap when those are hidden
 - Each disk with the picture of what it is: USB, NVMe, SSD, hard disk,
   disc, memory card, network place, phone
-- *View › One Panel, Places at the Side*: the other panel goes, and the
+- *Panels › One Panel, Places at the Side*: the other panel goes, and the
   bookmarks and the disks stand in a column at the left. The row of the
   folder the panel is in is highlighted; the wastebasket is always there under
   the bookmarks, whatever bookmarks were saved, its picture says
@@ -239,7 +239,7 @@ them again.
 - Without the mouse: Alt pressed and let go opens the menus, and again closes
   them; the Menu key, or Shift+F10, opens what can be done with the file at
   the cursor, beside it
-- A filter (Ctrl+F, *View › Filter…*): a field under the list, where typing
+- A filter (Ctrl+F, *View › Filter Names…*): a field under the list, where typing
   leaves only the names that contain it (`*.pdf;*.odt` for kinds). The arrows
   move the cursor meanwhile, Enter goes to the list, Esc shows every row
   again; so does going to another folder. A marked row that is filtered out
@@ -319,6 +319,10 @@ them again.
 - Hidden files on request, dark theme, the folders of last time. The theme
   is the program's own choice: with the dark theme off it is light even on
   a dark desktop (the light twin of the desktop's theme, or Adwaita)
+- The toolbar has few buttons: going round and finding at the left, what one
+  sees at the right. What the function keys do is not there twice, and can be
+  added: *View › Bars › Toolbar Buttons…*, or the right button on the
+  toolbar, has all of them to choose from, and the way back to the usual ones
 - *Edit › Preferences…* (Ctrl+,): colours, dark theme, icons and language;
   what the panels show, and what is around them; the programs of F4 and Shift+F12.
   Each choice takes effect at once

@@ -49,6 +49,7 @@ test_defaults (void)
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_cmpstr (s.colours, ==, "indigo");
   g_assert_true (s.key_bar);
+  g_assert_null (s.toolbar);            /* the usual buttons */
   g_assert_true (s.bookmark_bar);       /* both bars shown */
   g_assert_true (s.drive_bar);
   g_assert_true (s.column_ext);
@@ -89,6 +90,7 @@ test_round_trip (void)
   saved.left_tabs = g_strsplit ("file:///tmp file:///a%3Bb", " ", -1);
   saved.left_tab = 1;
   saved.right_tabs = g_strsplit ("file:///alone", " ", -1);
+  saved.toolbar = g_strsplit ("back|find", "|", -1);
   saved.closed_disks = g_strsplit ("Samsung PSSD T7|Other disk", "|", -1);
   g_free (saved.editor);
   saved.editor = g_strdup ("vim");
@@ -122,6 +124,9 @@ test_round_trip (void)
   g_assert_cmpstr (loaded.left_tabs[1], ==, "file:///a%3Bb");
   g_assert_cmpint (loaded.left_tab, ==, 1);
   g_assert_null (loaded.right_tabs);            /* one is no list */
+  g_assert_nonnull (loaded.toolbar);
+  g_assert_cmpuint (g_strv_length (loaded.toolbar), ==, 2);
+  g_assert_cmpstr (loaded.toolbar[1], ==, "find");
   g_assert_nonnull (loaded.closed_disks);
   g_assert_cmpuint (g_strv_length (loaded.closed_disks), ==, 2);
   g_assert_cmpstr (loaded.closed_disks[0], ==, "Samsung PSSD T7");

@@ -63,7 +63,7 @@ static const Shortcut shortcuts[] = {
     "<Primary>Tab|<Primary><Shift>Tab" },
 
   { N_("What one sees") },
-  { N_("Preview in the other panel"), "app.preview" },
+  { N_("Preview at the side"), "app.preview" },
   { N_("Preview below the panels"), "app.preview-box" },
   { N_("Preview on the whole screen"), "win.full-preview" },
   { N_("Hidden files"), "app.show-hidden" },
