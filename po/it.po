@@ -924,6 +924,9 @@ msgstr "“%s” è tornato al suo posto"
 msgid "Put back “%s” and what went with it"
 msgstr "“%s” e quello che era con lui sono tornati al loro posto"
 
+msgid "The wastebasket is empty"
+msgstr "Il cestino è vuoto"
+
 msgid "Empty the wastebasket?"
 msgstr "Svuotare il cestino?"
 

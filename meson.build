@@ -1,5 +1,5 @@
 project('manzolo-commander', 'c',
-  version: '0.39.1',
+  version: '0.40.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -395,4 +395,11 @@ install_data(
   'data' / 'toolbar' / 'terminal.svg',
   'data' / 'toolbar' / 'up.svg',
   install_dir: icons_dir / 'toolbar',
+)
+
+# The wastebasket in the window, in a session of its own (CI only).
+test('trash-window', find_program('tests' / 'trash-session.sh'),
+  args: [meson.current_build_dir(), 'window'],
+  depends: [gui_tools, example_plugin] + optional_plugins,
+  suite: 'window',
 )

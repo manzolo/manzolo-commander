@@ -3147,6 +3147,99 @@ write_settings (void)
   g_free (path);
 }
 
+/* ---- the wastebasket, in a session with its own GVfs (trash-session.sh) ------------- */
+
+static gchar   *trash_told;     /* what the question said, once counted */
+static gint     trash_answer;
+
+static gboolean
+answer_trash (gpointer unused)
+{
+  GtkWidget   *detail = in_sheet ("sheet-detail");
+  const gchar *text;
+
+  if (detail == NULL)
+    return G_SOURCE_CONTINUE;
+  text = gtk_label_get_text (GTK_LABEL (detail));
+  if (strstr (text, "counting") != NULL)
+    return G_SOURCE_CONTINUE;
+  take_picture (window (), "tools-empty-trash.png");
+  g_free (trash_told);
+  trash_told = g_strdup (text);
+  mc_sheet_respond (open_sheet (), trash_answer);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+can_empty (void)
+{
+  return g_action_group_get_action_enabled (G_ACTION_GROUP (window ()),
+                                            "empty-trash");
+}
+
+static void
+throw_away (const gchar *relative)
+{
+  gchar  *uri = uri_of (relative);
+  GFile  *file = g_file_new_for_uri (uri);
+  GError *error = NULL;
+
+  CHECK (g_file_trash (file, NULL, &error));
+  if (error != NULL)
+    g_printerr ("%s\n", error->message);
+  g_clear_error (&error);
+  g_object_unref (file);
+  g_free (uri);
+}
+
+static void
+test_trash (void)
+{
+  gchar *big = g_strnfill (3000, 'x');
+  guint  waiting;
+
+  /* nothing in it: nothing to empty */
+  WAIT_FOR (!can_empty ());
+  /* thrown away by another program: seen all the same */
+  write_file ("gone/a.txt", big);
+  write_file ("gone/box/b.txt", "12345");
+  write_file ("gone/box/in/c.txt", "12345");
+  throw_away ("gone/a.txt");
+  WAIT_FOR (can_empty ());
+  throw_away ("gone/box");
+  wait_ms (500);
+
+  /* how much would go, before; and a no is a no */
+  trash_answer = GTK_RESPONSE_CANCEL;
+  waiting = g_timeout_add (50, answer_trash, NULL);
+  win_action ("empty-trash");
+  if (trash_told == NULL)           /* not even asked */
+    g_source_remove (waiting);
+  {
+    gchar *size = g_format_size (3010);
+    gchar *right = g_strconcat ("2 folders, 3 files · ", size, NULL);
+
+    CHECK (g_strcmp0 (trash_told, right) == 0);
+    if (g_strcmp0 (trash_told, right) != 0)
+      g_printerr ("told: %s\n", trash_told);
+    g_free (right);
+    g_free (size);
+  }
+  wait_ms (300);
+  CHECK (can_empty ());
+
+  trash_answer = GTK_RESPONSE_YES;
+  g_clear_pointer (&trash_told, g_free);
+  waiting = g_timeout_add (50, answer_trash, NULL);
+  win_action ("empty-trash");
+  if (trash_told == NULL)
+    g_source_remove (waiting);
+  WAIT_FOR (!mc_window_is_busy (window ()));
+  WAIT_FOR (!can_empty ());
+  g_clear_pointer (&trash_told, g_free);
+  g_free (big);
+}
+
 /* ---- running it --------------------------------------------------------------------- */
 
 static gboolean
@@ -3163,8 +3256,11 @@ run_all (gpointer unused)
   };
   guint i;
 
-  for (i = 0; i < G_N_ELEMENTS (tests); i++)
-    tests[i] ();
+  if (g_getenv ("MC_TEST_TRASH") != NULL)
+    test_trash ();
+  else
+    for (i = 0; i < G_N_ELEMENTS (tests); i++)
+      tests[i] ();
   gtk_window_close (GTK_WINDOW (window ()));
   return G_SOURCE_REMOVE;
 }

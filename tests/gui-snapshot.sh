@@ -37,7 +37,8 @@ fi
 mkdir -p "$out"
 
 # The settings of the person at the keyboard stay out of it.
-config=$(mktemp -d)
+# GUI_HOME: one that is there already, with GVfs of its own (trash-session.sh).
+config=${GUI_HOME:-$(mktemp -d)}
 broadwayd "$display" >/dev/null 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
@@ -76,7 +77,7 @@ sleep 1
 # a file sent to the wastebasket goes to the one under HOME.
 # GIO_USE_VOLUME_MONITOR=unix: the same for the disks (the bar's are fakes),
 # and GVfs's monitors, installed but not running in a container, stay out.
-GIO_USE_VOLUME_MONITOR=unix GIO_USE_VFS=local G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
+GIO_USE_VOLUME_MONITOR=unix GIO_USE_VFS=${GUI_VFS:-local} G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config LANGUAGE=it LANG=it_IT.UTF-8 \
   HOME=$config MANZOLO_COMMANDER_PLUGIN_PATH=$build/plugins \
   "${GUI_PROGRAM:-$build/gui-snapshot}" "$out"

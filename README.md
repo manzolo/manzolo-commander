@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.39.1: the two panels, the file operations and the plugin
+This is version 0.40.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -127,7 +127,8 @@ them again.
 - The wastebasket: F8 moves to it, after asking (Enter says yes; it can be brought
   back, and Ctrl+Z in a panel does it at once: the last move to the
   wastebasket, then the one before, also on Windows); Shift+F8 deletes for good, after asking with a red button.
-  *Go › Wastebasket* shows it, with *Restore* and *Empty Wastebasket*
+  *Go › Wastebasket* shows it, with *Restore* and *Empty Wastebasket*, which
+  says how much would go before doing it, and is off when there is nothing
   (needs GVfs; without it F8 still works, through the freedesktop.org
   folder under `~/.local/share/Trash`). What cannot go there (a plugin's
   location, a disk without a wastebasket) is offered for deletion for good

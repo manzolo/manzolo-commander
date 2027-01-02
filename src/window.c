@@ -120,6 +120,7 @@ typedef struct {
   gchar          *places_here;    /* the folder whose row is marked now */
   GtkWidget      *trash_badge;    /* its picture: empty or not */
   GFileMonitor   *trash_monitor;
+  gboolean        trash_empty;    /* known to hold nothing */
 
   /* A short notice at the bottom, gone by itself after a few seconds. */
   GtkWidget *notice;          /* GtkRevealer */
@@ -149,6 +150,7 @@ typedef struct {
 static McLaunchHooks launch_hooks;
 
 static void         update_commands (McWindow *w);
+static void         count_trash (McWindow *w);
 static const gchar *why_not_edit    (McWindow *w);
 
 static McWindow *
@@ -454,6 +456,20 @@ is_asking (McWindow *w)
   return mc_sheet_shown (GTK_OVERLAY (w->stage)) != NULL;
 }
 
+static void
+sheet_add_text (McSheet *sheet, const gchar *text)
+{
+  GtkWidget *line = gtk_label_new (text);
+
+  gtk_widget_set_name (line, "sheet-text");
+  gtk_label_set_xalign (GTK_LABEL (line), 0);
+  gtk_label_set_line_wrap (GTK_LABEL (line), TRUE);
+  gtk_label_set_line_wrap_mode (GTK_LABEL (line), PANGO_WRAP_WORD_CHAR);
+  gtk_label_set_max_width_chars (GTK_LABEL (line), 62);
+  gtk_box_pack_start (GTK_BOX (mc_sheet_get_body (sheet)), line, FALSE, FALSE,
+                      6);
+}
+
 /* A question with named answers: (label, response) pairs, NULL at the end.
  * The last one is the default. `about` is what it is asked of, or NULL.
  * Returns the response chosen. */
@@ -467,17 +483,7 @@ ask_choice (McWindow *w, const gchar *icon, const gchar *question,
   va_list      args;
 
   if (text != NULL)
-    {
-      GtkWidget *line = gtk_label_new (text);
-
-      gtk_widget_set_name (line, "sheet-text");
-      gtk_label_set_xalign (GTK_LABEL (line), 0);
-      gtk_label_set_line_wrap (GTK_LABEL (line), TRUE);
-      gtk_label_set_line_wrap_mode (GTK_LABEL (line), PANGO_WRAP_WORD_CHAR);
-      gtk_label_set_max_width_chars (GTK_LABEL (line), 62);
-      gtk_box_pack_start (GTK_BOX (mc_sheet_get_body (sheet)), line, FALSE,
-                          FALSE, 6);
-    }
+    sheet_add_text (sheet, text);
   va_start (args, text);
   while ((label = va_arg (args, const gchar *)) != NULL)
     {
@@ -888,6 +894,8 @@ job_finish (Job *job)
   g_thread_join (job->thread);
   log_job_result (job);
   remember_trashed (job);
+  if (job->kind == JOB_TRASH || job->kind == JOB_EMPTY_TRASH)
+    count_trash (w);
   gtk_widget_destroy (job->dialog);
   w->busy = FALSE;
   reload_both (w);
@@ -1353,6 +1361,22 @@ tell_about (McSheet *sheet, const GPtrArray *items, gboolean names,
                        about_counted, a);
   else
     about_free (a);
+  return cancellable;
+}
+
+/* The same of all there is in a folder, which is not counted itself. */
+static GCancellable *
+tell_about_inside (McSheet *sheet, const gchar *uri)
+{
+  About        *a = g_new0 (About, 1);
+  GCancellable *cancellable = g_cancellable_new ();
+
+  a->sheet = sheet;
+  a->cancellable = g_object_ref (cancellable);
+  a->folders = g_ptr_array_new_with_free_func (g_free);
+  g_ptr_array_add (a->folders, g_strdup (uri));
+  about_show (a);
+  mc_dir_size_async (uri, a->cancellable, about_counted, a);
   return cancellable;
 }
 
@@ -2834,15 +2858,23 @@ on_undo_delete (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 static void
 on_empty_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  McWindow *w = user_data;
+  McWindow     *w = user_data;
+  McSheet      *sheet;
+  GCancellable *telling;
+  gint          response;
 
   if (w->busy)
     return;
-  if (ask_choice (w, "delete", _("Empty the wastebasket?"), NULL,
-                  _("Everything in it is deleted for good: it cannot be "
-                  "brought back."),
-                  _("Empty"), GTK_RESPONSE_YES,
-                  _("Cancel"), GTK_RESPONSE_CANCEL, NULL) == GTK_RESPONSE_YES)
+  sheet = sheet_new (w, "delete", _("Empty the wastebasket?"), NULL);
+  sheet_add_text (sheet, _("Everything in it is deleted for good: it cannot be "
+                           "brought back."));
+  mc_sheet_add_answer (sheet, _("Empty"), GTK_RESPONSE_YES);
+  mc_sheet_add_answer (sheet, _("Cancel"), GTK_RESPONSE_CANCEL);
+  telling = tell_about_inside (sheet, "trash:///");
+  response = mc_sheet_run (sheet, NULL);
+  stop_telling (telling);
+  mc_sheet_free (sheet);
+  if (response == GTK_RESPONSE_YES)
     job_start (w, JOB_EMPTY_TRASH,
                g_ptr_array_new_with_free_func ((GDestroyNotify) mc_entry_free),
                NULL, NULL, NULL, FALSE);
@@ -5080,6 +5112,18 @@ trash_why (void)
 #endif
 }
 
+static const gchar *
+empty_trash_why (McWindow *w)
+{
+  const gchar *why = trash_why ();
+
+  if (w->busy)
+    return _("Wait for the operation in progress to end");
+  if (why == NULL && w->trash_empty)
+    return _("The wastebasket is empty");
+  return why;
+}
+
 /* Turns a window command on or off; off, `why` says why, in the tooltip
  * of its icon and in a notice if its key is pressed all the same. */
 static void
@@ -5237,7 +5281,7 @@ update_commands (McWindow *w)
                : same_folder (w)
                    ? _("Both panels show the same folder: nothing to compare")
                    : NULL);
-  set_command (w, "empty-trash", w->busy ? busy : trash_why ());
+  set_command (w, "empty-trash", empty_trash_why (w));
 #ifndef G_OS_WIN32
   set_command (w, "go-trash", trash_why ());
 #endif
@@ -7517,14 +7561,49 @@ disk_card (McWindow *w, guint first, guint parts)
 /* ---- the wastebasket, a place of the column ------------------------------ */
 
 static void
-on_trash_counted (GObject *source, GAsyncResult *result, gpointer image)
+on_trash_changed (GFileMonitor *monitor, GFile *file, GFile *other,
+                  GFileMonitorEvent event, gpointer user_data)
+{
+  count_trash (user_data);
+}
+
+static void
+on_trash_counted (GObject *source, GAsyncResult *result, gpointer window)
 {
   GFileInfo *info = g_file_query_info_finish (G_FILE (source), result, NULL);
+  McWindow  *w = get_data (window);
+  gboolean   full = TRUE;            /* not known: it can be tried */
 
-  if (info != NULL && gtk_widget_get_parent (image) != NULL)
+  /* closed meanwhile */
+  if (w == NULL || gtk_bin_get_child (GTK_BIN (window)) == NULL)
     {
-      gboolean     full = g_file_info_get_attribute_uint32 (
-          info, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT) > 0;
+      g_clear_object (&info);
+      g_object_unref (window);
+      return;
+    }
+  if (info != NULL &&
+      g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT))
+    full = g_file_info_get_attribute_uint32 (
+        info, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT) > 0;
+  w->trash_empty = !full;
+  set_command (w, "empty-trash", empty_trash_why (w));
+  /* Only now: GVfs has answered, and is not waited for. What changed between
+   * the count and this is counted again. */
+  if (info != NULL && w->trash_monitor == NULL)
+    {
+      w->trash_monitor = g_file_monitor_directory (
+          G_FILE (source), G_FILE_MONITOR_NONE, NULL, NULL);
+      if (w->trash_monitor != NULL)
+        {
+          g_signal_connect (w->trash_monitor, "changed",
+                            G_CALLBACK (on_trash_changed), w);
+          count_trash (w);
+        }
+    }
+
+  if (info != NULL && w->trash_badge != NULL)
+    {
+      GtkWidget   *image = w->trash_badge;
       const gchar *name = full ? "user-trash-full-symbolic"
                                : "user-trash-symbolic";
 
@@ -7538,29 +7617,23 @@ on_trash_counted (GObject *source, GAsyncResult *result, gpointer image)
                                                : _("It is empty"));
     }
   g_clear_object (&info);
-  g_object_unref (image);
+  g_object_unref (window);
 }
 
-/* Empty or not: the picture of the wastebasket says it. */
+/* Empty or not: the picture of the wastebasket says it, and there is nothing
+ * to empty. */
 static void
 count_trash (McWindow *w)
 {
   GFile *trash;
 
-  if (w->trash_badge == NULL || !mc_op_trash_browsable ())
+  if (!mc_op_trash_browsable ())
     return;
   trash = g_file_new_for_uri ("trash:///");
   g_file_query_info_async (trash, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT,
                            G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT, NULL,
-                           on_trash_counted, g_object_ref (w->trash_badge));
+                           on_trash_counted, g_object_ref (w->window));
   g_object_unref (trash);
-}
-
-static void
-on_trash_changed (GFileMonitor *monitor, GFile *file, GFile *other,
-                  GFileMonitorEvent event, gpointer user_data)
-{
-  count_trash (user_data);
 }
 
 /* The right button on the wastebasket, in the column and in the bar: open
@@ -7619,17 +7692,6 @@ trash_row (McWindow *w)
                                   (gpointer *) &w->trash_badge);
   w->trash_badge = badge;
   g_object_add_weak_pointer (G_OBJECT (badge), (gpointer *) &w->trash_badge);
-  if (w->trash_monitor == NULL && mc_op_trash_browsable ())
-    {
-      GFile *trash = g_file_new_for_uri ("trash:///");
-
-      w->trash_monitor = g_file_monitor_directory (trash, G_FILE_MONITOR_NONE,
-                                                   NULL, NULL);
-      if (w->trash_monitor != NULL)
-        g_signal_connect (w->trash_monitor, "changed",
-                          G_CALLBACK (on_trash_changed), w);
-      g_object_unref (trash);
-    }
   count_trash (w);
   return button;
 }
@@ -8145,6 +8207,7 @@ mc_window_new (GtkApplication *app)
   mc_panel_grab_focus (w->panels[0]);
   on_panel_focused (w->panels[0], w);
   update_commands (w);
+  count_trash (w);
   return w->window;
 }
 
