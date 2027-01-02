@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.40.0: the two panels, the file operations and the plugin
+This is version 0.41.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -158,9 +158,13 @@ them again.
   disk one is not working on takes one line. With the mouse on a mounted
   disk a small button unmounts it. With Ctrl+C, Ctrl+X and Ctrl+V it works like a
   file manager with one panel. The preview (F9) takes the place of the
-  other panel; the same item brings the two panels back. With one panel F5
-  and F6 are *Copy to…* and *Move to…*: they ask where, starting from the
-  folder shown, and Swap, Same Folder and Compare Folders, which need two
+  other panel; the same item brings the two panels back. Tab goes to the
+  column and back: there the arrows go through the places, Enter opens one
+  (or closes and opens a disk), the Menu key has what the right button has,
+  Esc leaves. With one panel F5
+  and F6 are *Copy to…* and *Move to…*: they ask where, with no folder
+  proposed but the recent ones at hand (another name and no folder is a
+  copy beside the original), and Swap, Same Folder and Compare Folders, which need two
   panels, are off and say so
 - *View › Large Icons, with One Panel* (Ctrl+I, and an icon of the bar):
   that one panel as a grid of large icons in place of the list, a picture
@@ -344,7 +348,7 @@ them again.
 
 | Keys | Action |
 |---|---|
-| Tab | The other panel |
+| Tab | The other panel; with one panel, the column of the places and back |
 | Enter / Backspace | Open or enter / the folder above |
 | Insert, Ctrl+click | Mark the row (Insert moves on to the next) |
 | Space | Mark the row and stay on it; it does not open it |

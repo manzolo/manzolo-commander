@@ -207,6 +207,12 @@ static const gchar STYLE[] =
     "  background-color: alpha(@theme_selected_bg_color, 0.30); "
     "  box-shadow: inset 3px 0 @theme_selected_bg_color; "
     "  color: @theme_fg_color; }"
+    /* where the keyboard is */
+    ".mc-places button:focus, .mc-places button.mc-here:focus { "
+    "  background-color: alpha(@theme_selected_bg_color, 0.40); "
+    "  color: @theme_fg_color; outline: 1px solid "
+    "  alpha(@theme_fg_color, 0.70); outline-offset: -1px; "
+    "  -gtk-outline-radius: 6px; }"
     ".mc-places-title { padding: 10px 8px 4px 8px; font-size: 0.82em; "
     "  color: alpha(@theme_fg_color, 0.60); }"
     ".mc-places separator { margin: 8px 6px 0 6px; min-height: 1px; "

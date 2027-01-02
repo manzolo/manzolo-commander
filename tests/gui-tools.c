@@ -817,6 +817,40 @@ key (guint keyval, GdkModifierType state)
   CHECK (taken || !asked);
 }
 
+/* A key that opens a menu. Broadway, with no browser looking, has no room to
+ * measure it in, and GTK complains: only there, and only GTK, may it. */
+static void
+menu_key (guint keyval, GdkModifierType state)
+{
+  GLogLevelFlags was = g_log_set_always_fatal (G_LOG_FATAL_MASK);
+
+  g_log_set_fatal_mask ("GLib-GObject",
+                        G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+  key (keyval, state);
+  g_log_set_always_fatal (was);
+}
+
+/* The menu a row of the column has open, closed again: how many items it
+ * had, 0 for no menu. */
+static guint
+close_place_menu (void)
+{
+  GList *l = gtk_menu_get_for_attach_widget (window ());
+  guint  items = 0;
+
+  for (; l != NULL; l = l->next)
+    if (gtk_widget_get_visible (l->data))
+      {
+        GList *children = gtk_container_get_children (GTK_CONTAINER (l->data));
+
+        items = g_list_length (children);
+        g_list_free (children);
+        gtk_menu_shell_deactivate (GTK_MENU_SHELL (l->data));
+        break;
+      }
+  return items;
+}
+
 static gboolean
 can_accept (gint response)
 {
@@ -3227,6 +3261,38 @@ test_trash (void)
   }
   wait_ms (300);
   CHECK (can_empty ());
+
+  /* with one panel, without the mouse: Tab, down to it, Enter */
+  {
+    GtkWidget   *focus;
+    const gchar *at = NULL;
+    gint         i;
+
+    g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                        g_variant_new_boolean (TRUE));
+    wait_ms (300);
+    mc_panel_grab_focus (panel (0));
+    key (GDK_KEY_Tab, 0);
+    for (i = 0; i < 20 && g_strcmp0 (at, "Wastebasket") != 0; i++)
+      {
+        key (GDK_KEY_Down, 0);
+        focus = gtk_window_get_focus (GTK_WINDOW (window ()));
+        at = focus != NULL ? g_object_get_data (G_OBJECT (focus), "mc-place")
+                           : NULL;
+      }
+    CHECK (g_strcmp0 (at, "Wastebasket") == 0);
+    take_picture (window (), "tools-trash-keyboard.png");
+    menu_key (GDK_KEY_F10, GDK_SHIFT_MASK);   /* Open, and Empty */
+    CHECK (close_place_menu () == 2);
+    menu_key (GDK_KEY_Menu, 0);
+    CHECK (close_place_menu () == 2);
+    key (GDK_KEY_Return, 0);
+    wait_ms (500);
+    CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), "trash:///") == 0);
+    g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                        g_variant_new_boolean (FALSE));
+    wait_ms (300);
+  }
 
   trash_answer = GTK_RESPONSE_YES;
   g_clear_pointer (&trash_told, g_free);

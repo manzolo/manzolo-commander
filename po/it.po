@@ -3063,8 +3063,11 @@ msgstr "Marca gli altri al posto di questi"
 msgid "Going round"
 msgstr "Muoversi"
 
-msgid "The other panel"
-msgstr "L'altro pannello"
+msgid "The other panel; with one, the places at the side"
+msgstr "L'altro pannello; con uno solo, i posti a lato"
+
+msgid "Another folder: write it or choose it"
+msgstr "Un'altra cartella: scrivila o sceglila"
 
 msgid "The folder above"
 msgstr "La cartella superiore"

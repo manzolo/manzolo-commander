@@ -491,6 +491,8 @@ answer_typing (gpointer unused)
   return G_SOURCE_REMOVE;
 }
 
+static gboolean left_open;      /* Enter did nothing: the question stays */
+
 /* Enter where the destination is, left as it was proposed: kept in
  * `proposed`, with why it was refused. */
 static gboolean
@@ -511,7 +513,8 @@ answer_destination_as_is (gpointer unused)
     }
   proposed = g_strdup (gtk_entry_get_text (GTK_ENTRY (to)));
   gtk_widget_activate (to);
-  if (open_sheet () == sheet)
+  left_open = open_sheet () == sheet;
+  if (left_open)
     {
       refused = g_strdup (mc_sheet_get_problem (sheet));
       mc_sheet_respond (sheet, GTK_RESPONSE_CANCEL);
@@ -2707,6 +2710,49 @@ press_in (GtkWidget *widget, guint keyval)
       gdk_display_get_default_seat (gdk_display_get_default ())));
   g_signal_emit_by_name (widget, "key-press-event", event, &handled);
   gdk_event_free (event);
+}
+
+/* The name of the place of the column the keyboard is on, or NULL. */
+static const gchar *
+place_with_keyboard (void)
+{
+  GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window ()));
+
+  return focus != NULL ? g_object_get_data (G_OBJECT (focus), "mc-place") : NULL;
+}
+
+/* A key that opens a menu. Broadway, with no browser looking, has no room to
+ * measure it in, and GTK complains: only there, and only GTK, may it. */
+static void
+menu_key (guint keyval)
+{
+  GLogLevelFlags was = g_log_set_always_fatal (G_LOG_FATAL_MASK);
+
+  g_log_set_fatal_mask ("GLib-GObject",
+                        G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+  press_in (window (), keyval);
+  g_log_set_always_fatal (was);
+}
+
+/* The menu a row of the column has open, closed again: how many items it
+ * had, 0 for no menu. */
+static guint
+close_place_menu (void)
+{
+  GList *l = gtk_menu_get_for_attach_widget (window ());
+  guint  items = 0;
+
+  for (; l != NULL; l = l->next)
+    if (gtk_widget_get_visible (l->data))
+      {
+        GList *children = gtk_container_get_children (GTK_CONTAINER (l->data));
+
+        items = g_list_length (children);
+        g_list_free (children);
+        gtk_menu_shell_deactivate (GTK_MENU_SHELL (l->data));
+        break;
+      }
+  return items;
 }
 
 /* Ctrl+Z on the widget that has the focus, as the window hands it on. */
@@ -5671,6 +5717,66 @@ test_single_panel (void)
       g_free (was);
       g_free (inside);
     }
+    /* the same with the keyboard: Tab is on the place one is in, the arrows
+     * go through the column, Enter closes the disk and one stays on it */
+    {
+      gint k;
+
+      press_key (0, GDK_KEY_Tab);
+      CHECK (place_with_keyboard () != NULL);
+      press_in (window (), GDK_KEY_Home);
+      for (k = 0; k < 40 && g_strcmp0 (place_with_keyboard (), "Fake_T7") != 0;
+           k++)
+        press_in (window (), GDK_KEY_Down);
+      CHECK (g_strcmp0 (place_with_keyboard (), "Fake_T7") == 0);
+      take_snapshot ("places-keyboard.png");
+      /* the Menu key: to send the disk away, and what a part of it can do */
+      menu_key (GDK_KEY_Menu);
+      CHECK (close_place_menu () == 1);
+      press_in (window (), GDK_KEY_Down);
+      menu_key (GDK_KEY_Menu);
+      CHECK (close_place_menu () > 2);
+      CHECK (g_strcmp0 (place_with_keyboard (), "T7_data") == 0);
+      press_in (window (), GDK_KEY_Up);
+      press_in (window (), GDK_KEY_Return);
+      wait_ms (200);
+      box = find_widget (window (), is_named, "places-box");
+      CHECK (find_widget (box, is_place, "T7_data") == NULL);
+      CHECK (g_strcmp0 (place_with_keyboard (), "Fake_T7") == 0);
+      press_in (window (), GDK_KEY_Return);
+      wait_ms (200);
+      CHECK (g_strcmp0 (place_with_keyboard (), "Fake_T7") == 0);
+      /* no command on the file of the panel from here */
+      press_in (window (), GDK_KEY_F8);
+      CHECK (open_sheet () == NULL);
+      /* Enter on a part: the panel is there, and the keyboard with it */
+      {
+        gchar *was = g_strdup (mc_panel_get_location (panel (0)));
+        gchar *inside = uri_of ("t7/data");
+
+        press_in (window (), GDK_KEY_Down);
+        CHECK (g_strcmp0 (place_with_keyboard (), "T7_data") == 0);
+        press_in (window (), GDK_KEY_Return);
+        wait_ms (300);
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), inside) == 0);
+        CHECK (place_with_keyboard () == NULL);
+        /* back in, on it; Esc leaves things as they are */
+        press_key (0, GDK_KEY_Tab);
+        CHECK (g_strcmp0 (place_with_keyboard (), "T7_data") == 0);
+        press_in (window (), GDK_KEY_Down);
+        press_in (window (), GDK_KEY_Escape);
+        CHECK (place_with_keyboard () == NULL);
+        CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), inside) == 0);
+        mc_panel_set_location (panel (0), was);
+        wait_ms (200);
+        g_free (inside);
+        g_free (was);
+      }
+      box = find_widget (window (), is_named, "places-box");
+      part = find_widget (box, is_place, "T7_data");
+      away = find_widget (box, is_named, "disk-away");
+      CHECK (part != NULL && away != NULL);
+    }
     /* under its disk a part says its state with the dot, not in words */
     CHECK (find_widget (part, is_label_containing, "Not mounted") == NULL);
     /* the button asks first, and Cancel leaves the disk where it is */
@@ -5945,11 +6051,36 @@ test_single_panel (void)
     mc_panel_select_all (panel (0));
     wait_ms (200);
     CHECK (command_on ("copy") && command_on ("move"));
-    /* the question starts from this folder: left as it is, refused */
+    /* no folder is proposed, and nothing is done until there is one */
     g_timeout_add (300, answer_destination_as_is, NULL);
     win_action ("copy");
-    CHECK (g_strcmp0 (proposed, here_path) == 0);
+    CHECK (g_strcmp0 (proposed, "") == 0);
+    CHECK (refused == NULL && left_open);
+    /* this one written by hand: refused */
+    to_type = here_path;
+    g_timeout_add (300, answer_typing, NULL);
+    win_action ("copy");
     CHECK (refused != NULL && g_str_equal (refused, "They are there already"));
+    /* one thing, with another name and no folder: a copy beside it */
+    {
+      gchar *beside = path_of ("solo/here/c.txt");
+
+      mc_panel_select_name (panel (0), "a.txt");
+      mc_panel_reload (panel (0));
+      mc_panel_select_name (panel (0), "a.txt");
+      wait_ms (200);
+      to_type = "c.txt";
+      g_timeout_add (300, answer_typing, NULL);
+      win_action ("copy");
+      wait_ms (1000);
+      CHECK (g_file_get_contents (beside, &text, NULL, NULL) &&
+             g_str_equal (text, "first"));
+      g_clear_pointer (&text, g_free);
+      g_remove (beside);
+      mc_panel_reload (panel (0));
+      wait_ms (200);
+      g_free (beside);
+    }
     /* another one written there: that is where they go */
     mc_panel_select_all (panel (0));
     wait_ms (200);
@@ -5983,10 +6114,40 @@ test_single_panel (void)
   wait_ms (200);
   CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), stick_uri) == 0);
 
-  /* Tab has nowhere to go */
+  /* Tab goes to the column, never to the panel out of sight: not even with
+   * the preview beside this one */
+  {
+    gboolean preview;
+
+    for (preview = FALSE; preview <= TRUE; preview++)
+      {
+        g_action_group_change_action_state (G_ACTION_GROUP (app), "preview",
+                                            g_variant_new_boolean (preview));
+        wait_ms (200);
+        press_key (0, GDK_KEY_ISO_Left_Tab);
+        wait_ms (100);
+        CHECK (place_with_keyboard () != NULL);
+        CHECK (gtk_widget_get_mapped (list_of (0)) &&
+               !gtk_widget_get_mapped (list_of (1)));
+        press_in (window (), GDK_KEY_Tab);
+        CHECK (place_with_keyboard () == NULL);
+        CHECK (gtk_widget_has_focus (list_of (0)) ||
+               gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (0));
+      }
+    g_action_group_change_action_state (G_ACTION_GROUP (app), "preview",
+                                        g_variant_new_boolean (FALSE));
+    wait_ms (200);
+  }
+  /* the column goes: the keyboard is back in the panel */
   press_key (0, GDK_KEY_Tab);
+  CHECK (place_with_keyboard () != NULL);
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (FALSE));
   wait_ms (200);
-  CHECK (gtk_widget_get_mapped (list_of (0)) && !gtk_widget_get_mapped (list_of (1)));
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (0));
+  g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
+                                      g_variant_new_boolean (TRUE));
+  wait_ms (200);
 
   /* without the bookmarks: only the disks are left in the column */
   g_action_group_change_action_state (G_ACTION_GROUP (app), "bookmark-bar",

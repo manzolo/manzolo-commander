@@ -43,7 +43,7 @@ static const Shortcut shortcuts[] = {
   { N_("Mark the others instead"), NULL, "KP_Multiply" },
 
   { N_("Going round") },
-  { N_("The other panel"), NULL, "Tab" },
+  { N_("The other panel; with one, the places at the side"), NULL, "Tab" },
   { N_("The folder above"), "win.go-up", "BackSpace" },
   { N_("Back"), "win.go-back" },
   { N_("Forward"), "win.go-forward" },

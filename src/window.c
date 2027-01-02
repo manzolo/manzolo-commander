@@ -151,6 +151,8 @@ static McLaunchHooks launch_hooks;
 
 static void         update_commands (McWindow *w);
 static void         count_trash (McWindow *w);
+static gboolean     focus_places (McWindow *w);
+static gboolean     place_key (McWindow *w, GdkEventKey *event);
 static const gchar *why_not_edit    (McWindow *w);
 
 static McWindow *
@@ -2163,6 +2165,7 @@ typedef struct {
   GtkWidget    *name;           /* NULL for more than one */
   GPtrArray    *items;
   gboolean      move;
+  gboolean      alone;          /* one panel: no folder is proposed */
   gchar        *proposed;       /* the name at first */
   gchar        *dst_dir;        /* what was decided */
   gchar        *new_name;
@@ -2240,6 +2243,15 @@ is_filled (GtkWidget *entry)
   return filled;
 }
 
+/* With one panel, no folder and another name: a copy beside the original. */
+static gboolean
+is_renamed (const Destination *d)
+{
+  return d->alone && d->name != NULL && !is_filled (d->to) &&
+         is_filled (d->name) &&
+         g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (d->name)), d->proposed) != 0;
+}
+
 static void
 on_destination_changed (GtkEditable *editable, gpointer user_data)
 {
@@ -2247,7 +2259,7 @@ on_destination_changed (GtkEditable *editable, gpointer user_data)
 
   forget_room (d);
   mc_sheet_set_note (d->sheet, NULL, FALSE);
-  mc_sheet_allow (d->sheet, is_filled (d->to) &&
+  mc_sheet_allow (d->sheet, (is_filled (d->to) || is_renamed (d)) &&
                                 (d->name == NULL || is_filled (d->name)));
   d->room_timer = g_timeout_add (200, ask_room, d);
 }
@@ -2276,8 +2288,9 @@ check_destination (McSheet *sheet, gpointer user_data)
 {
   Destination   *d = user_data;
   const McEntry *first = g_ptr_array_index (d->items, 0);
-  gchar         *uri = mc_vfs_uri_from_input (
-      gtk_entry_get_text (GTK_ENTRY (d->to)));
+  gchar         *uri = is_renamed (d)
+      ? g_strdup (mc_panel_get_location (active_panel (d->w)))
+      : mc_vfs_uri_from_input (gtk_entry_get_text (GTK_ENTRY (d->to)));
   gchar         *name = d->name != NULL ? stripped_text (d->name) : NULL;
   gchar         *own_name = g_filename_display_name (first->name);
   gchar         *from = mc_vfs_for_uri (first->uri)->get_parent (first->uri);
@@ -2403,7 +2416,7 @@ recent_chips (Destination *d)
           gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_MIDDLE);
           gtk_label_set_max_width_chars (GTK_LABEL (label), 18);
           gtk_container_add (GTK_CONTAINER (chip), label);
-          gtk_widget_set_can_focus (chip, FALSE);
+          gtk_widget_set_focus_on_click (chip, FALSE);   /* Tab gets there */
           gtk_widget_set_tooltip_text (chip, shown);
           g_object_set_data_full (G_OBJECT (chip), "uri", g_strdup (uri),
                                   g_free);
@@ -2428,7 +2441,8 @@ transfer (McWindow *w, gboolean move)
 {
   Destination    d = { w };
   /* With one panel there is no folder in sight to propose: the question
-   * starts from this one, and waits for another to be written or chosen. */
+   * is left empty, and waits for one to be written or chosen. This one would
+   * look as if the copy were to be made here. */
   gboolean       alone = one_panel ();
   const gchar   *dst_location = mc_panel_get_location (
       alone ? active_panel (w) : other_panel (w));
@@ -2446,6 +2460,7 @@ transfer (McWindow *w, gboolean move)
     return;
   d.items = mc_panel_get_selection (active_panel (w));
   d.move = move;
+  d.alone = alone;
   if (d.items->len == 0 || dst_location == NULL)
     {
       g_ptr_array_unref (d.items);
@@ -2466,7 +2481,13 @@ transfer (McWindow *w, gboolean move)
   d.to = mc_path_bar_get_entry (d.bar);
   gtk_widget_set_name (d.to, "sheet-to");
   mc_path_bar_set_show_hidden (d.bar, settings_get ()->show_hidden);
-  mc_path_bar_set_text (d.bar, dst_location);
+  mc_path_bar_set_text (d.bar, dst_location);      /* Browse starts there */
+  if (alone)
+    {
+      gtk_entry_set_text (GTK_ENTRY (d.to), "");
+      gtk_entry_set_placeholder_text (GTK_ENTRY (d.to),
+                                      _("Another folder: write it or choose it"));
+    }
   mc_sheet_add_field (d.sheet, _("To"), mc_path_bar_get_widget (d.bar));
   chips = recent_chips (&d);
   if (chips != NULL)
@@ -2495,6 +2516,8 @@ transfer (McWindow *w, gboolean move)
   g_signal_connect_swapped (d.to, "activate", G_CALLBACK (mc_sheet_accept),
                             d.sheet);
   gtk_editable_select_region (GTK_EDITABLE (d.to), 0, -1);
+  if (alone)
+    mc_sheet_allow (d.sheet, FALSE);
   ask_room (&d);
 
   go = mc_sheet_run (d.sheet, beside && d.name != NULL ? d.name : d.to)
@@ -2893,7 +2916,10 @@ on_go_trash (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_clear_error (&error);
 #else
   if (mc_op_trash_browsable ())
-    mc_panel_set_location (active_panel (w), "trash:///");
+    {
+      mc_panel_set_location (active_panel (w), "trash:///");
+      mc_panel_grab_focus (active_panel (w));
+    }
 #endif
 }
 
@@ -4824,7 +4850,7 @@ on_window_key (GtkWidget *widget, GdkEventKey *event,
     return TRUE;
 #endif
   if (!w->full)
-    return FALSE;
+    return place_key (w, event);
   preview = settings_get ()->preview ? w->previews[1 - w->active]
                                      : w->preview_box;
   if (event->keyval == GDK_KEY_Escape)
@@ -5451,9 +5477,12 @@ on_panel_key (McPanel *panel, GdkEventKey *event, gpointer user_data)
     {
     case GDK_KEY_Tab:
     case GDK_KEY_ISO_Left_Tab:
-      /* One panel, and nothing beside it: nowhere to go. */
-      if (settings_get ()->single_panel && !settings_get ()->preview)
-        return TRUE;
+      /* One panel, whatever stands beside it: to the column and back. */
+      if (one_panel ())
+        {
+          focus_places (w);
+          return TRUE;
+        }
       /* With the preview on, the other panel comes back and this one
        * gives its place to the preview. */
       gtk_stack_set_visible_child_name (
@@ -6089,6 +6118,29 @@ on_bookmark_command (GtkMenuItem *item, gpointer user_data)
   rebuild_bookmark_bar (w);
 }
 
+/* The menu of a bookmark, a disk or the wastebasket: where the mouse is, or
+ * under the row when it was asked for with a key (`event` NULL). */
+typedef gboolean (*PlaceMenu) (GtkWidget *button, GdkEventButton *event,
+                               gpointer window);
+
+static void
+popup_place_menu (McWindow *w, GtkWidget *button, GdkEventButton *event)
+{
+  if (event != NULL)
+    gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), (GdkEvent *) event);
+  else
+    gtk_menu_popup_at_widget (GTK_MENU (w->context_menu), button,
+                              GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST,
+                              NULL);
+}
+
+static void
+set_place_menu (McWindow *w, GtkWidget *button, PlaceMenu menu)
+{
+  g_object_set_data (G_OBJECT (button), "mc-place-menu", (gpointer) menu);
+  g_signal_connect (button, "button-press-event", G_CALLBACK (menu), w);
+}
+
 static gboolean
 on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
                           gpointer user_data)
@@ -6106,7 +6158,8 @@ on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
   GtkWidget *menu;
   gsize      i;
 
-  if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
+  if (event != NULL && (event->type != GDK_BUTTON_PRESS ||
+                        event->button != GDK_BUTTON_SECONDARY))
     return FALSE;
   drop_context_menu (w);
   menu = gtk_menu_new ();
@@ -6130,8 +6183,8 @@ on_bookmark_button_press (GtkWidget *button, GdkEventButton *event,
     }
   gtk_widget_show_all (menu);
   gtk_menu_attach_to_widget (GTK_MENU (menu), w->window, NULL);
-  w->context_menu = menu;
-  gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) event);
+  w->context_menu = g_object_ref_sink (menu);   /* drop_context_menu()'s */
+  popup_place_menu (w, button, event);
   return TRUE;
 }
 
@@ -6648,8 +6701,9 @@ on_drive_button_press (GtkWidget *button, GdkEventButton *event,
                                                           "mc-drive"));
   GMenu     *menu;
 
-  if (drive == NULL || event->type != GDK_BUTTON_PRESS ||
-      event->button != GDK_BUTTON_SECONDARY)
+  if (drive == NULL ||
+      (event != NULL && (event->type != GDK_BUTTON_PRESS ||
+                         event->button != GDK_BUTTON_SECONDARY)))
     return FALSE;
   menu = drive_menu (w, index);
   drop_context_menu (w);
@@ -6657,7 +6711,7 @@ on_drive_button_press (GtkWidget *button, GdkEventButton *event,
   g_object_ref_sink (w->context_menu);
   g_object_unref (menu);
   gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
-  gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), (GdkEvent *) event);
+  popup_place_menu (w, button, event);
   return TRUE;
 }
 
@@ -6692,12 +6746,10 @@ wire_drive_button (McWindow *w, GtkWidget *button, guint i)
                               : g_strdup (what);
 
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
-  gtk_widget_set_can_focus (button, FALSE);
   gtk_widget_set_tooltip_text (button, tip);
   g_object_set_data (G_OBJECT (button), "mc-drive", GUINT_TO_POINTER (i));
   g_signal_connect (button, "clicked", G_CALLBACK (on_drive_clicked), w);
-  g_signal_connect (button, "button-press-event",
-                    G_CALLBACK (on_drive_button_press), w);
+  set_place_menu (w, button, on_drive_button_press);
   g_free (tip);
   g_free (what);
   g_free (on);
@@ -6733,6 +6785,7 @@ drive_button (McWindow *w, guint i)
     }
   gtk_button_set_always_show_image (GTK_BUTTON (button), TRUE);
   wire_drive_button (w, button, i);
+  gtk_widget_set_can_focus (button, FALSE);
   return button;
 }
 
@@ -6972,6 +7025,7 @@ apply_bars_setting (McWindow *w)
 {
   Settings *s = settings_get ();
   gboolean  disks = s->drive_bar && w->drives != NULL && w->drives->len > 0;
+  gboolean  in_column;          /* the keyboard was there */
   gint      i;
 
   /* Large icons are for the one panel: two side by side stay lists. */
@@ -7014,12 +7068,19 @@ apply_bars_setting (McWindow *w)
                               && (s->bookmark_bar || disks));
   if (w->places == NULL)
     return;
+  {
+    GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (w->window));
+
+    in_column = focus != NULL && gtk_widget_is_ancestor (focus, w->places);
+  }
   gtk_widget_set_visible (w->places,
                           !w->full && s->single_panel
                               && (s->bookmark_bar || disks));
   if (!w->full)
     for (i = 0; i < 2; i++)
       gtk_widget_set_visible (w->sides[i], side_shown (w, i));
+  if (in_column && !gtk_widget_get_visible (w->places))
+    mc_panel_grab_focus (active_panel (w));
 }
 
 /* Is the wastebasket a place to go to, here? */
@@ -7163,7 +7224,8 @@ place_row (const gchar *name, GtkWidget *content)
 
   gtk_container_add (GTK_CONTAINER (button), content);
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
-  gtk_widget_set_can_focus (button, FALSE);
+  /* with Tab; a click leaves the keyboard where it is */
+  gtk_widget_set_focus_on_click (button, FALSE);
   g_object_set_data_full (G_OBJECT (button), "mc-place", g_strdup (name),
                           g_free);
   return button;
@@ -7412,6 +7474,45 @@ on_disk_away_clicked (GtkButton *button, gpointer user_data)
   g_string_free (mounted, TRUE);
 }
 
+/* The same with a key, on the name of the disk. */
+static gboolean
+on_disk_head_menu (GtkWidget *toggle, GdkEventButton *event, gpointer user_data)
+{
+  McWindow  *w = user_data;
+  GtkWidget *away = g_object_get_data (G_OBJECT (toggle), "mc-away");
+  GtkWidget *item;
+  gchar     *label;
+
+  if (away == NULL ||
+      (event != NULL && (event->type != GDK_BUTTON_PRESS ||
+                         event->button != GDK_BUTTON_SECONDARY)))
+    return FALSE;
+  if (g_strcmp0 (g_object_get_data (G_OBJECT (away), "mc-away-action"),
+                 "drive-power-off") == 0)
+    {
+      gchar **parts = g_strsplit (g_object_get_data (G_OBJECT (toggle),
+                                                     "mc-place"), "_", -1);
+      gchar  *plain = g_strjoinv ("__", parts);
+
+      label = g_strdup_printf (_("_Power Off “%s”, to Unplug It"), plain);
+      g_free (plain);
+      g_strfreev (parts);
+    }
+  else
+    label = g_strdup (_("_Eject"));
+  drop_context_menu (w);
+  w->context_menu = g_object_ref_sink (gtk_menu_new ());
+  item = gtk_menu_item_new_with_mnemonic (label);
+  g_signal_connect_object (item, "activate", G_CALLBACK (gtk_button_clicked),
+                           away, G_CONNECT_SWAPPED);
+  gtk_menu_shell_append (GTK_MENU_SHELL (w->context_menu), item);
+  gtk_widget_show_all (w->context_menu);
+  gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
+  popup_place_menu (w, toggle, event);
+  g_free (label);
+  return TRUE;
+}
+
 /* A disk one is not working on can be closed: its name stays, its parts
  * go. Remembered by the name of the disk, also when it is unplugged. */
 static gboolean
@@ -7540,6 +7641,8 @@ disk_card (McWindow *w, guint first, guint parts)
       g_object_set_data (G_OBJECT (away), "mc-away-action",
                          power != NULL ? "drive-power-off" : "drive-eject");
       g_signal_connect (away, "clicked", G_CALLBACK (on_disk_away_clicked), w);
+      g_object_set_data (G_OBJECT (toggle), "mc-away", away);
+      set_place_menu (w, toggle, on_disk_head_menu);
       gtk_box_pack_end (GTK_BOX (head), away, FALSE, FALSE, 0);
       g_free (tip);
     }
@@ -7653,7 +7756,8 @@ on_trash_button_press (GtkWidget *button, GdkEventButton *event,
   GtkWidget *menu;
   gsize      i;
 
-  if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_SECONDARY)
+  if (event != NULL && (event->type != GDK_BUTTON_PRESS ||
+                        event->button != GDK_BUTTON_SECONDARY))
     return FALSE;
   drop_context_menu (w);
   menu = gtk_menu_new ();
@@ -7667,8 +7771,8 @@ on_trash_button_press (GtkWidget *button, GdkEventButton *event,
     }
   gtk_widget_show_all (menu);
   gtk_menu_attach_to_widget (GTK_MENU (menu), w->window, NULL);
-  w->context_menu = menu;
-  gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) event);
+  w->context_menu = g_object_ref_sink (menu);   /* drop_context_menu()'s */
+  popup_place_menu (w, button, event);
   return TRUE;
 }
 
@@ -7683,8 +7787,7 @@ trash_row (McWindow *w)
   gtk_widget_set_tooltip_text (
       button, _("What was deleted and can still be put back; the right "
                 "button empties it"));
-  g_signal_connect (button, "button-press-event",
-                    G_CALLBACK (on_trash_button_press), w);
+  set_place_menu (w, button, on_trash_button_press);
   g_object_set_data (G_OBJECT (button), "mc-place-trash", GINT_TO_POINTER (1));
   gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "win.go-trash");
   if (w->trash_badge != NULL)
@@ -7797,6 +7900,153 @@ update_place_here (McWindow *w)
   g_object_unref (s.here);
 }
 
+/* ---- the column with the keyboard ------------------------------------------ */
+
+static void
+add_place_row (GtkWidget *widget, gpointer rows)
+{
+  if (GTK_IS_BUTTON (widget) &&
+      g_object_get_data (G_OBJECT (widget), "mc-place") != NULL)
+    g_ptr_array_add (rows, widget);
+  else if (GTK_IS_CONTAINER (widget))
+    gtk_container_foreach (GTK_CONTAINER (widget), add_place_row, rows);
+}
+
+/* The rows one can stand on, from the top. */
+static GPtrArray *
+place_rows (McWindow *w)
+{
+  GPtrArray *rows = g_ptr_array_new ();
+
+  if (w->places_box != NULL)
+    add_place_row (w->places_box, rows);
+  return rows;
+}
+
+/* The row the keyboard is on, -1 if it is elsewhere. */
+static gint
+focused_place (McWindow *w, const GPtrArray *rows)
+{
+  GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (w->window));
+  guint      i;
+
+  for (i = 0; i < rows->len; i++)
+    if (g_ptr_array_index (rows, i) == focus)
+      return (gint) i;
+  return -1;
+}
+
+/* Into the column: on the place the panel is in, or on the first one.
+ * FALSE when there is no column, or nothing in it. */
+static gboolean
+focus_places (McWindow *w)
+{
+  GPtrArray *rows;
+  guint      i, at = 0;
+  gboolean   some;
+
+  if (w->places == NULL || !gtk_widget_get_mapped (w->places))
+    return FALSE;
+  rows = place_rows (w);
+  some = rows->len > 0;
+  for (i = 0; i < rows->len; i++)
+    if (gtk_style_context_has_class (
+            gtk_widget_get_style_context (g_ptr_array_index (rows, i)),
+            "mc-here"))
+      at = i;
+  if (some)
+    gtk_widget_grab_focus (g_ptr_array_index (rows, at));
+  g_ptr_array_unref (rows);
+  return some;
+}
+
+static gboolean
+is_command_key (guint keyval)
+{
+  return keyval >= GDK_KEY_F2 && keyval <= GDK_KEY_F8;
+}
+
+/* A key pressed with the keyboard in the column; FALSE if it is not there,
+ * or the key is not for it. */
+static gboolean
+place_key (McWindow *w, GdkEventKey *event)
+{
+  GPtrArray *rows;
+  GtkWidget *row;
+  guint      mods = event->state & gtk_accelerator_get_default_mod_mask ();
+  gint       at, next;
+
+  if (w->places == NULL || !gtk_widget_get_mapped (w->places))
+    return FALSE;
+  rows = place_rows (w);
+  at = next = focused_place (w, rows);
+  if (at < 0)
+    {
+      g_ptr_array_unref (rows);
+      return FALSE;
+    }
+  row = g_ptr_array_index (rows, at);
+  if (event->keyval == GDK_KEY_Menu ||
+      (event->keyval == GDK_KEY_F10 && mods == GDK_SHIFT_MASK))
+    {
+      PlaceMenu menu = (PlaceMenu) g_object_get_data (G_OBJECT (row),
+                                                      "mc-place-menu");
+
+      if (menu != NULL)
+        menu (row, NULL, w);
+      g_ptr_array_unref (rows);
+      return TRUE;
+    }
+  /* These act on the file at the cursor of the panel: not from here, where
+   * one is looking at something else. */
+  if (is_command_key (event->keyval) && (mods & ~GDK_SHIFT_MASK) == 0)
+    {
+      g_ptr_array_unref (rows);
+      return TRUE;
+    }
+  if ((mods & ~GDK_SHIFT_MASK) != 0)
+    {
+      g_ptr_array_unref (rows);
+      return FALSE;
+    }
+  switch (event->keyval)
+    {
+    case GDK_KEY_Up: case GDK_KEY_KP_Up:
+      next = MAX (at - 1, 0);
+      break;
+    case GDK_KEY_Down: case GDK_KEY_KP_Down:
+      next = MIN (at + 1, (gint) rows->len - 1);
+      break;
+    case GDK_KEY_Home: case GDK_KEY_KP_Home:
+      next = 0;
+      break;
+    case GDK_KEY_End: case GDK_KEY_KP_End:
+      next = (gint) rows->len - 1;
+      break;
+    case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: case GDK_KEY_Escape:
+      mc_panel_grab_focus (active_panel (w));
+      break;
+    case GDK_KEY_Return: case GDK_KEY_KP_Enter: case GDK_KEY_space:
+      {
+        /* the name of a disk opens and closes it, and one stays there */
+        gboolean stays = g_strcmp0 (gtk_widget_get_name (row),
+                                    "disk-toggle") == 0;
+
+        gtk_button_clicked (GTK_BUTTON (row));
+        if (!stays && !is_asking (w))
+          mc_panel_grab_focus (active_panel (w));
+        break;
+      }
+    default:
+      g_ptr_array_unref (rows);
+      return FALSE;
+    }
+  if (next != at)
+    gtk_widget_grab_focus (g_ptr_array_index (rows, next));
+  g_ptr_array_unref (rows);
+  return TRUE;
+}
+
 /* The column: the bookmarks and the wastebasket, then the disks, each
  * under its title. What View > Bookmarks Bar and Disks Bar hide is not
  * here either. */
@@ -7805,10 +8055,20 @@ rebuild_places (McWindow *w)
 {
   Settings *s = settings_get ();
   GList    *children, *l;
+  GPtrArray *rows;
+  gchar    *on = NULL;
   guint     i;
+  gint      at;
 
   if (w->places_box == NULL)
     return;
+  /* A disk plugged in meanwhile does not take the keyboard away. */
+  rows = place_rows (w);
+  at = focused_place (w, rows);
+  if (at >= 0)
+    on = g_strdup (g_object_get_data (
+        G_OBJECT (g_ptr_array_index (rows, at)), "mc-place"));
+  g_ptr_array_unref (rows);
   children = gtk_container_get_children (GTK_CONTAINER (w->places_box));
   for (l = children; l != NULL; l = l->next)
     gtk_widget_destroy (l->data);
@@ -7835,8 +8095,7 @@ rebuild_places (McWindow *w)
                                   g_strdup (b->uri), g_free);
           g_signal_connect (button, "clicked",
                             G_CALLBACK (on_bookmark_clicked), w);
-          g_signal_connect (button, "button-press-event",
-                            G_CALLBACK (on_bookmark_button_press), w);
+          set_place_menu (w, button, on_bookmark_button_press);
           gtk_box_pack_start (GTK_BOX (w->places_box), button, FALSE, FALSE, 0);
         }
       if (trash_is_a_place ())
@@ -7870,6 +8129,29 @@ rebuild_places (McWindow *w)
     }
   gtk_widget_show_all (w->places_box);
   update_place_here (w);
+  if (at >= 0)
+    {
+      /* the same name, or else what took its place */
+      rows = place_rows (w);
+      if (rows->len == 0)
+        mc_panel_grab_focus (active_panel (w));
+      else
+        {
+          guint to = MIN ((guint) at, rows->len - 1);
+
+          for (i = 0; i < rows->len; i++)
+            if (g_strcmp0 (g_object_get_data (
+                               G_OBJECT (g_ptr_array_index (rows, i)),
+                               "mc-place"), on) == 0)
+              {
+                to = i;
+                break;
+              }
+          gtk_widget_grab_focus (g_ptr_array_index (rows, to));
+        }
+      g_ptr_array_unref (rows);
+      g_free (on);
+    }
 }
 
 static GtkWidget *
@@ -7885,6 +8167,10 @@ build_places (McWindow *w)
   gtk_style_context_add_class (gtk_widget_get_style_context (w->places_box),
                                "mc-places");
   gtk_container_add (GTK_CONTAINER (w->places), w->places_box);
+  /* the row the keyboard goes to comes in sight */
+  gtk_container_set_focus_vadjustment (
+      GTK_CONTAINER (w->places_box),
+      gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (w->places)));
   gtk_widget_set_no_show_all (w->places, TRUE);
   return w->places;
 }
