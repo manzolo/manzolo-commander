@@ -817,39 +817,31 @@ key (guint keyval, GdkModifierType state)
   CHECK (taken || !asked);
 }
 
-/* A key that opens a menu. Broadway, with no browser looking, has no room to
- * measure it in, and GTK complains: only there, and only GTK, may it. */
+/* How many things the last menu offered, 0 when none came up. Broadway, with
+ * no browser looking, has no room to open one in. */
+static guint menu_offers;
+
 static void
+on_menu (GtkWidget *menu)
+{
+  GList *items = gtk_container_get_children (GTK_CONTAINER (menu)), *l;
+
+  menu_offers = 0;
+  for (l = items; l != NULL; l = l->next)
+    menu_offers += !GTK_IS_SEPARATOR_MENU_ITEM (l->data);
+  g_list_free (items);
+}
+
+static guint
 menu_key (guint keyval, GdkModifierType state)
 {
-  GLogLevelFlags was = g_log_set_always_fatal (G_LOG_FATAL_MASK);
-
-  g_log_set_fatal_mask ("GLib-GObject",
-                        G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+  menu_offers = 0;
+  mc_window_set_menu_observer (on_menu);
   key (keyval, state);
-  g_log_set_always_fatal (was);
+  mc_window_set_menu_observer (NULL);
+  return menu_offers;
 }
 
-/* The menu a row of the column has open, closed again: how many items it
- * had, 0 for no menu. */
-static guint
-close_place_menu (void)
-{
-  GList *l = gtk_menu_get_for_attach_widget (window ());
-  guint  items = 0;
-
-  for (; l != NULL; l = l->next)
-    if (gtk_widget_get_visible (l->data))
-      {
-        GList *children = gtk_container_get_children (GTK_CONTAINER (l->data));
-
-        items = g_list_length (children);
-        g_list_free (children);
-        gtk_menu_shell_deactivate (GTK_MENU_SHELL (l->data));
-        break;
-      }
-  return items;
-}
 
 static gboolean
 can_accept (gint response)
@@ -3282,10 +3274,8 @@ test_trash (void)
       }
     CHECK (g_strcmp0 (at, "Wastebasket") == 0);
     take_picture (window (), "tools-trash-keyboard.png");
-    menu_key (GDK_KEY_F10, GDK_SHIFT_MASK);   /* Open, and Empty */
-    CHECK (close_place_menu () == 2);
-    menu_key (GDK_KEY_Menu, 0);
-    CHECK (close_place_menu () == 2);
+    CHECK (menu_key (GDK_KEY_F10, GDK_SHIFT_MASK) == 2);   /* Open, and Empty */
+    CHECK (menu_key (GDK_KEY_Menu, 0) == 2);
     key (GDK_KEY_Return, 0);
     wait_ms (500);
     CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), "trash:///") == 0);

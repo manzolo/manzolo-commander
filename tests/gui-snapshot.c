@@ -2746,39 +2746,6 @@ place_with_keyboard (void)
   return focus != NULL ? g_object_get_data (G_OBJECT (focus), "mc-place") : NULL;
 }
 
-/* A key that opens a menu. Broadway, with no browser looking, has no room to
- * measure it in, and GTK complains: only there, and only GTK, may it. */
-static void
-menu_key (guint keyval)
-{
-  GLogLevelFlags was = g_log_set_always_fatal (G_LOG_FATAL_MASK);
-
-  g_log_set_fatal_mask ("GLib-GObject",
-                        G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
-  press_in (window (), keyval);
-  g_log_set_always_fatal (was);
-}
-
-/* The menu a row of the column has open, closed again: how many items it
- * had, 0 for no menu. */
-static guint
-close_place_menu (void)
-{
-  GList *l = gtk_menu_get_for_attach_widget (window ());
-  guint  items = 0;
-
-  for (; l != NULL; l = l->next)
-    if (gtk_widget_get_visible (l->data))
-      {
-        GList *children = gtk_container_get_children (GTK_CONTAINER (l->data));
-
-        items = g_list_length (children);
-        g_list_free (children);
-        gtk_menu_shell_deactivate (GTK_MENU_SHELL (l->data));
-        break;
-      }
-  return items;
-}
 
 /* Ctrl+Z on the widget that has the focus, as the window hands it on. */
 static void
@@ -4703,6 +4670,31 @@ choose_tool (const gchar *icon, gboolean on)
   g_free (name);
 }
 
+/* How many things the last menu offered, 0 when none came up. Broadway, with
+ * no browser looking, has no room to open one in. */
+static guint menu_offers;
+
+static void
+on_menu (GtkWidget *menu)
+{
+  GList *items = gtk_container_get_children (GTK_CONTAINER (menu)), *l;
+
+  menu_offers = 0;
+  for (l = items; l != NULL; l = l->next)
+    menu_offers += !GTK_IS_SEPARATOR_MENU_ITEM (l->data);
+  g_list_free (items);
+}
+
+static guint
+menu_key (guint keyval)
+{
+  menu_offers = 0;
+  mc_window_set_menu_observer (on_menu);
+  press_in (window (), keyval);
+  mc_window_set_menu_observer (NULL);
+  return menu_offers;
+}
+
 /* The toolbar: few buttons, what one sees at the right end; the others can
  * be chosen, all can go, and there is a way back. */
 static void
@@ -4749,13 +4741,13 @@ test_toolbar (void)
   wait_ms (100);
   /* the right button has the same way in */
   {
-    GMenuModel *menu = tool_bars_menu ();
+    gboolean taken = FALSE;
 
-    CHECK (g_signal_has_handler_pending (
-        bar, g_signal_lookup ("popup-context-menu", GTK_TYPE_TOOLBAR), 0,
-        FALSE));
-    CHECK (g_menu_model_get_n_items (menu) == 2);
-    g_object_unref (menu);
+    menu_offers = 0;
+    mc_window_set_menu_observer (on_menu);
+    g_signal_emit_by_name (bar, "popup-context-menu", 0, 0, 3, &taken);
+    mc_window_set_menu_observer (NULL);
+    CHECK (taken && menu_offers == 5);      /* four bars, and the buttons */
   }
 }
 
@@ -5898,11 +5890,9 @@ test_single_panel (void)
       CHECK (g_strcmp0 (place_with_keyboard (), "Fake_T7") == 0);
       take_snapshot ("places-keyboard.png");
       /* the Menu key: to send the disk away, and what a part of it can do */
-      menu_key (GDK_KEY_Menu);
-      CHECK (close_place_menu () == 1);
+      CHECK (menu_key (GDK_KEY_Menu) == 1);
       press_in (window (), GDK_KEY_Down);
-      menu_key (GDK_KEY_Menu);
-      CHECK (close_place_menu () > 2);
+      CHECK (menu_key (GDK_KEY_Menu) > 2);
       CHECK (g_strcmp0 (place_with_keyboard (), "T7_data") == 0);
       press_in (window (), GDK_KEY_Up);
       press_in (window (), GDK_KEY_Return);

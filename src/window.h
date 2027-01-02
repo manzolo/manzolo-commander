@@ -9,6 +9,10 @@
 
 GtkWidget *mc_window_new (GtkApplication *app);
 
+/* For the tests: who gets the menus of the places and of the toolbar, in place
+ * of the screen. NULL: the screen again. */
+void mc_window_set_menu_observer (void (*observer) (GtkWidget *menu));
+
 /* The drawing of a button of the toolbar (see toolitems.h). */
 GtkWidget *mc_window_tool_icon (const gchar *name);
 

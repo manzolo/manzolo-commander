@@ -6007,6 +6007,14 @@ on_tool_icon_scale (GObject *image, GParamSpec *pspec, gpointer user_data)
 }
 
 /* The commands used most, as icons. */
+static void (*menu_observer) (GtkWidget *menu);
+
+void
+mc_window_set_menu_observer (void (*observer) (GtkWidget *menu))
+{
+  menu_observer = observer;
+}
+
 /* The right button on the toolbar: the bars, and which buttons. */
 static gboolean
 on_toolbar_menu (GtkToolbar *toolbar, gint x, gint y, gint button,
@@ -6019,7 +6027,10 @@ on_toolbar_menu (GtkToolbar *toolbar, gint x, gint y, gint button,
   w->context_menu = g_object_ref_sink (gtk_menu_new_from_model (model));
   g_object_unref (model);
   gtk_menu_attach_to_widget (GTK_MENU (w->context_menu), w->window, NULL);
-  gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), NULL);
+  if (menu_observer != NULL)
+    menu_observer (w->context_menu);
+  else
+    gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), NULL);
   return TRUE;
 }
 
@@ -6191,7 +6202,9 @@ typedef gboolean (*PlaceMenu) (GtkWidget *button, GdkEventButton *event,
 static void
 popup_place_menu (McWindow *w, GtkWidget *button, GdkEventButton *event)
 {
-  if (event != NULL)
+  if (menu_observer != NULL)
+    menu_observer (w->context_menu);
+  else if (event != NULL)
     gtk_menu_popup_at_pointer (GTK_MENU (w->context_menu), (GdkEvent *) event);
   else
     gtk_menu_popup_at_widget (GTK_MENU (w->context_menu), button,
