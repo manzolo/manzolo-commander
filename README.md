@@ -7,7 +7,7 @@ plugins. The interface is in English or in Italian (*Edit › Preferences…*), 
 own words included, whatever the language of the system; the programs it
 starts get that language back.
 
-This is version 0.41.0: the two panels, the file operations and the plugin
+This is version 0.42.0: the two panels, the file operations and the plugin
 system work and are tested. What is not there yet is listed under
 [State and limits](#state-and-limits).
 
@@ -62,7 +62,7 @@ them again.
 - The look is Total Commander's, flat: two square panels with nothing
   wasted around them, thin column titles, close rows, bookmarks and disks as
   flat entries of a strip, and the function keys as one bar as wide as the
-  window. One colour in several strengths tells the sections apart, with
+  window, their names under the keys where the window is narrow. One colour in several strengths tells the sections apart, with
   hardly a line between them; it is full only in small things: a bar beside
   the row under the cursor and beside the bookmark one is in, and a line
   under the path of the panel where the keyboard is. In the other panel the
@@ -141,7 +141,8 @@ them again.
   and in the column of the one panel, and the menu says the disk and the
   device (`Samsung PSSD T7 · /dev/sdd3`). Each bar
   scrolls sideways with the wheel, or with the ‹ › arrows at its sides that
-  show when there is more on that side, and *View › Bookmarks Bar* and *Disks Bar* hide them; the
+  show when there is more on that side, and *View › Bookmarks Bar* and *Disks Bar* hide them, as *Function Keys
+  Bar* hides the keys at the bottom; the
   disks follow the bookmarks, with no gap when those are hidden
 - Each disk with the picture of what it is: USB, NVMe, SSD, hard disk,
   disc, memory card, network place, phone

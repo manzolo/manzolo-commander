@@ -1272,8 +1272,26 @@ msgstr "C'è un pannello solo: Vista › Un pannello (Ctrl+P) fa tornare l'altro
 msgid "F6 Move"
 msgstr "F6 Sposta"
 
+msgid "F7 Folder"
+msgstr "F7 Cartella"
+
+msgid "F8 Trash"
+msgstr "F8 Cestino"
+
+msgid "F8 Move to Wastebasket"
+msgstr "F8 Sposta nel cestino"
+
+msgid "Function Ke_ys Bar"
+msgstr "Barra dei _tasti funzione"
+
+msgid "The keys work all the same when it is hidden."
+msgstr "I tasti funzionano lo stesso quando è nascosta."
+
 msgid "F7 New Folder"
 msgstr "F7 Nuova cartella"
+
+msgid "F8 Delete for Good"
+msgstr "F8 Elimina per sempre"
 
 msgid "F8 Delete"
 msgstr "F8 Elimina"

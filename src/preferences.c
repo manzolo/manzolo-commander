@@ -282,6 +282,9 @@ mc_preferences_show (GtkApplication *app, GtkWindow *parent)
   part = add_section (page, _("Around the panels"));
   add_check (part, _("Book_marks Bar"), NULL, "app.bookmark-bar");
   add_check (part, _("Dis_ks Bar"), NULL, "app.drive-bar");
+  add_check (part, _("Function Ke_ys Bar"),
+             _("The keys work all the same when it is hidden."),
+             "app.key-bar");
   add_check (part, _("Preview _Below the Panels"), NULL, "app.preview-box");
   add_check (part, _("Activity _Log"),
              _("What was copied, moved and deleted, in a strip at the "

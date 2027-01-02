@@ -1426,6 +1426,21 @@ is_named (GtkWidget *widget, gconstpointer name)
   return g_strcmp0 (gtk_widget_get_name (widget), name) == 0;
 }
 
+/* Is a name in the bar of the function keys written with an ellipsis? */
+static gboolean
+any_word_cut (GtkWidget *bar)
+{
+  GList   *buttons = gtk_container_get_children (GTK_CONTAINER (bar));
+  GList   *l;
+  gboolean cut = FALSE;
+
+  for (l = buttons; l != NULL; l = l->next)
+    cut |= pango_layout_is_ellipsized (gtk_label_get_layout (
+        g_object_get_data (l->data, "mc-word")));
+  g_list_free (buttons);
+  return cut;
+}
+
 static GtkWidget *
 activity_strip (void)
 {
@@ -2710,6 +2725,15 @@ press_in (GtkWidget *widget, guint keyval)
       gdk_display_get_default_seat (gdk_display_get_default ())));
   g_signal_emit_by_name (widget, "key-press-event", event, &handled);
   gdk_event_free (event);
+}
+
+/* Is `side` drawn as the panel the keys act on? */
+static gboolean
+looks_active (gint side)
+{
+  return gtk_style_context_has_class (
+      gtk_widget_get_style_context (mc_panel_get_widget (panel (side))),
+      "mc-active");
 }
 
 /* The name of the place of the column the keyboard is on, or NULL. */
@@ -4538,7 +4562,7 @@ test_menus (void)
     "win.go-trash", "win.disconnect", "win.new-tab", "win.close-tab",
     "win.swap", "win.add-bookmark", "win.same-folder", "app.show-hidden",
     "app.preview", "app.preview-box", "win.full-preview", "app.bookmark-bar",
-    "app.drive-bar", "app.activity-log", "app.column-ext", "app.column-size",
+    "app.drive-bar", "app.key-bar", "app.activity-log", "app.column-ext", "app.column-size",
     "app.column-modified", "app.column-permissions", "win.select-all",
     "win.filter", "win.refresh", "win.fullscreen", "win.find",
     "win.shortcuts", "win.multi-rename", "win.compare", "win.terminal", "win.shell",
@@ -4778,6 +4802,33 @@ test_bars (void)
   g_action_group_change_action_state (app, "drive-bar",
                                       g_variant_new_boolean (TRUE));
   CHECK (shown ("bookmark-strip") && shown ("drive-strip") && shown ("bars"));
+
+  /* The function keys: hidden and back; no name of theirs is ever cut, beside
+   * the key or, where there is no room, under it. */
+  g_action_group_change_action_state (app, "key-bar",
+                                      g_variant_new_boolean (FALSE));
+  CHECK (!shown ("key-bar") && !settings_get ()->key_bar);
+  g_action_group_change_action_state (app, "key-bar",
+                                      g_variant_new_boolean (TRUE));
+  CHECK (shown ("key-bar"));
+  {
+    GtkWidget *bar = find_widget (window (), is_named, "key-bar");
+    GtkStyleContext *style = gtk_widget_get_style_context (bar);
+    gint       width, height;
+
+    gtk_window_get_size (GTK_WINDOW (window ()), &width, &height);
+    wait_ms (200);
+    CHECK (!gtk_style_context_has_class (style, "mc-stacked"));
+    CHECK (!any_word_cut (bar));
+    gtk_window_resize (GTK_WINDOW (window ()), 500, height);
+    wait_ms (500);
+    take_snapshot ("key-bar-narrow.png");
+    CHECK (gtk_style_context_has_class (style, "mc-stacked"));
+    CHECK (!any_word_cut (bar));
+    gtk_window_resize (GTK_WINDOW (window ()), width, height);
+    wait_ms (500);
+    CHECK (!gtk_style_context_has_class (style, "mc-stacked"));
+  }
 
   /* No gap: without the bookmarks the disks start at the left. */
   g_action_group_change_action_state (app, "bookmark-bar",
@@ -6127,10 +6178,12 @@ test_single_panel (void)
         press_key (0, GDK_KEY_ISO_Left_Tab);
         wait_ms (100);
         CHECK (place_with_keyboard () != NULL);
+        CHECK (!looks_active (0));
         CHECK (gtk_widget_get_mapped (list_of (0)) &&
                !gtk_widget_get_mapped (list_of (1)));
         press_in (window (), GDK_KEY_Tab);
         CHECK (place_with_keyboard () == NULL);
+        CHECK (looks_active (0));
         CHECK (gtk_widget_has_focus (list_of (0)) ||
                gtk_window_get_focus (GTK_WINDOW (window ())) == list_of (0));
       }

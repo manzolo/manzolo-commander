@@ -35,6 +35,7 @@ settings_set_defaults (Settings *s)
   s->manzolo_icons = FALSE;
   s->colours = mc_accents[0].id;
   s->bookmark_bar = TRUE;
+  s->key_bar = TRUE;
   s->drive_bar = TRUE;
   s->single_panel = FALSE;
   s->icon_size = 64;
@@ -188,6 +189,7 @@ settings_load_from (Settings *s, const gchar *path)
       }
       s->bookmark_bar = read_boolean (kf, GROUP_VIEW, "bookmark-bar",
                                       s->bookmark_bar);
+      s->key_bar = read_boolean (kf, GROUP_VIEW, "key-bar", s->key_bar);
       s->drive_bar = read_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
       {
         gchar **closed = g_key_file_get_string_list (kf, GROUP_VIEW,
@@ -255,6 +257,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
   g_key_file_set_string (kf, GROUP_VIEW, "colours", s->colours);
   g_key_file_set_boolean (kf, GROUP_VIEW, "bookmark-bar", s->bookmark_bar);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "key-bar", s->key_bar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "drive-bar", s->drive_bar);
   if (s->closed_disks != NULL && s->closed_disks[0] != NULL)
     g_key_file_set_string_list (kf, GROUP_VIEW, "closed-disks",

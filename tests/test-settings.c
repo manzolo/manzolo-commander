@@ -48,6 +48,7 @@ test_defaults (void)
   g_assert_cmpint (s.preview_box_height, ==, 0);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_cmpstr (s.colours, ==, "indigo");
+  g_assert_true (s.key_bar);
   g_assert_true (s.bookmark_bar);       /* both bars shown */
   g_assert_true (s.drive_bar);
   g_assert_true (s.column_ext);
@@ -77,6 +78,7 @@ test_round_trip (void)
   saved.manzolo_icons = TRUE;
   saved.colours = mc_accent_find ("sage")->id;
   saved.bookmark_bar = FALSE;
+  saved.key_bar = FALSE;
   saved.drive_bar = FALSE;
   saved.column_date = FALSE;
   saved.column_ext = FALSE;
@@ -105,6 +107,7 @@ test_round_trip (void)
   g_assert_true (loaded.manzolo_icons);
   g_assert_cmpstr (loaded.colours, ==, "sage");
   g_assert_false (loaded.bookmark_bar);
+  g_assert_false (loaded.key_bar);
   g_assert_false (loaded.drive_bar);
   g_assert_false (loaded.column_date);
   g_assert_false (loaded.column_ext);

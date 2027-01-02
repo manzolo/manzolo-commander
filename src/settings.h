@@ -16,6 +16,7 @@ typedef struct {
   gint     preview_box_height;
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
   const gchar *colours;   /* the id of one of mc_accents, never NULL */
+  gboolean key_bar;       /* F2 to F12 at the bottom */
   gboolean bookmark_bar;  /* the bookmarks under the toolbar */
   gboolean drive_bar;     /* the disks, after the bookmarks */
   gboolean single_panel;  /* one panel, bookmarks and disks in a column */

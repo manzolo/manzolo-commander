@@ -152,6 +152,8 @@ static McLaunchHooks launch_hooks;
 static void         update_commands (McWindow *w);
 static void         count_trash (McWindow *w);
 static gboolean     focus_places (McWindow *w);
+static void         set_key_words (McWindow *w, const gchar *action,
+                                   const gchar *label, const gchar *tip);
 static gboolean     place_key (McWindow *w, GdkEventKey *event);
 static const gchar *why_not_edit    (McWindow *w);
 
@@ -4746,7 +4748,6 @@ show_around_preview (McWindow *w)
   gtk_application_window_set_show_menubar (GTK_APPLICATION_WINDOW (w->window),
                                            whole);
   gtk_widget_set_visible (w->toolbar, whole);
-  gtk_widget_set_visible (w->key_bar, whole);
   apply_bars_setting (w);
   apply_activity_setting (w);
   gtk_widget_set_visible (w->panels_paned, whole || s->preview);
@@ -5248,6 +5249,15 @@ update_commands (McWindow *w)
   at = mc_panel_get_cursor_entry (panel);
   here = mc_panel_get_location (panel);
   there = mc_panel_get_location (other_panel (w));
+  /* In the wastebasket F8 cannot send things there: it deletes them. */
+  if (w->key_bar != NULL)
+    {
+      if (mc_op_in_trash (here))
+        set_key_words (w, "win.delete", _("F8 Delete"), _("F8 Delete for Good"));
+      else
+        set_key_words (w, "win.delete", _("F8 Trash"),
+                       _("F8 Move to Wastebasket"));
+    }
 
   if (w->busy)
     transfer_why = item_why = busy;
@@ -5410,6 +5420,19 @@ on_panel_focused (McPanel *panel, gpointer user_data)
 #endif
   update_place_here (w);
   update_commands (w);
+}
+
+/* The keyboard goes to the column of the places, or comes back: one place at
+ * a time looks as the one the next key acts on. */
+static void
+on_focus_moved (GtkWindow *window, GtkWidget *focus, gpointer user_data)
+{
+  McWindow *w = user_data;
+
+  if (w->places == NULL || w->panels[w->active] == NULL || focus == NULL)
+    return;
+  mc_panel_set_active (w->panels[w->active],
+                       !gtk_widget_is_ancestor (focus, w->places));
 }
 
 /* Enter on a file: a plugin may open it like a folder (an archive);
@@ -7066,6 +7089,8 @@ apply_bars_setting (McWindow *w)
   gtk_widget_set_visible (w->bars,
                           !w->full && !s->single_panel
                               && (s->bookmark_bar || disks));
+  if (w->key_bar != NULL)
+    gtk_widget_set_visible (w->key_bar, !w->full && s->key_bar);
   if (w->places == NULL)
     return;
   {
@@ -8175,21 +8200,102 @@ build_places (McWindow *w)
   return w->places;
 }
 
+/* What a key needs to have its name beside it, whichever way it is now. */
+static gint
+key_width (GtkWidget *button)
+{
+  GtkWidget *row = gtk_bin_get_child (GTK_BIN (button));
+  GList     *parts = gtk_container_get_children (GTK_CONTAINER (row));
+  GList     *l;
+  gint       around, inside, wide = gtk_box_get_spacing (GTK_BOX (row));
+
+  gtk_widget_get_preferred_width (button, NULL, &around);
+  gtk_widget_get_preferred_width (row, NULL, &inside);
+  for (l = parts; l != NULL; l = l->next)
+    {
+      gint natural;
+
+      gtk_widget_get_preferred_width (l->data, NULL, &natural);
+      wide += natural;
+    }
+  g_list_free (parts);
+  return wide + around - inside;
+}
+
+/* Where the names do not fit beside their keys they go under them: cut, they
+ * would say nothing. */
+static gboolean
+fit_key_bar (gpointer box)
+{
+  GList         *buttons = gtk_container_get_children (GTK_CONTAINER (box));
+  GList         *l;
+  GtkOrientation way;
+  gint           needed = 0;
+
+  g_object_set_data (box, "mc-fit", NULL);
+  for (l = buttons; l != NULL; l = l->next)
+    needed += key_width (l->data);
+  way = needed > gtk_widget_get_allocated_width (box)
+            ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
+  for (l = buttons; l != NULL; l = l->next)
+    gtk_orientable_set_orientation (
+        GTK_ORIENTABLE (gtk_bin_get_child (GTK_BIN (l->data))), way);
+  if (way == GTK_ORIENTATION_VERTICAL)
+    gtk_style_context_add_class (gtk_widget_get_style_context (box),
+                                 "mc-stacked");
+  else
+    gtk_style_context_remove_class (gtk_widget_get_style_context (box),
+                                    "mc-stacked");
+  g_list_free (buttons);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_key_bar_allocated (GtkWidget *box, GdkRectangle *place, gpointer user_data)
+{
+  /* Not from here: what changes its size while sizes are given out is not
+   * heard. */
+  if (g_object_get_data (G_OBJECT (box), "mc-fit") != NULL)
+    return;
+  g_object_set_data (G_OBJECT (box), "mc-fit", GINT_TO_POINTER (1));
+  g_idle_add_full (GDK_PRIORITY_REDRAW - 1, fit_key_bar, g_object_ref (box),
+                   g_object_unref);
+}
+
+/* The name of a key and, in its tooltip, the whole of it. */
+static void
+set_key_words (McWindow *w, const gchar *action, const gchar *label,
+               const gchar *tip)
+{
+  GList *buttons = gtk_container_get_children (GTK_CONTAINER (w->key_bar));
+  GList *l;
+
+  for (l = buttons; l != NULL; l = l->next)
+    if (g_strcmp0 (gtk_actionable_get_action_name (l->data), action) == 0)
+      {
+        gtk_label_set_text (g_object_get_data (l->data, "mc-word"),
+                            strchr (label, ' ') + 1);
+        gtk_widget_set_tooltip_text (l->data, tip);
+      }
+  g_list_free (buttons);
+}
+
 /* The row of function keys at the bottom, as in Midnight Commander. */
 static GtkWidget *
 build_key_bar (void)
 {
   static const struct {
-    const gchar *label;
+    const gchar *label;         /* short, to be read whole */
     const gchar *action;
+    const gchar *tip;           /* NULL: the label says it all */
   } keys[] = {
     { N_ ("F2 Rename"), "win.rename" },
     { N_ ("F3 Open"), "win.view" },
     { N_ ("F4 Edit"), "win.edit" },
     { N_ ("F5 Copy"), "win.copy" },
     { N_ ("F6 Move"), "win.move" },
-    { N_ ("F7 New Folder"), "win.make-directory" },
-    { N_ ("F8 Delete"), "win.delete" },
+    { N_ ("F7 Folder"), "win.make-directory", N_ ("F7 New Folder") },
+    { N_ ("F8 Trash"), "win.delete", N_ ("F8 Move to Wastebasket") },
     { N_ ("F10 Quit"), "app.quit" },
     { N_ ("F12 Terminal"), "win.shell" },
   };
@@ -8198,7 +8304,8 @@ build_key_bar (void)
 
   gtk_style_context_add_class (gtk_widget_get_style_context (box),
                                "mc-keybar");
-  gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
+  g_signal_connect (box, "size-allocate", G_CALLBACK (on_key_bar_allocated),
+                    NULL);
   for (i = 0; i < G_N_ELEMENTS (keys); i++)
     {
       GtkWidget   *button = gtk_button_new ();
@@ -8216,10 +8323,11 @@ build_key_bar (void)
       gtk_box_pack_start (GTK_BOX (row), cap, FALSE, FALSE, 0);
       gtk_box_pack_start (GTK_BOX (row), word, FALSE, FALSE, 0);
       /* Each pair in the middle of its cell, as on Total Commander's
-       * button bar: the cells are as wide as one another. */
+       * button bar; a longer name has a wider cell. */
       gtk_widget_set_halign (row, GTK_ALIGN_CENTER);
       gtk_container_add (GTK_CONTAINER (button), row);
-      gtk_widget_set_tooltip_text (button, text);
+      gtk_widget_set_tooltip_text (button, keys[i].tip != NULL
+                                               ? _(keys[i].tip) : text);
       g_object_set_data (G_OBJECT (button), "mc-word", word);
       g_free (key);
 
@@ -8474,6 +8582,8 @@ mc_window_new (GtkApplication *app)
                     G_CALLBACK (on_window_key), w);
   g_signal_connect (w->window, "delete-event", G_CALLBACK (on_delete_event),
                     w);
+  g_signal_connect_after (w->window, "set-focus",
+                          G_CALLBACK (on_focus_moved), w);
   g_signal_connect (w->window, "notify::is-active",
                     G_CALLBACK (on_active_changed), w);
 

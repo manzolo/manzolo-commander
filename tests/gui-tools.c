@@ -3289,6 +3289,19 @@ test_trash (void)
     key (GDK_KEY_Return, 0);
     wait_ms (500);
     CHECK (g_strcmp0 (mc_panel_get_location (panel (0)), "trash:///") == 0);
+    /* F8 says what it does here */
+    {
+      GList *keys = gtk_container_get_children (
+          GTK_CONTAINER (named (window (), "key-bar")));
+      GList *l;
+
+      for (l = keys; l != NULL; l = l->next)
+        if (g_strcmp0 (gtk_actionable_get_action_name (l->data),
+                       "win.delete") == 0)
+          CHECK (g_strcmp0 (gtk_label_get_text (g_object_get_data (
+                                l->data, "mc-word")), "Delete") == 0);
+      g_list_free (keys);
+    }
     g_action_group_change_action_state (G_ACTION_GROUP (app), "single-panel",
                                         g_variant_new_boolean (FALSE));
     wait_ms (300);

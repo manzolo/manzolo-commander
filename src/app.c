@@ -255,7 +255,7 @@ static const gchar STYLE[] =
     ".mc-bar-arrow:hover { opacity: 1; "
     "  background-color: alpha(@theme_fg_color, 0.08); }"
     ".mc-bar-arrow:disabled { opacity: 0.25; }"
-    /* the function keys: one bar as wide as the window, cut into equal cells */
+    /* the function keys: one bar as wide as the window */
     ".mc-keybar { padding: 0; "
     "  background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.32); "
     "  border: none; }"
@@ -267,6 +267,8 @@ static const gchar STYLE[] =
     ".mc-keybar button:active { "
     "  background-color: alpha(@theme_selected_bg_color, 0.30); }"
     ".mc-keybar button:disabled label { color: alpha(@theme_fg_color, 0.40); }"
+    ".mc-keybar.mc-stacked button { padding: 2px 2px; }"
+    ".mc-keybar.mc-stacked .mc-key { font-size: 0.85em; }"
     ".mc-key { font-weight: bold; "
     "  color: mix(@theme_selected_bg_color, @theme_fg_color, 0.45); }"
     ".mc-activity { margin: 0; padding: 2px 3px 3px; "
@@ -601,6 +603,8 @@ toggle_setting (const gchar *action_name)
     return &s->bookmark_bar;
   if (g_str_equal (action_name, "drive-bar"))
     return &s->drive_bar;
+  if (g_str_equal (action_name, "key-bar"))
+    return &s->key_bar;
   if (g_str_equal (action_name, "single-panel"))
     return &s->single_panel;
   if (g_str_equal (action_name, "icons-view"))
@@ -790,6 +794,7 @@ static const GActionEntry app_actions[] = {
   { "colours", NULL, "s", "'indigo'", on_colours_changed },
   { "dates", NULL, "s", "'iso'", on_dates_changed },
   { "bookmark-bar", NULL, NULL, "true", on_toggle_changed },
+  { "key-bar", NULL, NULL, "true", on_toggle_changed },
   { "drive-bar", NULL, NULL, "true", on_toggle_changed },
   { "single-panel", NULL, NULL, "false", on_toggle_changed },
   { "icons-view", NULL, NULL, "false", on_toggle_changed },
@@ -996,6 +1001,7 @@ setup_menubar (GtkApplication *app)
     { N_ ("Large _Icons, with One Panel"), "app.icons-view" },
     { N_ ("Book_marks Bar"), "app.bookmark-bar" },
     { N_ ("Dis_ks Bar"), "app.drive-bar" },
+    { N_ ("Function Ke_ys Bar"), "app.key-bar" },
     { N_ ("Activity _Log"), "app.activity-log" },
     { NULL },
     { N_ ("F_ull Screen"), "win.fullscreen" },
@@ -1107,7 +1113,8 @@ on_startup (GApplication *app, gpointer user_data)
                                           "preview", "preview-box", "activity-log",
                                           "manzolo-icons",
                                           "bookmark-bar",
-                                          "drive-bar", "single-panel",
+                                          "drive-bar", "key-bar",
+                                          "single-panel",
                                           "icons-view",
                                           "column-ext",
                                           "column-size",
